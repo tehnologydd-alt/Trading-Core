@@ -1,0 +1,85 @@
+package core
+
+/** Observation of a forecast, not an exchange fill or a trading position. */
+enum class ForecastStatus { WAITING, ACTIVE, TARGETS, STOP, EXPIRED, CANCELLED, UNVERIFIED }
+data class TrackedForecast(
+    val stored: StoredForecast, val publishedAt: Long, val status: ForecastStatus = ForecastStatus.WAITING,
+    val enteredAt: Long? = null, val entry: Double? = null, val hits: Int = 0,
+    val endedAt: Long? = null, val exit: Double? = null, val netR: Double? = null
+) {
+    val candidate get() = stored.candidate
+    val open get() = status == ForecastStatus.WAITING || status == ForecastStatus.ACTIVE
+}
+data class TrackingConfig(val entryTimeoutMs: Long = 15*60_000L, val feeRate: Double = 0.0005) {
+    init { require(entryTimeoutMs > 0 && feeRate.isFinite() && feeRate in 0.0..0.01) }
+}
+class ForecastLifecycle(private val config: TrackingConfig = TrackingConfig()) {
+    fun start(stored: StoredForecast, now: Long): TrackedForecast {
+        val c=stored.candidate; val sign=if(c.key.side==Side.LONG) 1 else -1
+        require(now>=c.time && c.targets.size==3 && (listOf(c.referencePrice,c.invalidation)+c.targets).all { it.isFinite() && it>0 })
+        require(sign*(c.referencePrice-c.invalidation)>0 && (listOf(c.referencePrice)+c.targets).zipWithNext().all { (a,b)->sign*(b-a)>0 })
+        return TrackedForecast(stored,now)
+    }
+    fun gap(f: TrackedForecast, now: Long): TrackedForecast = if(f.open) f.copy(status=ForecastStatus.UNVERIFIED,endedAt=maxOf(now,f.publishedAt,f.enteredAt?:0)) else f
+    fun tick(f: TrackedForecast, t: MarketTrade): TrackedForecast {
+        if(!f.open || t.time<=f.publishedAt || (f.enteredAt!=null && t.time<f.enteredAt)) return f
+        val c=f.candidate; val long=c.key.side==Side.LONG; val sign=if(long) 1 else -1
+        val p=t.price
+        val stop=sign*(p-c.invalidation)<=0
+        if(f.status==ForecastStatus.WAITING) {
+            if(t.time-f.publishedAt>=config.entryTimeoutMs) return f.copy(status=ForecastStatus.EXPIRED,endedAt=t.time)
+            if(stop) return f.copy(status=ForecastStatus.CANCELLED,endedAt=t.time)
+            // First observed eligible trade, never use the candle that generated the signal.
+            if(sign*(p-c.referencePrice)<=0) return f.copy(status=ForecastStatus.ACTIVE,enteredAt=t.time,entry=p)
+            return f
+        }
+        val entry=checkNotNull(f.entry)
+        val hits=maxOf(f.hits,c.targets.count { sign*(p-it)>=0 })
+        if(!stop && hits<3) return if(hits==f.hits) f else f.copy(hits=hits)
+        // Three equal hypothetical exits. Targets use their specified price, stop uses observed price.
+        val exits=c.targets.take(hits)+List(3-hits){p}
+        val net=exits.sumOf { sign*(it-entry)-config.feeRate*(entry+it) }/3.0
+        val risk=sign*(entry-c.invalidation)
+        return f.copy(status=if(hits==3) ForecastStatus.TARGETS else ForecastStatus.STOP,hits=hits,endedAt=t.time,exit=if(hits==3)c.targets.last() else p,netR=net/risk)
+    }
+}
+interface TrackingTransaction : LedgerTransaction {
+    fun tracked(id: String): TrackedForecast?
+    fun openTracked(): List<TrackedForecast>
+    fun listTracked(workingOnly: Boolean, limit: Int): List<TrackedForecast>
+    fun saveTracked(f: TrackedForecast)
+}
+interface TrackingLedger : ForecastLedger {
+    fun <T> trackingTransaction(block: TrackingTransaction.() -> T): T
+}
+/** Single feed writer; transition and eligible outcome committed together. No SQL on unchanged ticks. */
+class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle: ForecastLifecycle = ForecastLifecycle(), filter: SignalFilter = SignalFilter()) {
+    private val coordinator=ForecastCoordinator(ledger,filter)
+    private val active=linkedMapOf<String,TrackedForecast>()
+    @Synchronized fun gap(now: Long) {
+        ledger.trackingTransaction { openTracked().forEach { saveTracked(lifecycle.gap(it,now)) } }
+        active.clear()
+    }
+    @Synchronized fun publish(c: Candidate, now: Long): TrackedForecast? {
+        if(active.values.any { it.candidate.key==c.key }) return null
+        val f=ledger.trackingTransaction {
+            if(tracked(c.id)!=null || forecast(c.id)!=null) return@trackingTransaction null
+            val next=lifecycle.start(coordinator.registerIn(this,c),now)
+            saveTracked(next); next
+        }
+        if(f!=null) active[c.id]=f
+        return f
+    }
+    @Synchronized fun onTrade(asset: String,t: MarketTrade) {
+        val changed=active.values.filter { it.candidate.key.asset==asset }.map { it to lifecycle.tick(it,t) }.filter { it.first!=it.second }.map { it.second }
+        if(changed.isEmpty()) return
+        ledger.trackingTransaction {
+            changed.forEach { f ->
+                saveTracked(f)
+                if(f.netR!=null) coordinator.settleIn(this,f.candidate.id,checkNotNull(f.endedAt),f.netR)
+            }
+        }
+        changed.forEach { if(it.open) active[it.candidate.id]=it else active.remove(it.candidate.id) }
+    }
+    fun list(workingOnly: Boolean=true,limit: Int=100): List<TrackedForecast> = ledger.trackingTransaction { listTracked(workingOnly,limit.coerceIn(1,500)) }
+}

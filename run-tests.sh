@@ -7,3 +7,4 @@ kotlinc core/src/main/kotlin/core/*.kt core/src/test/kotlin/core/*.kt -include-r
 java -cp "$jar" core.CoreTestKt
 java -cp "$jar" core.ArchitectureTestKt
 java -cp "$jar" core.LiveMarketTestKt
+java -cp "$jar" core.ForecastTrackingTestKt

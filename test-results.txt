@@ -13,3 +13,8 @@ PASS: independent signal key
 PASS: shadow recovery and working route
 PASS: invalid settlement and execution mode guard
 PASS live market: snapshot, bridge, delta, deletion, gap, stale data, trade window, aggressor, sequence
+PASS: publication time and observed entry only
+PASS: three targets and net cost calculation
+PASS: partial exits, stop, cancel and expiry
+PASS: short and incomplete stream protection
+PASS: persistent lifecycle, deduplication, blocked route and gap exclusion

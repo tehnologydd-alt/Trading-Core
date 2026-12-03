@@ -27,27 +27,33 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         ledger = SqlLedger(applicationContext)
         val coordinator = ForecastCoordinator(ledger)
-        val feed = BinanceFeed()
+        val tracker = ForecastTracker(ledger)
+        val feed = BinanceFeed(tracker)
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { feed.run("BTCUSDT") } }
-        setContent { MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF83B9FF), background = Color(0xFF10151F), surface = Color(0xFF1A2230))) { TradingShell(coordinator, feed) } }
+        setContent { MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF83B9FF), background = Color(0xFF10151F), surface = Color(0xFF1A2230))) { TradingShell(coordinator, feed, tracker) } }
     }
-    override fun onDestroy() { super.onDestroy(); ledger.close() }
+    override fun onDestroy() { val job = lifecycleScope.coroutineContext[kotlinx.coroutines.Job]; job?.invokeOnCompletion { ledger.close() }; super.onDestroy() }
 }
 private enum class Screen(val title: String, val symbol: String) {
     OVERVIEW("Обзор", "▦"), FORECASTS("Прогнозы", "◎"), TRADING("Торговля", "↕"), HISTORY("История", "≡")
 }
-@Composable private fun TradingShell(coordinator: ForecastCoordinator, feed: BinanceFeed) {
+@Composable private fun TradingShell(coordinator: ForecastCoordinator, feed: BinanceFeed, tracker: ForecastTracker) {
     val market by feed.status.collectAsState()
     var tab by rememberSaveable { mutableStateOf(Screen.OVERVIEW.name) }
     var settings by rememberSaveable { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
     var summary by remember { mutableStateOf<LedgerSummary?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var records by remember { mutableStateOf<List<TrackedForecast>>(emptyList()) }
     LaunchedEffect(refresh) {
-        summary = null; error = null
-        try { summary = withContext(Dispatchers.IO) { coordinator.summary() } }
-        catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (e: Exception) { error = "Не удалось прочитать локальную базу: ${e.javaClass.simpleName}" }
+        while(true) {
+            try {
+                val snapshot=withContext(Dispatchers.IO) { coordinator.summary() to tracker.list() }
+                summary=snapshot.first; records=snapshot.second; error=null
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { error = "Не удалось прочитать локальную базу: ${e.javaClass.simpleName}" }
+            kotlinx.coroutines.delay(2000)
+        }
     }
     BackHandler(settings || tab != Screen.OVERVIEW.name) { if (settings) settings = false else tab = Screen.OVERVIEW.name }
     Scaffold(bottomBar = {
@@ -64,7 +70,7 @@ private enum class Screen(val title: String, val symbol: String) {
             if (settings) {
                 InfoCard("Фильтр эффективности", "2 убытка — наблюдение; 3 подряд либо 4 из 5 при отрицательном результате — блокировка. Минимум 24 часа; восстановление после 3 положительных контрольных результатов подряд и положительной контрольной серии. Настройки пока фиксированы.")
                 InfoCard("Режимы", "Виртуальный — основа проекта. Демо и Live недоступны. Подключений и торговых ключей нет.")
-                InfoCard("О программе", "Версия 0.3.0 · Android 8+ · Математическое ядро без ИИ и самообучения.")
+                InfoCard("О программе", "Версия 0.4.0 · Android 8+ · Математическое ядро без ИИ и самообучения.")
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
                     InfoCard("Binance Futures · ${market.symbol}", market.message)
@@ -77,18 +83,53 @@ private enum class Screen(val title: String, val symbol: String) {
                     OutlinedButton(onClick = { refresh++ }) { Text("Обновить данные") }
                 }
                 Screen.FORECASTS -> {
-                    InfoCard("Прогнозы", if (summary?.working == 0) "Рабочих прогнозов пока нет." else "Рабочих записей: ${summary?.working ?: "—"}. Карточки и сопровождение — этап 4.")
+                    val open=records.filter { it.open }
+                    if(open.isEmpty()) InfoCard("Прогнозы", "Нет актуальных рабочих прогнозов.")
+                    open.forEach { ForecastCard(it) }
                     InfoCard("Фильтрация", "Контрольные сигналы не публикуются в рабочем потоке.")
                 }
                 Screen.TRADING -> {
                     InfoCard("Виртуальная торговля", "Исполнение ещё не реализовано. Сделки не отправляются.")
                     TradingMode.entries.forEach { mode -> InfoCard(mode.name, if(ModePolicy.available(mode)) "Запланированный локальный режим" else "Недоступен") }
                 }
-                Screen.HISTORY -> InfoCard("История результатов", summary?.let { "Записей закрытия: ${it.completed}. Детальная история — следующий этап интеграции." } ?: "Нет данных хранилища.")
+                Screen.HISTORY -> {
+                    val closed=records.filterNot { it.open }
+                    if(closed.isEmpty()) InfoCard("История", "Нет завершённых рабочих прогнозов.")
+                    closed.forEach { ForecastCard(it) }
+                }
             }
         }
     }
 }
 @Composable private fun InfoCard(title: String, text: String) {
     Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { Text(title, style = MaterialTheme.typography.titleMedium); Text(text, style = MaterialTheme.typography.bodyMedium) } }
+}
+
+private fun price(value: Double): String = java.text.DecimalFormat("0.#####",java.text.DecimalFormatSymbols(java.util.Locale.US)).format(value)
+private fun stamp(value: Long): String = java.text.SimpleDateFormat("dd.MM HH:mm:ss",java.util.Locale.getDefault()).format(java.util.Date(value))
+@Composable private fun ForecastCard(f: TrackedForecast) {
+    val c=f.candidate
+    val status=when(f.status) {
+        ForecastStatus.WAITING -> "Ожидает входа"
+        ForecastStatus.ACTIVE -> "Активен"
+        ForecastStatus.TARGETS -> "Все цели"
+        ForecastStatus.STOP -> "Стоп"
+        ForecastStatus.EXPIRED -> "Истёк срок входа"
+        ForecastStatus.CANCELLED -> "Отменён до входа"
+        ForecastStatus.UNVERIFIED -> "Разрыв данных — результат не подтверждён"
+    }
+    val color=when { f.status==ForecastStatus.TARGETS -> Color(0xFF4ADE80); f.status==ForecastStatus.STOP && f.hits>0 -> Color(0xFFFACC15); f.status==ForecastStatus.STOP -> Color(0xFFF87171); !f.open -> Color.Gray; c.key.side==Side.LONG -> Color(0xFF4ADE80); else -> Color(0xFFF87171) }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+            Text("${c.key.asset} · ${c.key.timeframeMs/60000}m · ${c.key.side}",color=color,style=MaterialTheme.typography.titleMedium)
+            Text("${stamp(f.publishedAt)} · $status")
+            Text("${c.key.setup} / ${c.key.phase}")
+            Text("Вход: ${price(c.referencePrice)}" + (f.entry?.let { " · наблюдаемый: ${price(it)}" } ?: ""))
+            c.targets.forEachIndexed { i,v -> Text("TP${i+1}: ${price(v)}" + if(f.hits>i) " ✓" else "",color=if(f.hits>i) Color(0xFF4ADE80) else MaterialTheme.colorScheme.onSurface) }
+            Text("SL: ${price(c.invalidation)}")
+            f.endedAt?.let { Text("Завершён: ${stamp(it)}") }
+            f.exit?.let { Text("Последний выход: ${price(it)}") }
+            f.netR?.let { Text("Расчётный результат: ${price(it)} R (не биржевая сделка)",color=if(it>=0) Color(0xFF4ADE80) else Color(0xFFF87171)) }
+        }
+    }
 }

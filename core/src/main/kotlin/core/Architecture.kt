@@ -23,22 +23,24 @@ interface ForecastLedger { fun <T> transaction(block: LedgerTransaction.() -> T)
  * No automatic trade execution, no synthetic outcomes, no changing formulas.
  */
 class ForecastCoordinator(private val ledger: ForecastLedger, private val filter: SignalFilter = SignalFilter()) {
-    private fun LedgerTransaction.restore(key: SignalKey): GateState = outcomes(key).fold(GateState()) { state, outcome ->
+    internal fun LedgerTransaction.restore(key: SignalKey): GateState = outcomes(key).fold(GateState()) { state, outcome ->
         // Uniqueness is enforced in the durable journal; no unbounded in-memory ID set.
         filter.record(state, outcome).copy(processedIds = emptySet())
     }
     fun state(key: SignalKey): GateState = ledger.transaction { restore(key) }
-    fun register(candidate: Candidate): StoredForecast = ledger.transaction {
-        forecast(candidate.id)?.let { require(it.candidate == candidate) { "Conflicting forecast ID" }; return@transaction it }
+    fun register(candidate: Candidate): StoredForecast = ledger.transaction { registerIn(this, candidate) }
+    internal fun registerIn(tx: LedgerTransaction, candidate: Candidate): StoredForecast = with(tx) {
+        forecast(candidate.id)?.let { require(it.candidate == candidate) { "Conflicting forecast ID" }; return@with it }
         val route = filter.route(restore(candidate.key))
         StoredForecast(candidate, route).also { insertForecast(it) }
     }
-    fun settle(id: String, time: Long, netR: Double): GateState = ledger.transaction {
+    fun settle(id: String, time: Long, netR: Double): GateState = ledger.transaction { settleIn(this,id,time,netR) }
+    internal fun settleIn(tx: LedgerTransaction,id: String,time: Long,netR: Double): GateState = with(tx) {
         val stored = requireNotNull(forecast(id)) { "Unknown forecast" }
         require(time >= stored.candidate.time) { "Settlement precedes forecast" }
         val result = Outcome(id, time, netR, stored.route)
         val state = restore(stored.candidate.key)
-        outcome(id)?.let { require(it == result) { "Conflicting duplicate settlement" }; return@transaction state }
+        outcome(id)?.let { require(it == result) { "Conflicting duplicate settlement" }; return@with state }
         val updated = filter.record(state, result)
         insertOutcome(stored.candidate.key, result)
         updated.copy(processedIds = emptySet())

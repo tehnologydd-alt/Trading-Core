@@ -2,9 +2,14 @@ name: Android build
 on: [push, pull_request, workflow_dispatch]
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+      - name: Verify checked-out commit
+        run: git log -1 --format=%H
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

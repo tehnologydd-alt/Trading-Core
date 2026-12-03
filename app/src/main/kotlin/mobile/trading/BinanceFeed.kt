@@ -12,7 +12,7 @@ import java.util.concurrent.TimeUnit
 
 data class FeedStatus(val message: String = "Остановлен", val symbol: String = "BTCUSDT", val price: Double? = null, val flow: Flow? = null, val bars: Int = 0, val phase: Phase? = null, val reason: String = "")
 /** Foreground-only public USD-M data; no keys, no order submission. */
-class BinanceFeed {
+class BinanceFeed(private val tracker: ForecastTracker) {
     private val client=OkHttpClient.Builder().connectTimeout(10,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS).pingInterval(20,TimeUnit.SECONDS).build()
     private val mutable=MutableStateFlow(FeedStatus()); val status=mutable.asStateFlow()
     private fun rest(path: String): String = client.newCall(Request.Builder().url("https://fapi.binance.com$path").build()).execute().use { r -> check(r.isSuccessful) { "HTTP ${r.code}" }; checkNotNull(r.body).string() }
@@ -22,11 +22,11 @@ class BinanceFeed {
         var delayMs=1000L
         try { while(isActive) {
             mutable.value=FeedStatus("Подключение",symbol)
-            try { session(symbol); delayMs=1000 }
+            try { tracker.gap(System.currentTimeMillis()); session(symbol); delayMs=1000 }
             catch(e: TimeoutCancellationException) { mutable.value=FeedStatus("Тайм-аут потока",symbol); delay(delayMs); delayMs=(delayMs*2).coerceAtMost(30_000) }
             catch(e: CancellationException) { throw e }
             catch(e: Exception) { mutable.value=FeedStatus("Переподключение: ${e.message?.take(100) ?: e.javaClass.simpleName}",symbol); delay(delayMs); delayMs=(delayMs*2).coerceAtMost(30_000) }
-        } } finally { mutable.value=FeedStatus(symbol=symbol) }
+        } } finally { mutable.value=FeedStatus(symbol=symbol); tracker.gap(System.currentTimeMillis()) }
     }
     private suspend fun session(symbol: String) = coroutineScope {
         val inbox=Channel<String>(4096)
@@ -53,7 +53,12 @@ class BinanceFeed {
                 check(e.getString("s")==symbol)
                 when(e.getString("e")) {
                     "depthUpdate" -> book.update(DepthDelta(e.getLong("U"),e.getLong("u"),e.getLong("pu"),e.getLong("E"),levels(e.getJSONArray("b")),levels(e.getJSONArray("a"))))
-                    "aggTrade" -> trades.add(MarketTrade(e.getLong("a"),e.getLong("T"),e.getDouble("p"),e.getDouble("q"),e.getBoolean("m")))
+                    "aggTrade" -> {
+                        val tick=MarketTrade(e.getLong("a"),e.getLong("T"),e.getDouble("p"),e.getDouble("q"),e.getBoolean("m"))
+                        val previous=trades.latest()
+                        trades.add(tick)
+                        if(previous==null || tick.id>previous.id) tracker.onTrade(symbol,tick)
+                    }
                     "kline" -> { val k=e.getJSONObject("k"); if(k.getBoolean("x")) { val t=k.getLong("T"); bars[t]=Candle(t,k.getDouble("o"),k.getDouble("h"),k.getDouble("l"),k.getDouble("c")); while(bars.size>120) bars.remove(bars.firstKey()) } }
                 }
             }
@@ -68,10 +73,11 @@ class BinanceFeed {
                     val b=book.totals(now); val t=trades.totals(now); val latest=trades.latest()
                     val flow=if(b!=null && t!=null && latest!=null && kotlin.math.abs(book.time-latest.time)<=2000) OrderFlow.calculate(minOf(book.time,latest.time),b.first,b.second,t.first,t.second) else null
                     val analysis=core.analyze(symbol,60_000,bars.values.toList(),flow,now)
+                    analysis.candidates.forEach { tracker.publish(it,now) }
                     mutable.value=FeedStatus(if(flow!=null) "Синхронизирован" else "Ожидание актуальных данных",symbol,latest?.takeIf { now-it.time in 0..5000 }?.price,flow,bars.size,analysis.state.phase,analysis.reason)
                     lastUi=now
                 }
             }
-        } finally { depth.cancel(); market.cancel(); inbox.cancel() }
+        } finally { depth.cancel(); market.cancel(); inbox.cancel(); tracker.gap(System.currentTimeMillis()) }
     }
 }

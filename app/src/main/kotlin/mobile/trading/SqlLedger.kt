@@ -7,21 +7,32 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import core.*
 
-class SqlLedger(context: Context) : SQLiteOpenHelper(context.applicationContext, "trading.db", null, 1), ForecastLedger {
+class SqlLedger(context: Context) : SQLiteOpenHelper(context.applicationContext, "trading.db", null, 2), TrackingLedger {
     override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE forecast (id TEXT PRIMARY KEY NOT NULL, asset TEXT NOT NULL, tf INTEGER NOT NULL, setup TEXT NOT NULL, phase TEXT NOT NULL, side TEXT NOT NULL, version TEXT NOT NULL, created INTEGER NOT NULL, entry REAL NOT NULL, stop REAL NOT NULL, tp1 REAL NOT NULL, tp2 REAL NOT NULL, tp3 REAL NOT NULL, route TEXT NOT NULL)")
         db.execSQL("CREATE TABLE outcome (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL REFERENCES forecast(id), closed INTEGER NOT NULL, net_r REAL NOT NULL, mode TEXT NOT NULL)")
         db.execSQL("CREATE INDEX forecast_key ON forecast(asset,tf,setup,phase,side,version)")
+        createTracking(db)
     }
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) { error("Database migration required: $oldVersion -> $newVersion") }
+    private fun createTracking(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE tracking (id TEXT PRIMARY KEY NOT NULL REFERENCES forecast(id), published INTEGER NOT NULL, status TEXT NOT NULL, entered INTEGER, actual_entry REAL, hits INTEGER NOT NULL, ended INTEGER, exit REAL, net_r REAL)")
+        db.execSQL("CREATE INDEX tracking_status ON tracking(status)")
+    }
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        require(oldVersion == 1 && newVersion == 2); createTracking(db)
+    }
     @Synchronized override fun <T> transaction(block: LedgerTransaction.() -> T): T {
         val db = writableDatabase
         db.beginTransaction()
         try { val value = Tx(db).block(); db.setTransactionSuccessful(); return value }
         finally { db.endTransaction() }
     }
-    private class Tx(private val db: SQLiteDatabase) : LedgerTransaction {
+    @Synchronized override fun <T> trackingTransaction(block: TrackingTransaction.() -> T): T {
+        val db=writableDatabase; db.beginTransaction()
+        try { val value=Tx(db).block(); db.setTransactionSuccessful(); return value } finally { db.endTransaction() }
+    }
+    private class Tx(private val db: SQLiteDatabase) : TrackingTransaction {
         private fun Cursor.s(name: String) = getString(getColumnIndexOrThrow(name))
         private fun Cursor.l(name: String) = getLong(getColumnIndexOrThrow(name))
         private fun Cursor.d(name: String) = getDouble(getColumnIndexOrThrow(name))
@@ -46,6 +57,20 @@ class SqlLedger(context: Context) : SQLiteOpenHelper(context.applicationContext,
             db.insertOrThrow("outcome",null,ContentValues().apply { put("id",value.id); put("closed",value.time); put("net_r",value.netR); put("mode",value.mode.name) })
         }
         override fun outcomes(key: SignalKey): List<Outcome> = db.rawQuery("SELECT o.* FROM outcome o JOIN forecast f ON f.id=o.id WHERE f.asset=? AND f.tf=? AND f.setup=? AND f.phase=? AND f.side=? AND f.version=? ORDER BY o.seq",arrayOf(key.asset,key.timeframeMs.toString(),key.setup.name,key.phase.name,key.side.name,key.version)).use { c -> buildList { while(c.moveToNext()) add(c.readOutcome()) } }
+        private fun Cursor.optionalLong(name: String): Long? = getColumnIndexOrThrow(name).let { if(isNull(it)) null else getLong(it) }
+        private fun Cursor.optionalDouble(name: String): Double? = getColumnIndexOrThrow(name).let { if(isNull(it)) null else getDouble(it) }
+        private fun Cursor.readTracked(): TrackedForecast = TrackedForecast(readForecast(),l("published"),ForecastStatus.valueOf(s("status")),optionalLong("entered"),optionalDouble("actual_entry"),l("hits").toInt(),optionalLong("ended"),optionalDouble("exit"),optionalDouble("net_r"))
+        private val selectTracked="SELECT f.*,t.published,t.status,t.entered,t.actual_entry,t.hits,t.ended,t.exit,t.net_r FROM tracking t JOIN forecast f ON f.id=t.id"
+        override fun tracked(id: String): TrackedForecast? = db.rawQuery("$selectTracked WHERE t.id=?",arrayOf(id)).use { if(it.moveToFirst()) it.readTracked() else null }
+        override fun openTracked(): List<TrackedForecast> = db.rawQuery("$selectTracked WHERE t.status IN ('WAITING','ACTIVE')",null).use { c -> buildList { while(c.moveToNext()) add(c.readTracked()) } }
+        override fun listTracked(workingOnly: Boolean,limit: Int): List<TrackedForecast> = db.rawQuery(selectTracked+(if(workingOnly) " WHERE f.route='WORKING'" else "")+" ORDER BY t.published DESC LIMIT ?",arrayOf(limit.toString())).use { c -> buildList { while(c.moveToNext()) add(c.readTracked()) } }
+        override fun saveTracked(f: TrackedForecast) {
+            val v=ContentValues().apply {
+                put("id",f.candidate.id); put("published",f.publishedAt); put("status",f.status.name); put("hits",f.hits)
+                put("entered",f.enteredAt); put("actual_entry",f.entry); put("ended",f.endedAt); put("exit",f.exit); put("net_r",f.netR)
+            }
+            if(db.update("tracking",v,"id=?",arrayOf(f.candidate.id))==0) db.insertOrThrow("tracking",null,v)
+        }
         private fun count(sql: String): Int = db.rawQuery(sql,null).use { it.moveToFirst(); it.getInt(0) }
         override fun summary() = LedgerSummary(count("SELECT COUNT(*) FROM forecast WHERE route='WORKING'"),count("SELECT COUNT(*) FROM forecast WHERE route='SHADOW'"),count("SELECT COUNT(*) FROM outcome"))
     }
