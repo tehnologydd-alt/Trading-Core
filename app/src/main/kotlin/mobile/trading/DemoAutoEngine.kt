@@ -135,6 +135,7 @@ private class DemoAutoApi(private val api:String,private val key:ByteArray){
 internal class DemoAutoEngine(private val runtime:TradingRuntime){
     private val context=runtime.context
     private val store=DemoAutoStore(context)
+    private val riskStore=DemoRiskStore(context,{PaperManager(runtime.ledger).risk()})
     private val vault=DemoVault(context,AccountEnvironment.DEMO)
     private val manual=DemoIntentJournal(context)
     private fun fingerprint(api:String)=MessageDigest.getInstance("SHA-256").digest(api.toByteArray()).joinToString(""){"%02x".format(it.toInt() and 255)}
@@ -192,7 +193,7 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
             }
             if(failed||!store.enabled()||!runtime.wantsMonitoring())return
             val active=store.activeStates()
-            val policy=PaperManager(runtime.ledger).risk()
+            val policy=riskStore.read()
             val maxPositions=minOf(3,policy.maxPositions,runtime.portfolio.favorites.value.size)
             if(active.size>=maxPositions){store.message("DEMO: сопровождается "+active.size+" / "+maxPositions+" позиций");return}
             val checkTime=System.currentTimeMillis()
@@ -254,6 +255,7 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
             // Recheck portfolio risk after the slower preflight. Existing exposure is conservatively reserved at original size.
             check(DemoAutoMath.remainingDailyRisk(BigDecimal.valueOf(policy.dailyLoss),api.dailyNet(),reserved)>=qty*((entry-stop).abs()+(entry+stop)*fee)){"Дневной резерв риска изменился"}
             if(!store.enabled()||!runtime.wantsMonitoring()||System.currentTimeMillis()-f.enteredAt!! !in -2000..30_000)return
+            if(riskStore.read()!=policy){store.message("DEMO: настройки изменены, повторная оценка");return}
             store.begin(s,f.enteredAt!!)
             store.message("DEMO: отправка IOC · "+c.key.asset)
             val order=api.post("/fapi/v1/order","symbol="+draft.symbol+"&side="+draft.side+"&positionSide=BOTH&type=LIMIT&timeInForce=IOC&quantity="+plain(qty)+"&price="+plain(entry)+"&newClientOrderId="+id(s,"e")+"&newOrderRespType=RESULT")

@@ -1,0 +1,25 @@
+package mobile.trading
+
+import android.content.Context
+import core.RiskPolicy
+import org.json.JSONObject
+
+/** Independent DEMO policy. Copy the previous effective Virtual policy on first use. */
+internal class DemoRiskStore(context:Context,private val initial:()->RiskPolicy,preferencesName:String="demo_risk_v1"){
+    private val prefs=context.applicationContext.getSharedPreferences(preferencesName,Context.MODE_PRIVATE)
+    companion object { private val lock=Any() }
+    private fun readStored():RiskPolicy?=prefs.getString("policy",null)?.let{raw->
+        val j=JSONObject(raw)
+        RiskPolicy(j.getDouble("margin"),j.getDouble("riskPercent"),j.getDouble("dailyLoss"),j.getInt("maxPositions"),j.getBoolean("breakEven"),j.getInt("leverage")).also{require(it.maxPositions in 1..3)}
+    }
+    private fun write(p:RiskPolicy){
+        require(p.maxPositions in 1..3)
+        val j=JSONObject().put("margin",p.maxNotional).put("riskPercent",p.riskPercent).put("dailyLoss",p.dailyLoss).put("maxPositions",p.maxPositions).put("breakEven",p.breakEven).put("leverage",p.leverage)
+        check(prefs.edit().putString("policy",j.toString()).commit()){"Не удалось сохранить настройки DEMO"}
+    }
+    fun read():RiskPolicy=synchronized(lock){
+        readStored()?:initial().let{it.copy(maxPositions=it.maxPositions.coerceIn(1,3))}.also{write(it)}
+    }
+    // Serialize user policy commits with execution preflight. No network operation in this store.
+    fun save(p:RiskPolicy)=synchronized(DemoExecutionLock){synchronized(lock){write(p)}}
+}

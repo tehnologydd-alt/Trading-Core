@@ -11,6 +11,23 @@ import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class LedgerIntegrationTest {
+    @Test fun demoRiskMigrationAndIndependence(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val name="integration-demo-risk"
+        val prefs=context.getSharedPreferences(name,android.content.Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        try{
+            var virtual=RiskPolicy(maxNotional=125.0,riskPercent=2.0,dailyLoss=35.0,maxPositions=8,breakEven=false,leverage=12)
+            val store=DemoRiskStore(context,{virtual},name)
+            assertEquals(virtual.copy(maxPositions=3),store.read())
+            virtual=RiskPolicy(leverage=3)
+            assertEquals(12,store.read().leverage)
+            val saved=store.read().copy(leverage=20,maxNotional=30.5,riskPercent=0.5,dailyLoss=12.0,maxPositions=2,breakEven=true)
+            store.save(saved)
+            assertEquals(saved,DemoRiskStore(context,{virtual},name).read())
+            assertEquals(3,virtual.leverage)
+        }finally{prefs.edit().clear().commit()}
+    }
     @Test fun walletPersistenceOutboxAndBackup(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         // Isolated test database: never operate on the user database.

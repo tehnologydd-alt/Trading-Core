@@ -35,7 +35,7 @@ import kotlinx.coroutines.*
             observed.error?.let{Text("Сверка Binance: "+it,color=Amber,style=MaterialTheme.typography.labelSmall)}
             cycles.forEach{c->Text(c.optString("symbol")+" · "+c.optString("phase"),style=MaterialTheme.typography.labelSmall);c.optString("lastError").takeIf{it.isNotBlank()}?.let{Text(it,color=Negative,style=MaterialTheme.typography.labelSmall)}}
             Text(if(monitor.running)"Фоновый сервис активен" else "Запустите наблюдение на Обзоре",color=if(monitor.running)Positive else Amber)
-            Text("Тестовый режим: до трёх независимых циклов, по одному на актив, One-way DEMO. IOC вход, биржевой SL, до трёх reduce-only целей. Плечо, маржа, риск и дневной лимит берутся из настроек риска. После подтверждённого TP1 перенос SL с оценкой комиссий; исходный стоп сохраняется до подтверждения нового. Общий резерв дневного риска учитывает уже открытые позиции.",style=MaterialTheme.typography.bodySmall)
+            Text("Тестовый режим: до трёх независимых циклов, по одному на актив, One-way DEMO. IOC вход, биржевой SL, до трёх reduce-only целей. Плечо, маржа, риск и дневной лимит берутся из отдельных настроек сделок DEMO. После подтверждённого TP1 перенос SL с оценкой комиссий; исходный стоп сохраняется до подтверждения нового. Общий резерв дневного риска учитывает уже открытые позиции.",style=MaterialTheme.typography.bodySmall)
             Text("Выключение прекращает новые входы; текущий цикл продолжает сверку при работающем сервисе. При ошибке проверяйте позиции и ордера на самой DEMO-бирже.",style=MaterialTheme.typography.labelSmall)
             error?.let{Text(it,color=Negative)}
         }
