@@ -46,7 +46,7 @@ class PaperEngine(private val notional: Double = 100.0, private val feeRate: Dou
             val leverage=policy?.leverage?:1
             val quantity=if(policy==null) notional/entry else minOf(policy.maxNotional*leverage/entry, a.balance*policy.riskPercent/100/unitRisk, a.available/(entry*(1.0/leverage+feeRate)))
             if(!quantity.isFinite() || quantity<=0 || a.available+1e-9<quantity*entry*(1.0/leverage+feeRate)) return
-            tx.savePaperPosition(PaperPosition(c.id,c.key.asset,c.key.side,time,entry,quantity,feeRate,breakEven=policy?.breakEven?:false,leverage=leverage))
+            tx.savePaperPosition(PaperPosition(c.id,c.key.asset,c.key.side,time,entry,quantity,feeRate,breakEven=true,leverage=leverage))
             return
         }
         if(old.status!=PaperStatus.OPEN) return
@@ -70,9 +70,9 @@ class PaperEngine(private val notional: Double = 100.0, private val feeRate: Dou
         val p=tx.paperPosition(f.candidate.id)?:return
         if(p.status!=PaperStatus.OPEN || t.time<=p.openedAt) return
         if(p.leverage>1 && liquidationReached(p.entry,p.leverage,p.side,p.feeRate,t.price)) { closeRemaining(tx,p,t,"MODEL_LIQUIDATION"); return }
-        if(!p.breakEven || p.hits<1) return
-        val stop=feeAdjustedEntry(p.entry,p.feeRate,p.side)
-        if(if(p.side==Side.LONG) t.price<=stop else t.price>=stop) closeRemaining(tx,p,t,"BREAK_EVEN")
+        if(p.hits<1) return
+        val stop=virtualProtectiveStop(p,f.candidate)
+        if(ProtectionPolicy.stopReached(p.side==Side.LONG,t.price,stop))closeRemaining(tx,p,t,if(p.hits>=2)"TRAIL_TP1" else "BREAK_EVEN")
     }
     fun recover(tx: RiskTransaction, asset: String, t: MarketTrade) {
         tx.uncertainPositions(asset).forEach { p -> if(t.time>=(p.endedAt?:p.openedAt)) closeRemaining(tx,p,t,"GAP_RECOVERY") }
@@ -100,7 +100,7 @@ interface WalletTransaction : PaperTransaction {
     fun archivedAccounts():List<ArchivedAccount>
 }
 fun validVirtualAmount(amount:Double)=amount.isFinite() && amount in 0.01..1_000_000.0
-fun feeAdjustedEntry(entry:Double,fee:Double,side:Side):Double = if(side==Side.LONG) entry*(1+fee)/(1-fee) else entry*(1-fee)/(1+fee)
+fun feeAdjustedEntry(entry:Double,fee:Double,side:Side):Double = ProtectionPolicy.feeBreakEven(java.math.BigDecimal.valueOf(entry),java.math.BigDecimal.valueOf(fee),side==Side.LONG).toDouble()
 class PaperManager(private val ledger: TrackingLedger) {
     fun snapshot(): Triple<PaperAccount,List<PaperPosition>,Boolean> = ledger.trackingTransaction {
         val tx=this as PaperTransaction; Triple(tx.paperAccount(),tx.paperPositions(100),tx.paperEnabled())
@@ -108,7 +108,7 @@ class PaperManager(private val ledger: TrackingLedger) {
     fun deposit(amount:Double) = ledger.trackingTransaction { require(validVirtualAmount(amount)); (this as WalletTransaction).addVirtualFunds(amount) }
     fun newAccount(amount:Double) = ledger.trackingTransaction { require(validVirtualAmount(amount)); val tx=this as WalletTransaction; val a=tx.paperAccount(); require(a.open==0 && a.uncertain==0) { "Сначала завершите открытые и непроверенные позиции" }; tx.newVirtualAccount(amount); tx.setPaperEnabled(false) }
     fun archives() = ledger.trackingTransaction { (this as WalletTransaction).archivedAccounts() }
-    fun risk() = ledger.trackingTransaction { (this as RiskTransaction).riskPolicy() }
-    fun configureRisk(value: RiskPolicy) = ledger.trackingTransaction { (this as RiskTransaction).saveRiskPolicy(value) }
+    fun risk() = ledger.trackingTransaction { (this as RiskTransaction).riskPolicy().copy(breakEven=true) }
+    fun configureRisk(value: RiskPolicy) = ledger.trackingTransaction { (this as RiskTransaction).saveRiskPolicy(value.copy(breakEven=true)) }
     fun setEnabled(enabled:Boolean) = ledger.trackingTransaction { (this as PaperTransaction).setPaperEnabled(enabled) }
 }

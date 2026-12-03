@@ -149,7 +149,7 @@ private fun moneyText(value:Double):String=String.format(java.util.Locale.US,"%.
 @Composable internal fun PositionTile(p:PaperPosition,f:TrackedForecast?=null,quote:Double?=null){
     val asset=p.asset.removeSuffix("USDT")
     val v=p.valuation(quote)
-    val activeStop=f?.candidate?.invalidation?.let{if(p.breakEven&&p.hits>=1)feeAdjustedEntry(p.entry,p.feeRate,p.side) else it}
+    val activeStop=f?.candidate?.let{virtualProtectiveStop(p,it)}
     Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
@@ -188,7 +188,7 @@ private fun moneyText(value:Double):String=String.format(java.util.Locale.US,"%.
                 activeStop?.let{Text("SL: ${price(it)} USDT",color=Negative,style=MaterialTheme.typography.titleSmall)}
             }else Text("Уровни прогноза недоступны",color=Amber,style=MaterialTheme.typography.bodySmall)
             TargetProgress(p.hits)
-            Text(if(p.breakEven && p.hits>=1)"Безубыток активирован" else if(p.breakEven)"Безубыток после TP1" else "Исходный стоп",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(when{p.hits>=2->"Ступенчатый SL · уровень TP1";p.hits>=1->"Ступенчатый SL · безубыток";else->"Исходный SL · после TP1 безубыток"},style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
             if(p.leverage>1) Text("Модельная ликвидация: ${price(modelLiquidationPrice(p.entry,p.leverage,p.side,p.feeRate))} USDT",style=MaterialTheme.typography.bodySmall,color=Amber)
         }
     }

@@ -88,7 +88,16 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
     }
     @Synchronized fun onTrade(asset: String,t: MarketTrade) {
         val changed=active.values.filter { it.candidate.key.asset==asset }.map { it to lifecycle.tick(it,t) }.filter { it.first!=it.second }.map { it.second }
-        val protective=active.values.filter { f -> f.candidate.key.asset==asset && f.status==ForecastStatus.ACTIVE && f.entry?.let { entry -> liquidationReached(entry,20,f.candidate.key.side,0.0005,t.price) || (f.hits>0 && if(f.candidate.key.side==Side.LONG) t.price<=feeAdjustedEntry(entry,0.0005,Side.LONG) else t.price>=feeAdjustedEntry(entry,0.0005,Side.SHORT)) }==true }
+        val protective=active.values.filter { f ->
+            if(f.candidate.key.asset!=asset||f.status!=ForecastStatus.ACTIVE)false
+            else f.entry?.let { entry ->
+                // Conservative fast-path: exact paper leverage and fees are evaluated inside PaperEngine.
+                // TP2 must wake the protective check even if forecast hits/status did not change.
+                val long=f.candidate.key.side==Side.LONG
+                val crossed=if(f.hits>=2)ProtectionPolicy.stopReached(long,t.price,f.candidate.targets.first()) else f.hits>0&&ProtectionPolicy.stopReached(long,t.price,feeAdjustedEntry(entry,0.0005,f.candidate.key.side))
+                liquidationReached(entry,20,f.candidate.key.side,0.0005,t.price)||crossed
+            }==true
+        }
         if(changed.isEmpty() && protective.isEmpty()) return
         ledger.trackingTransaction {
             (this as? PaperTransaction)?.let { tx -> protective.forEach { paper.onPrice(tx,it,t) } }

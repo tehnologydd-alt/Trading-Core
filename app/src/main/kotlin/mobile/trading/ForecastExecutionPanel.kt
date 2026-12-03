@@ -10,7 +10,7 @@ import core.*
 import java.math.BigDecimal
 import org.json.JSONObject
 
-@Composable internal fun ForecastExecutionPanel(info:ForecastExecution?,now:Long){
+@Composable internal fun ForecastExecutionPanel(info:ForecastExecution?,now:Long,candidate:Candidate){
     var expanded by remember{mutableStateOf(false)}
     val p=info?.paper
     val s=info?.demo
@@ -51,7 +51,9 @@ import org.json.JSONObject
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
         Text("DEMO");Text(demoText,color=if(open&&phase!="DONE")Positive else if(s!=null&&phase!="DONE")Amber else MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.labelMedium)
     }
-    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("LIVE");Text("Ручной режим · связи нет",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+    if(p?.status==PaperStatus.OPEN)Text("VIRTUAL · SL "+price(virtualProtectiveStop(p,candidate))+" · "+when{p.hits>=2->"TP1";p.hits>=1->"безубыток";else->"исходный"},style=MaterialTheme.typography.bodySmall)
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("LIVE");Text("Ручной режим · только чтение",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+    Text("План защиты LIVE: TP1 → безубыток, TP2 → SL на TP1. Пока без отправки ордеров.",style=MaterialTheme.typography.labelSmall)
     if(s!=null&&phase!="DONE"){
         val slAt=s.optLong("slCheckedAt",0)
         val slFresh=slAt>0&&now-slAt in 0..30_000

@@ -18,19 +18,13 @@ object DemoAutoMath {
     }
     fun trailingPrice(long:Boolean,stage:Int,entry:BigDecimal,fee:BigDecimal,tick:BigDecimal,first:BigDecimal):BigDecimal{
         require(stage in 1..2)
-        val be=feeAdjustedStop(entry,fee,tick,long)
-        val tp=round(first,tick,long)
-        return if(stage==1)be else if(long)maxOf(be,tp)else minOf(be,tp)
+        return round(ProtectionPolicy.desired(stage,entry,fee,first,long),tick,long)
     }
-    fun improves(long:Boolean,newStop:BigDecimal,oldStop:BigDecimal)=if(long)newStop>oldStop else newStop<oldStop
+    fun improves(long:Boolean,newStop:BigDecimal,oldStop:BigDecimal)=ProtectionPolicy.improves(long,newStop,oldStop)
     fun placeable(long:Boolean,quote:BigDecimal,stop:BigDecimal)=if(long)quote>stop else quote<stop
     fun feeAdjustedStop(entry:BigDecimal,fee:BigDecimal,tick:BigDecimal,long:Boolean):BigDecimal{
         require(entry.signum()>0&&fee.signum()>=0&&fee<BigDecimal("0.01"))
-        val one=BigDecimal.ONE
-        // Use explicit precision rather than BigDecimal operator division's scale.
-        val precise=if(long)entry.multiply(one+fee).divide(one-fee,24,RoundingMode.CEILING)
-            else entry.multiply(one-fee).divide(one+fee,24,RoundingMode.FLOOR)
-        return round(precise,tick,long)
+        return round(ProtectionPolicy.feeBreakEven(entry,fee,long),tick,long)
     }
     fun remainingDailyRisk(limit:BigDecimal,net:BigDecimal,reserved:BigDecimal=BigDecimal.ZERO):BigDecimal{
         require(limit.signum()>0&&reserved.signum()>=0)

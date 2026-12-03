@@ -33,7 +33,8 @@ import kotlinx.coroutines.withContext
             Slider(p.dailyLoss.toFloat(),{draft=p.copy(dailyLoss=it.toDouble())},valueRange=5f..200f,enabled=!busy)
             Text("Макс. позиций: ${p.maxPositions}")
             Slider(p.maxPositions.toFloat(),{draft=p.copy(maxPositions=it.toInt().coerceIn(1,10))},valueRange=1f..10f,steps=8,enabled=!busy)
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) { Text("Безубыток после TP1"); Switch(p.breakEven,{draft=p.copy(breakEven=it)},enabled=!busy) }
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) { Text("Ступенчатая защита"); Text("ВКЛ",color=Positive) }
+            Text("TP1 → безубыток; TP2 → SL на TP1; TP3 → закрытие остатка.",style=MaterialTheme.typography.bodySmall)
             Text("Настройки для новых виртуальных позиций. Плечо фиксируется при входе. Ликвидация моделируется по упрощённой изолированной марже (0,5% поддерживающей маржи), без биржевых уровней и funding. Лимит убытка по закрытым сделкам, не по плавающему P&L. Цена стопа не гарантируется.",style=MaterialTheme.typography.bodySmall)
             Button(onClick={busy=true;scope.launch {try {withContext(Dispatchers.IO){manager.configureRisk(p)};saved=p;error=null} catch(e:kotlinx.coroutines.CancellationException){throw e} catch(e:Exception){error=e.message?:"Ошибка сохранения"} finally{busy=false}}},enabled=!busy&&p!=saved){Text("Сохранить риск")}
         } }
