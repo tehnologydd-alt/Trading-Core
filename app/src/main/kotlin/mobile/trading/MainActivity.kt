@@ -63,11 +63,18 @@ private enum class Screen(val title: String) {
     var account by remember { mutableStateOf<Triple<PaperAccount,List<PaperPosition>,Boolean>?>(null) }
     val scope=rememberCoroutineScope()
     var records by remember { mutableStateOf<List<TrackedForecast>>(emptyList()) }
+    var positionForecasts by remember { mutableStateOf<Map<String,TrackedForecast>>(emptyMap()) }
+    var quoteClock by remember { mutableStateOf(android.os.SystemClock.elapsedRealtime()) }
+    LaunchedEffect(Unit){while(true){quoteClock=android.os.SystemClock.elapsedRealtime();kotlinx.coroutines.delay(1000)}}
     LaunchedEffect(refresh) {
         while(true) {
             try {
-                val snapshot=withContext(Dispatchers.IO) { Triple(coordinator.summary(),tracker.list(),paper.snapshot()) }
-                summary=snapshot.first; records=snapshot.second; account=snapshot.third; error=null
+                val snapshot=withContext(Dispatchers.IO) {
+                    val a=paper.snapshot()
+                    val linked=runtime.ledger.trackingTransaction { a.second.filter{it.status!=PaperStatus.CLOSED}.mapNotNull{p->tracked(p.id)?.let{p.id to it}}.toMap() }
+                    Triple(coordinator.summary(),tracker.list(),a) to linked
+                }
+                summary=snapshot.first.first; records=snapshot.first.second; account=snapshot.first.third; positionForecasts=snapshot.second; error=null
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) { error = "Не удалось прочитать локальную базу: ${e.javaClass.simpleName}" }
             kotlinx.coroutines.delay(2000)
@@ -107,7 +114,7 @@ private enum class Screen(val title: String) {
                 when(settingsTab) {
                     0 -> FilterPanel(filters)
                     1 -> RiskPanel(paper)
-                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO и LIVE — раздельное чтение биржевых счетов."); InfoCard("Trading Core","Версия 0.13.0 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
+                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO и LIVE — раздельное чтение биржевых счетов."); InfoCard("Trading Core","Версия 0.13.1 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
                 }
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
@@ -161,7 +168,7 @@ private enum class Screen(val title: String) {
                         if(a.uncertain>0) InfoCard("Разрыв данных", "Новые виртуальные входы заблокированы. Остаток зарезервирован до восстановления синхронного потока; затем закрывается по наблюдаемой цене.")
                         val live=positions.filter { it.status!=PaperStatus.CLOSED }
                         if(live.isEmpty()) InfoCard("Нет открытых позиций","Новые позиции появляются при допуске рабочего прогноза.")
-                        live.forEach { p -> PositionTile(p) }
+                        live.forEach { p -> val m=markets[p.asset]; PositionTile(p,positionForecasts[p.id],freshQuote(m?.price,m?.tradeAge,m?.sampledElapsedMs,quoteClock)) }
                         TextButton(onClick={showStats=true;tab=Screen.HISTORY.name}){Text("История закрытых сделок")}
                     }
                     }

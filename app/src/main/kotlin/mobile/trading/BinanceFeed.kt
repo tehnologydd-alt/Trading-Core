@@ -11,7 +11,7 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 import android.os.SystemClock
 
-data class FeedStatus(val message: String = "Остановлен", val symbol: String = "BTCUSDT", val price: Double? = null, val flow: Flow? = null, val bars: Int = 0, val phase: Phase? = null, val reason: String = "", val candles: List<Candle> = emptyList(), val tradeAge:Long?=null, val depthAge:Long?=null, val reconnects:Int=0, val lastError:String?=null)
+data class FeedStatus(val message: String = "Остановлен", val symbol: String = "BTCUSDT", val price: Double? = null, val flow: Flow? = null, val bars: Int = 0, val phase: Phase? = null, val reason: String = "", val candles: List<Candle> = emptyList(), val tradeAge:Long?=null, val depthAge:Long?=null, val reconnects:Int=0, val lastError:String?=null, val sampledElapsedMs:Long?=null)
 /** Foreground-only public USD-M data; no keys, no order submission. */
 class BinanceFeed(private val tracker: ForecastTracker) {
     private val client=OkHttpClient.Builder().connectTimeout(10,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS).pingInterval(20,TimeUnit.SECONDS).build()
@@ -77,7 +77,7 @@ class BinanceFeed(private val tracker: ForecastTracker) {
                     if(!recovered && flow!=null && latest!=null && now-latest.time in 0..2000) { recovered=tracker.recoverPaper(symbol,latest) }
                     val analysis=core.analyze(symbol,60_000,bars.values.toList(),flow,now)
                     analysis.candidates.forEach { tracker.publish(it,now) }
-                    mutable.value=FeedStatus(if(flow!=null) "Синхронизирован" else if(latest==null) "Нет потока сделок" else if(b==null) "Стакан не готов" else if(t==null) "Прогрев 30 секунд или устаревшие сделки" else "Потоки не согласованы",symbol,latest?.takeIf { now-it.time in 0..5000 }?.price,flow,bars.size,analysis.state.phase,analysis.reason,bars.values.toList().takeLast(60),latest?.let{now-it.time},book.time.takeIf{it>0}?.let{now-it},reconnects,lastError)
+                    mutable.value=FeedStatus(if(flow!=null) "Синхронизирован" else if(latest==null) "Нет потока сделок" else if(b==null) "Стакан не готов" else if(t==null) "Прогрев 30 секунд или устаревшие сделки" else "Потоки не согласованы",symbol,latest?.takeIf { now-it.time in 0..5000 }?.price,flow,bars.size,analysis.state.phase,analysis.reason,bars.values.toList().takeLast(60),latest?.let{now-it.time},book.time.takeIf{it>0}?.let{now-it},reconnects,lastError,SystemClock.elapsedRealtime())
                     lastUi=now
                 }
             }

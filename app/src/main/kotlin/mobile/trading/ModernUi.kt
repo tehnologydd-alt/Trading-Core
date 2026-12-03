@@ -166,22 +166,52 @@ private fun reasonLabel(reason:String)=when(reason){
     }
     Text("Схема ценовых уровней · не график движения",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
 }
-@Composable internal fun PositionTile(p:PaperPosition){
+private fun quantityText(value:Double):String = java.math.BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()
+private fun moneyText(value:Double):String=String.format(java.util.Locale.US,"%.2f",value)
+@Composable internal fun PositionTile(p:PaperPosition,f:TrackedForecast?=null,quote:Double?=null){
+    val asset=p.asset.removeSuffix("USDT")
+    val v=p.valuation(quote)
+    val activeStop=f?.candidate?.invalidation?.let{if(p.breakEven&&p.hits>=1)feeAdjustedEntry(p.entry,p.feeRate,p.side) else it}
     Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
-                Column(Modifier.weight(1f)){Text(p.asset,style=MaterialTheme.typography.titleLarge);Text(if(p.status==PaperStatus.UNVERIFIED)"Разрыв данных" else "Открыта",style=MaterialTheme.typography.labelMedium,color=if(p.status==PaperStatus.UNVERIFIED)Amber else Positive)}
+                Column(Modifier.weight(1f)){Text(p.asset,style=MaterialTheme.typography.titleLarge);Text(if(p.status==PaperStatus.UNVERIFIED)"Разрыв данных" else "Открыта · Virtual",style=MaterialTheme.typography.labelMedium,color=if(p.status==PaperStatus.UNVERIFIED)Amber else Positive)}
                 StatusPill(p.side.name,if(p.side==Side.LONG)Positive else Negative)
             }
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                MetricTile("Вход",price(p.entry),Modifier.weight(1f));MetricTile("Остаток",price(p.remaining),Modifier.weight(1f))
+                MetricTile("Вход · USDT",price(p.entry),Modifier.weight(1f))
+                MetricTile("Текущая · USDT",quote?.let(::price)?:"—",Modifier.weight(1f))
             }
-            Text("Плечо ${p.leverage}× · маржа ${price(p.margin)} USDT",style=MaterialTheme.typography.labelMedium)
-            if(p.leverage>1) Text("Модельный уровень ликвидации: ${price(modelLiquidationPrice(p.entry,p.leverage,p.side,p.feeRate))}",style=MaterialTheme.typography.bodySmall,color=Amber)
+            Text("Объём при открытии: ${quantityText(p.quantity)} $asset",style=MaterialTheme.typography.bodyMedium)
+            Text("Открытый объём: ${quantityText(p.remaining)} $asset",style=MaterialTheme.typography.titleMedium)
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                MetricTile("Номинал при входе",moneyText(p.quantity*p.entry)+" USDT",Modifier.weight(1f))
+                MetricTile("Текущий номинал",v?.let{moneyText(it.marketNotional)+" USDT"}?:"—",Modifier.weight(1f))
+            }
+            Text("Плечо ${p.leverage}× · остаточная маржа ${moneyText(p.margin)} USDT",style=MaterialTheme.typography.labelMedium)
+            HorizontalDivider()
+            if(v!=null){
+                Text("Плавающий P&L: ${moneyText(v.floatingGross)} USDT",color=if(v.floatingGross>=0)Positive else Negative,style=MaterialTheme.typography.titleMedium)
+                Text("Чистый результат при закрытии: ${moneyText(v.estimatedTotalNet)} USDT",color=if(v.estimatedTotalNet>=0)Positive else Negative,style=MaterialTheme.typography.bodyMedium)
+                Text("Оценка по последней сделке, с учётом комиссий; не биржевой mark price.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }else Text("Плавающий P&L недоступен: нет актуальной котировки или позиция не проверена.",style=MaterialTheme.typography.bodySmall,color=Amber)
+            Text("Реализованный P&L: ${moneyText(p.realized)} USDT",color=if(p.realized>=0)Positive else Negative,style=MaterialTheme.typography.bodyMedium)
+            Text("Уплаченные комиссии: ${moneyText(p.fees)} USDT",style=MaterialTheme.typography.bodySmall)
+            HorizontalDivider()
+            Text("Уровни позиции",style=MaterialTheme.typography.titleMedium)
+            if(f!=null){
+                f.candidate.targets.forEachIndexed{i,tp->
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+                        Text("TP${i+1}",color=if(p.hits>i)Positive else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(price(tp)+" USDT")
+                        Text(if(p.hits>i)"Выполнен" else "Ожидает",style=MaterialTheme.typography.labelSmall,color=if(p.hits>i)Positive else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                activeStop?.let{Text("SL: ${price(it)} USDT",color=Negative,style=MaterialTheme.typography.titleSmall)}
+            }else Text("Уровни прогноза недоступны",color=Amber,style=MaterialTheme.typography.bodySmall)
             TargetProgress(p.hits)
-            Text("Реализовано: ${price(p.realized)} USDT",color=if(p.realized>=0)Positive else Negative,style=MaterialTheme.typography.titleMedium)
-            Text("Комиссии: ${price(p.fees)} USDT",style=MaterialTheme.typography.bodySmall)
             Text(if(p.breakEven && p.hits>=1)"Безубыток активирован" else if(p.breakEven)"Безубыток после TP1" else "Исходный стоп",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            if(p.leverage>1) Text("Модельная ликвидация: ${price(modelLiquidationPrice(p.entry,p.leverage,p.side,p.feeRate))} USDT",style=MaterialTheme.typography.bodySmall,color=Amber)
         }
     }
 }
