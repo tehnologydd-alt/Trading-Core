@@ -54,7 +54,7 @@ private enum class Screen(val title: String) {
     var tab by rememberSaveable { mutableStateOf(Screen.OVERVIEW.name) }
     var settings by rememberSaveable { mutableStateOf(false) }
     var showStats by rememberSaveable { mutableStateOf(true) }
-    var demoView by rememberSaveable { mutableStateOf(false) }
+    var accountView by rememberSaveable { mutableStateOf("VIRTUAL") }
     var settingsTab by rememberSaveable { mutableIntStateOf(0) }
     var forecastTab by rememberSaveable { mutableIntStateOf(0) }
     var refresh by remember { mutableIntStateOf(0) }
@@ -107,7 +107,7 @@ private enum class Screen(val title: String) {
                 when(settingsTab) {
                     0 -> FilterPanel(filters)
                     1 -> RiskPanel(paper)
-                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — чтение тестового счёта. LIVE отключён."); InfoCard("Trading Core","Версия 0.12.2 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
+                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO и LIVE — раздельное чтение биржевых счетов."); InfoCard("Trading Core","Версия 0.13.0 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
                 }
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
@@ -142,11 +142,13 @@ private enum class Screen(val title: String) {
                 }
                 Screen.TRADING -> {
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected=!demoView,onClick={demoView=false},label={Text("VIRTUAL")})
-                        FilterChip(selected=demoView,onClick={demoView=true},label={Text("DEMO")})
-                        FilterChip(selected=false,onClick={},enabled=false,label={Text("LIVE")})
+                        FilterChip(selected=accountView=="VIRTUAL",onClick={accountView="VIRTUAL"},label={Text("VIRTUAL")})
+                        FilterChip(selected=accountView=="DEMO",onClick={accountView="DEMO"},label={Text("DEMO")})
+                        FilterChip(selected=accountView=="LIVE",onClick={accountView="LIVE"},label={Text("LIVE")})
                     }
-                    if(demoView) DemoPanel() else {
+                    if(accountView!="VIRTUAL") {
+                        androidx.compose.runtime.key(accountView){ DemoPanel(core.AccountEnvironment.valueOf(accountView)) }
+                    } else {
                     SectionHeading("Виртуальная торговля","Без отправки ордеров на биржу")
                     AccountDashboard(account?.first,account?.third)
                     WalletPanel(paper,account?.first,onChanged={refresh++})
@@ -163,7 +165,7 @@ private enum class Screen(val title: String) {
                         TextButton(onClick={showStats=true;tab=Screen.HISTORY.name}){Text("История закрытых сделок")}
                     }
                     }
-                    Text("DEMO: чтение счёта. Биржевое исполнение и LIVE не включены.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("DEMO и LIVE: чтение счёта. Отправка биржевых ордеров отключена.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Screen.HISTORY -> {
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {

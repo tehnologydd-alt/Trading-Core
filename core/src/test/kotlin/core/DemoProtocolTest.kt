@@ -11,4 +11,12 @@ fun main(){
     check(runCatching{DemoProtocol.signedUrl("https://fapi.binance.com",1,secret)}.isFailure)
     check(runCatching{DemoProtocol.signedUrl(DemoProtocol.ACCOUNT,0,secret)}.isFailure)
     println("PASS DEMO host isolation and signed GET allowlist")
+    val live=DemoProtocol.signedReadUrl(AccountEnvironment.LIVE,DemoProtocol.ACCOUNT,123456789,secret)
+    check(live.startsWith("https://fapi.binance.com/fapi/v3/account?"))
+    check(AccountEnvironment.LIVE.hostname!=AccountEnvironment.DEMO.hostname)
+    for(env in AccountEnvironment.entries){
+        check(runCatching{DemoProtocol.signedReadUrl(env,"/fapi/v1/order",1,secret)}.isFailure)
+        check(runCatching{DemoProtocol.signedReadUrl(env,"https://example.com",1,secret)}.isFailure)
+    }
+    println("PASS LIVE host isolation and read-only endpoint allowlist")
 }

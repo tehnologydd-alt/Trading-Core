@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import core.DemoProtocol
+import core.AccountEnvironment
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -18,15 +19,15 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-internal class DemoVault(context:Context){
-    private val prefs=context.getSharedPreferences("demo_secure",Context.MODE_PRIVATE)
-    private val alias="trading-core-demo-v1"
+internal class DemoVault(context:Context,private val environment:AccountEnvironment=AccountEnvironment.DEMO){
+    private val prefs=context.getSharedPreferences(if(environment==AccountEnvironment.DEMO)"demo_secure" else "live_secure",Context.MODE_PRIVATE)
+    private val alias=if(environment==AccountEnvironment.DEMO)"trading-core-demo-v1" else "trading-core-live-v1"
     private fun store()=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
     private fun key(create:Boolean):SecretKey {
         val ks=store()
         val existing=ks.getKey(alias,null) as? SecretKey
         if(existing!=null)return existing
-        check(create){"Ключ хранилища отсутствует. Подключите DEMO заново."}
+        check(create){"Ключ хранилища отсутствует. Подключите ${environment.name} заново."}
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore").apply{
             init(KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).build())
@@ -44,7 +45,7 @@ internal class DemoVault(context:Context){
         }finally{bytes.fill(0)}
     }
     fun read():Pair<String,ByteArray>{
-        check(exists()){"Сначала подключите DEMO"}
+        check(exists()){"Сначала подключите ${environment.name}"}
         val cipher=Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE,key(false),GCMParameterSpec(128,Base64.decode(prefs.getString("iv",null)!!,Base64.NO_WRAP)))
         val raw=cipher.doFinal(Base64.decode(prefs.getString("ciphertext",null)!!,Base64.NO_WRAP))
@@ -58,27 +59,27 @@ internal class DemoVault(context:Context){
 internal data class DemoPosition(val symbol:String,val side:String,val amount:String,val entry:String,val mark:String,val pnl:String,val liquidation:String)
 internal data class DemoOrder(val symbol:String,val side:String,val type:String,val id:String,val price:String,val quantity:String,val status:String,val conditional:Boolean)
 internal data class DemoSnapshot(val received:Long,val wallet:String,val available:String,val pnl:String,val positions:List<DemoPosition>,val orders:List<DemoOrder>,val conditionalOrders:List<DemoOrder>?,val conditionalError:String?)
-internal class DemoClient{
+internal class DemoClient(private val environment:AccountEnvironment=AccountEnvironment.DEMO){
     private val http=OkHttpClient.Builder().connectTimeout(10,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS).callTimeout(20,TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
     private fun get(url:String,api:String?=null):String{
         val request=Request.Builder().url(url).get().apply{if(api!=null)header("X-MBX-APIKEY",api)}.build()
-        check(request.url.scheme=="https"&&request.url.host=="demo-fapi.binance.com")
+        check(request.url.scheme=="https"&&request.url.host==environment.hostname)
         try{
             return http.newCall(request).execute().use{r->
-                val body=r.body?.string()?:error("Пустой ответ DEMO")
+                val body=r.body?.string()?:error("Пустой ответ ${environment.name}")
                 if(!r.isSuccessful){
                     val code=runCatching{JSONObject(body).optInt("code",0)}.getOrDefault(0)
-                    error("DEMO HTTP ${r.code} · код Binance $code")
+                    error("${environment.name} HTTP ${r.code} · код Binance $code")
                 }
                 body
             }
-        }catch(e:java.io.IOException){error("Сетевой сбой DEMO: ${e.javaClass.simpleName}")}
+        }catch(e:java.io.IOException){error("Сетевой сбой ${environment.name}: ${e.javaClass.simpleName}")}
     }
     private fun array(raw:String)=JSONArray(raw).let{a->List(a.length()){a.getJSONObject(it)}}
     suspend fun snapshot(api:String,secret:ByteArray):DemoSnapshot=withContext(Dispatchers.IO){
-        val server=JSONObject(get(DemoProtocol.HOST+DemoProtocol.TIME)).getLong("serverTime")
+        val server=JSONObject(get(environment.host+DemoProtocol.TIME)).getLong("serverTime")
         val started=android.os.SystemClock.elapsedRealtime()
-        fun signed(path:String)=get(DemoProtocol.signedUrl(path,server+android.os.SystemClock.elapsedRealtime()-started,secret),api)
+        fun signed(path:String)=get(DemoProtocol.signedReadUrl(environment,path,server+android.os.SystemClock.elapsedRealtime()-started,secret),api)
         val account=JSONObject(signed(DemoProtocol.ACCOUNT))
         val assets=account.getJSONArray("assets")
         val usdt=(0 until assets.length()).map{assets.getJSONObject(it)}.firstOrNull{it.getString("asset")=="USDT"}

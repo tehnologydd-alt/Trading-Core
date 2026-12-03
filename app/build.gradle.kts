@@ -2,7 +2,7 @@ plugins { id("com.android.application"); kotlin("android"); id("org.jetbrains.ko
 android {
     namespace = "mobile.trading"
     compileSdk = 35
-    defaultConfig { applicationId = "mobile.trading.core"; minSdk = 26; targetSdk = 35; versionCode = 16; versionName = "0.12.2"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
+    defaultConfig { applicationId = "mobile.trading.core"; minSdk = 26; targetSdk = 35; versionCode = 17; versionName = "0.13.0"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
     buildFeatures { compose = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }

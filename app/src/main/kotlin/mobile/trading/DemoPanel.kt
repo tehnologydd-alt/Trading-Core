@@ -9,11 +9,14 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import java.util.Date
+import core.AccountEnvironment
 
-@Composable internal fun DemoPanel(){
+@Composable internal fun DemoPanel(environment:AccountEnvironment=AccountEnvironment.DEMO){
+    val mode=environment.name
+    val live=environment==AccountEnvironment.LIVE
     val context=LocalContext.current
-    val vault=remember{DemoVault(context.applicationContext)}
-    val client=remember{DemoClient()}
+    val vault=remember(environment){DemoVault(context.applicationContext,environment)}
+    val client=remember(environment){DemoClient(environment)}
     var configured by remember{mutableStateOf(vault.exists())}
     var api by remember{mutableStateOf("")}
     var secret by remember{mutableStateOf("")}
@@ -37,20 +40,21 @@ import java.util.Date
             }catch(e:CancellationException){throw e}
             catch(e:Exception){
                 stale=true
-                error=if(e is IllegalStateException)e.message?:"Ошибка DEMO" else "Ошибка DEMO: "+e.javaClass.simpleName
+                error=if(e is IllegalStateException)e.message?:"Ошибка $mode" else "Ошибка $mode: "+e.javaClass.simpleName
                 retry=(retry*2).coerceAtMost(60_000L)
             }finally{busy=false}
             if(autoRefresh)delay(retry)
         }while(autoRefresh && isActive)
     }
-    SectionHeading("Binance DEMO","USDⓈ-M Futures · чтение тестового счёта")
+    SectionHeading("Binance $mode",if(live)"USDⓈ-M Futures · реальный счёт · только чтение" else "USDⓈ-M Futures · чтение тестового счёта")
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             StatusPill(if(stale)"Данные устарели" else if(snapshot!=null)"Снимок получен" else if(busy)"Подключение" else if(configured)"Ключ сохранён" else "Не подключён",if(snapshot!=null&&!stale)Positive else Amber)
-            Text("Вводите только HMAC API-ключи тестового счёта Binance. Хранение на телефоне с Android Keystore. Ключи не включаются в архив Trading Core.")
+            Text(if(live)"Используйте отдельный HMAC API-ключ реального счёта с разрешением чтения, без вывода средств и торговых разрешений. LIVE пока не выставляет ордера." else "Вводите только HMAC API-ключи тестового счёта Binance.")
+            Text("Хранение на телефоне с Android Keystore. Ключи не включаются в архив Trading Core.")
             if(!configured){
-                OutlinedTextField(api,{api=it},label={Text("DEMO API key")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth(),enabled=!busy)
-                OutlinedTextField(secret,{secret=it},label={Text("DEMO secret key")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth(),enabled=!busy)
+                OutlinedTextField(api,{api=it},label={Text("$mode API key")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth(),enabled=!busy)
+                OutlinedTextField(secret,{secret=it},label={Text("$mode secret key")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth(),enabled=!busy)
                 Button(enabled=!busy&&api.isNotBlank()&&secret.isNotBlank(),onClick={
                     val key=api.trim();val token=secret.trim();busy=true;error=null
                     scope.launch{
@@ -60,7 +64,7 @@ import java.util.Date
                             withContext(Dispatchers.IO){vault.save(key,token)}
                             snapshot=data;stale=false;api="";secret="";configured=true
                         }catch(e:CancellationException){throw e}
-                        catch(e:Exception){error=if(e is IllegalStateException)e.message?:"Ошибка DEMO" else "Ошибка DEMO: "+e.javaClass.simpleName}
+                        catch(e:Exception){error=if(e is IllegalStateException)e.message?:"Ошибка $mode" else "Ошибка $mode: "+e.javaClass.simpleName}
                         finally{bytes.fill(0);busy=false}
                     }
                 }){Text("Проверить и подключить")}
@@ -83,13 +87,13 @@ import java.util.Date
     snapshot?.let{s->
         Card(Modifier.fillMaxWidth()){
             Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                Text("DEMO · баланс USDT",style=MaterialTheme.typography.titleMedium)
+                Text("$mode · баланс USDT",style=MaterialTheme.typography.titleMedium)
                 Text(s.wallet,style=MaterialTheme.typography.headlineMedium)
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){MetricTile("Доступно",s.available,Modifier.weight(1f));MetricTile("Плавающий P&L",s.pnl,Modifier.weight(1f))}
                 Text((if(stale)"Последние сохранённые данные: " else "Последний снимок: ")+Date(s.received).toString(),style=MaterialTheme.typography.bodySmall,color=if(stale)Amber else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        SectionHeading("Позиции · ${s.positions.size}","Все активы тестового счёта")
+        SectionHeading("Позиции · ${s.positions.size}",if(live)"Все активы реального счёта" else "Все активы тестового счёта")
         if(s.positions.isEmpty())Text("Открытых позиций нет")
         s.positions.forEach{p->Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
             Text("${p.symbol} · ${p.side}",style=MaterialTheme.typography.titleMedium)
@@ -97,7 +101,7 @@ import java.util.Date
             Text("Mark ${p.mark} · P&L ${p.pnl} USDT")
             Text("Ликвидация ${p.liquidation}")
         }}}
-        SectionHeading("Обычные ордера · ${s.orders.size}","Данные Binance DEMO")
+        SectionHeading("Обычные ордера · ${s.orders.size}","Данные Binance $mode")
         if(s.orders.isEmpty())Text("Нет открытых ордеров")
         s.orders.forEach{DemoOrderCard(it)}
         SectionHeading("Условные ордера","TP/SL и другие algo-ордера")
@@ -105,7 +109,7 @@ import java.util.Date
         else if(s.conditionalOrders.isEmpty())Text("Нет открытых условных ордеров")
         else s.conditionalOrders.forEach{DemoOrderCard(it)}
     }
-    Text("DEMO обновляется последовательно каждые 5 секунд после успешного запроса, при ошибках — с паузой до 60 секунд. Автообновление работает на открытом экране DEMO. Данные не смешиваются с виртуальной статистикой. Отправка, изменение и отмена биржевых ордеров пока отключены. Virtual продолжает работать независимо.",style=MaterialTheme.typography.bodySmall)
+    Text("$mode обновляется последовательно каждые 5 секунд после успешного запроса, при ошибках — с паузой до 60 секунд. Автообновление работает на открытом экране $mode. Данные не смешиваются с виртуальной статистикой. Отправка, изменение и отмена биржевых ордеров пока отключены. Virtual продолжает работать независимо.",style=MaterialTheme.typography.bodySmall)
 }
 @Composable private fun DemoOrderCard(o:DemoOrder){
     Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
