@@ -8,11 +8,29 @@ import core.*
 import org.json.JSONObject
 
 /** Previous cycles survive subsequent entries. Current intent is still owned by DemoAutoStore. */
-internal class DemoExecutionArchive(context:Context):SQLiteOpenHelper(context.applicationContext,"demo_execution_archive.db",null,1){
+internal class DemoExecutionArchive(context:Context):SQLiteOpenHelper(context.applicationContext,"demo_execution_archive.db",null,2){
     override fun onCreate(db:SQLiteDatabase){
         db.execSQL("CREATE TABLE cycles (signal TEXT PRIMARY KEY NOT NULL, state TEXT NOT NULL)")
+        createSettlements(db)
     }
-    override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int)=error("Unsupported migration")
+    private fun createSettlements(db:SQLiteDatabase){
+        db.execSQL("CREATE TABLE settlements (account TEXT NOT NULL, signal TEXT NOT NULL, checked INTEGER NOT NULL, result TEXT NOT NULL, PRIMARY KEY(account,signal))")
+    }
+    override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int){
+        require(oldVersion==1&&newVersion==2);createSettlements(db)
+    }
+    fun allCycles():List<JSONObject> = readableDatabase.rawQuery("SELECT state FROM cycles",null).use{c->buildList{
+        while(c.moveToNext())add(JSONObject(c.getString(0)))
+    }}
+    fun settlement(account:String,signal:String):JSONObject?=readableDatabase.rawQuery("SELECT result FROM settlements WHERE account=? AND signal=?",arrayOf(account,signal)).use{c->if(c.moveToFirst())JSONObject(c.getString(0))else null}
+    fun settlements(account:String):Map<String,JSONObject> = readableDatabase.rawQuery("SELECT signal,result FROM settlements WHERE account=?",arrayOf(account)).use{c->buildMap{
+        while(c.moveToNext())put(c.getString(0),JSONObject(c.getString(1)))
+    }}
+    fun saveSettlement(account:String,signal:String,result:JSONObject){
+        check(writableDatabase.insertWithOnConflict("settlements",null,ContentValues().apply{
+            put("account",account);put("signal",signal);put("checked",result.getLong("checked"));put("result",result.toString())
+        },SQLiteDatabase.CONFLICT_REPLACE)!=-1L)
+    }
     fun save(s:JSONObject){
         check(writableDatabase.insertWithOnConflict("cycles",null,ContentValues().apply{put("signal",s.getString("signal"));put("state",s.toString())},SQLiteDatabase.CONFLICT_REPLACE)!=-1L)
     }
@@ -24,14 +42,14 @@ internal class DemoExecutionArchive(context:Context):SQLiteOpenHelper(context.ap
         }}
     }
 }
-internal data class ForecastExecution(val paper:PaperPosition?,val demo:JSONObject?,val fills:List<DemoFill>)
+internal data class ForecastExecution(val paper:PaperPosition?,val demo:JSONObject?,val fills:List<DemoFill>,val settlement:JSONObject?=null)
 internal fun loadForecastExecutions(context:Context,ledger:SqlLedger,ids:Set<String>):Map<String,ForecastExecution>{
     if(ids.isEmpty())return emptyMap()
     val paper=ledger.trackingTransaction{val tx=this as PaperTransaction;ids.associateWith{tx.paperPosition(it)}}
     val archived=DemoExecutionArchive(context).use{it.read(ids)}.toMutableMap()
     // Read current after archive. If begin raced, a missing old cycle is recovered on the next UI refresh.
     DemoAutoStore(context).states().forEach{s->val id=s.optString("signal");if(id in ids)archived[id]=s}
-    return DemoHistoryDb(context).use{db->ids.associateWith{id->
+    return DemoExecutionArchive(context).use{settlements->DemoHistoryDb(context).use{db->ids.associateWith{id->
         val s=archived[id]
         val fills=if(s==null)emptyList()else{
             val orderIds=mutableSetOf<String>()
@@ -40,6 +58,6 @@ internal fun loadForecastExecutions(context:Context,ledger:SqlLedger,ids:Set<Str
             targets?.keys()?.forEach{k->targets.optJSONObject(k)?.optString("orderId")?.takeIf{it.matches(Regex("[0-9]+"))&&it!="0"}?.let{orderIds.add(it)}}
             db.fillsForOrders(s.getString("account"),s.getString("symbol"),orderIds)
         }
-        ForecastExecution(paper[id],s,fills)
-    }}
+        ForecastExecution(paper[id],s,fills,s?.let{settlements.settlement(it.getString("account"),id)})
+    }}}
 }

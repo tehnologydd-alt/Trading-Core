@@ -21,9 +21,13 @@ import org.json.JSONObject
     val fresh=checkedAt>0&&now-checkedAt in 0..30_000
     val remaining=s?.optString("remaining")?.toBigDecimalOrNull()
     val open=fresh&&remaining?.signum()==1
+    val settlement=info?.settlement
+    val settled=settlement?.optString("status")=="VERIFIED"
+    val net=settlement?.optString("net")?.toBigDecimalOrNull()
     val demoText=when{
         info==null->"Загрузка"
         s==null->"Нет связанного ордера"
+        settled->"Закрыта · результат сверён"
         phase=="DONE"&&filled?.signum()==0->"Вход не исполнен"
         phase=="DONE"&&verifiedFlat->"Цикл завершён · позиции нет"
         phase=="DONE"->"Цикл завершён · детали не подтверждены"
@@ -65,6 +69,8 @@ import org.json.JSONObject
         if(s.optBoolean("breakEven",false))Text("Безубыток: "+when(s.optString("beState")){"ACTIVE"->"новый SL подтверждён · "+s.optString("bePrice");"CONFIRMED"->"новый SL подтверждён, проверка отмены старого";"REJECTED"->"не принят, исходный SL сохранён";"PENDING"->"ожидание подтверждения, исходный SL сохранён";"NOT_NEEDED"->"исходный SL не хуже";else->"после исполнения TP1"},style=MaterialTheme.typography.bodySmall,color=if(s.optString("beState")=="ACTIVE")Positive else Amber)
         s.optString("lastError").takeIf{it.isNotBlank()}?.let{Text(it,color=Negative,style=MaterialTheme.typography.bodySmall)}
     }
+    if(settled&&net!=null)Text("Чистый результат DEMO: "+net.stripTrailingZeros().toPlainString()+" USDT",color=if(net.signum()>0)Positive else if(net.signum()<0)Negative else MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.titleMedium)
+    else if(phase=="DONE"&&filled?.signum()==1)Text("DEMO: окончательная сверка · "+(settlement?.optString("reason")?.ifBlank{"ожидается"}?:"ожидается"),color=Amber,style=MaterialTheme.typography.bodySmall)
     if(p!=null||s!=null)TextButton(onClick={expanded=!expanded}){Text(if(expanded)"Скрыть исполнение" else "Подробнее об исполнении")}
     if(expanded){
         p?.let{
@@ -82,9 +88,15 @@ import org.json.JSONObject
             if(fresh&&phase!="DONE")Text("Остаток: "+(remaining?.toPlainString()?:"—"),style=MaterialTheme.typography.bodySmall)
             Text("Плечо: "+s.optString("actualLeverage").ifBlank{"не получено из API"},style=MaterialTheme.typography.bodySmall)
             if(open&&phase!="DONE"&&s.optString("positionPnl").isNotBlank())Text("Плавающий P&L по последней сверке: "+s.optString("positionPnl")+" USDT",style=MaterialTheme.typography.bodySmall)
-            val fills=info?.fills.orEmpty()
-            if(fills.isEmpty())Text("Комиссии: ожидается импорт фактических исполнений.",style=MaterialTheme.typography.bodySmall,color=Amber)
-            else{
+            if(settled&&settlement!=null){
+                Text("Реализованный P&L: "+settlement.optString("pnl")+" USDT")
+                Text("Комиссии: "+settlement.optString("fees")+" USDT")
+                Text("Funding: "+settlement.optString("funding")+" USDT")
+                Text("Закрытие: "+java.util.Date(settlement.optLong("closed"))+" · исполнений "+settlement.optInt("fills"),style=MaterialTheme.typography.labelSmall)
+            }
+            val fills=if(settled)emptyList()else info?.fills.orEmpty()
+            if(!settled&&fills.isEmpty())Text("Комиссии: ожидается импорт фактических исполнений.",style=MaterialTheme.typography.bodySmall,color=Amber)
+            else if(!settled){
                 val groups=fills.groupBy{it.commissionAsset}
                 groups.forEach{(asset,rows)->Text("Комиссии известных исполнений: "+rows.fold(BigDecimal.ZERO){a,b->a+b.commission.toBigDecimal()}.stripTrailingZeros().toPlainString()+" "+asset,style=MaterialTheme.typography.bodySmall)}
                 Text("Реализованный P&L известных исполнений: "+fills.fold(BigDecimal.ZERO){a,b->a+b.pnl.toBigDecimal()}.stripTrailingZeros().toPlainString()+" USDT",style=MaterialTheme.typography.bodySmall)

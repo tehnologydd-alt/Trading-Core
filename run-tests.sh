@@ -30,3 +30,5 @@ java -cp "$jar" core.DemoOrderProtocolTestKt
 java -cp "$jar" core.StopAnchorTestKt
 
 java -cp "$jar" core.DemoAutoMathTestKt
+
+java -cp "$jar" core.DemoSettlementTestKt

@@ -29,6 +29,7 @@ import java.math.BigDecimal
     }
     Card(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         Text("Журнал исполнений DEMO",style=MaterialTheme.typography.titleMedium)
+        DemoVerifiedResults()
         Text("Последние 24 часа · выбранные активы и активы открытых позиций. Комиссии по фактическим исполнениям Binance.",style=MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
             Button(onClick={expanded=!expanded},enabled=!busy){Text(if(expanded)"Скрыть" else "Открыть журнал")}
