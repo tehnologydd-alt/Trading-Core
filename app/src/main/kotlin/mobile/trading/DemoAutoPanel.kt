@@ -16,11 +16,11 @@ import kotlinx.coroutines.*
     var enabled by remember{mutableStateOf(store.enabled())}
     var active by remember{mutableStateOf(store.active())}
     var status by remember{mutableStateOf(store.status())}
-    var cycle by remember{mutableStateOf(store.state()?.optString("phase"))}
+    var cycles by remember{mutableStateOf(store.states())}
     var confirm by remember{mutableStateOf(false)}
     var error by remember{mutableStateOf<String?>(null)}
     val scope=rememberCoroutineScope()
-    LaunchedEffect(Unit){while(true){enabled=store.enabled();active=store.active();status=store.status();cycle=store.state()?.optString("phase");delay(1000)}}
+    LaunchedEffect(Unit){while(true){enabled=store.enabled();active=store.active();status=store.status();cycles=store.states();delay(1000)}}
     fun change(v:Boolean){scope.launch{try{withContext(Dispatchers.IO){store.enable(v)};enabled=v;error=null}catch(e:CancellationException){throw e}catch(e:Exception){error=e.message?:"Ошибка настройки"}}}
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -29,13 +29,14 @@ import kotlinx.coroutines.*
                 Switch(checked=enabled,onCheckedChange={v->if(v)confirm=true else change(false)})
             }
             Text(status,color=if(active)Amber else MaterialTheme.colorScheme.onSurfaceVariant)
-            cycle?.let{Text("Стадия: "+it,style=MaterialTheme.typography.labelSmall)}
+            Text("Активные циклы: "+cycles.count{it.optString("phase")!="DONE"}+" / 3",style=MaterialTheme.typography.labelMedium)
+            cycles.forEach{c->Text(c.optString("symbol")+" · "+c.optString("phase"),style=MaterialTheme.typography.labelSmall);c.optString("lastError").takeIf{it.isNotBlank()}?.let{Text(it,color=Negative,style=MaterialTheme.typography.labelSmall)}}
             Text(if(monitor.running)"Фоновый сервис активен" else "Запустите наблюдение на Обзоре",color=if(monitor.running)Positive else Amber)
-            Text("Тестовый пилот: один цикл на пустом One-way DEMO счёте. IOC вход, биржевой SL, до трёх reduce-only целей. Плечо, маржа, риск и дневной лимит берутся из настроек риска. После подтверждённого TP1 перенос SL с оценкой комиссий; исходный стоп сохраняется до подтверждения нового. Пока один цикл.",style=MaterialTheme.typography.bodySmall)
+            Text("Тестовый режим: до трёх независимых циклов, по одному на актив, One-way DEMO. IOC вход, биржевой SL, до трёх reduce-only целей. Плечо, маржа, риск и дневной лимит берутся из настроек риска. После подтверждённого TP1 перенос SL с оценкой комиссий; исходный стоп сохраняется до подтверждения нового. Общий резерв дневного риска учитывает уже открытые позиции.",style=MaterialTheme.typography.bodySmall)
             Text("Выключение прекращает новые входы; текущий цикл продолжает сверку при работающем сервисе. При ошибке проверяйте позиции и ордера на самой DEMO-бирже.",style=MaterialTheme.typography.labelSmall)
             error?.let{Text(it,color=Negative)}
         }
     }
-    if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("Включить автоматический DEMO?")},text={Text("Только тестовый сервер Binance. Используйте отдельный пустой тестовый счёт. Автоматически будут отправляться новые ордера по рабочим прогнозам. Реальные средства не используются.")},confirmButton={TextButton(onClick={confirm=false;change(true)}){Text("Включить DEMO")}},dismissButton={TextButton(onClick={confirm=false}){Text("Отмена")}})
+    if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("Включить автоматический DEMO?")},text={Text("Только тестовый сервер Binance. Используйте отдельный тестовый счёт без сторонних позиций и ордеров. Автоматически будут отправляться новые ордера по рабочим прогнозам. Реальные средства не используются.")},confirmButton={TextButton(onClick={confirm=false;change(true)}){Text("Включить DEMO")}},dismissButton={TextButton(onClick={confirm=false}){Text("Отмена")}})
     return enabled||active
 }

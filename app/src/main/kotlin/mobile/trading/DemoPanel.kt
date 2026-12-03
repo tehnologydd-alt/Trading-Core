@@ -87,7 +87,7 @@ import core.AccountEnvironment
     if(!live && configured) {
         val automatic=DemoAutoPanel()
         if(!automatic)DemoExecutionPanel(favorites,onUpdated={refreshRequest++})
-        val assets=(favorites+snapshot?.positions.orEmpty().map{it.symbol}+snapshot?.orders.orEmpty().map{it.symbol}).distinct().take(10)
+        val assets=(favorites+DemoAutoStore(context).states().map{it.optString("symbol")}+snapshot?.positions.orEmpty().map{it.symbol}+snapshot?.orders.orEmpty().map{it.symbol}).filter{it.matches(Regex("[A-Z0-9]{1,20}USDT"))}.distinct().take(10)
         DemoJournalPanel(assets)
     }
     snapshot?.let{s->

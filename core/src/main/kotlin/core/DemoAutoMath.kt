@@ -11,9 +11,13 @@ object DemoAutoMath {
             else entry.multiply(one-fee).divide(one+fee,24,RoundingMode.FLOOR)
         return round(precise,tick,long)
     }
-    fun remainingDailyRisk(limit:BigDecimal,net:BigDecimal):BigDecimal{
-        require(limit.signum()>0)
-        return (limit+net.min(BigDecimal.ZERO)).max(BigDecimal.ZERO)
+    fun remainingDailyRisk(limit:BigDecimal,net:BigDecimal,reserved:BigDecimal=BigDecimal.ZERO):BigDecimal{
+        require(limit.signum()>0&&reserved.signum()>=0)
+        return (limit+net.min(BigDecimal.ZERO)-reserved).max(BigDecimal.ZERO)
+    }
+    fun reservedRisk(entry:BigDecimal,stop:BigDecimal,qty:BigDecimal,fee:BigDecimal):BigDecimal{
+        require(entry.signum()>0&&stop.signum()>0&&qty.signum()>0&&fee.signum()>=0)
+        return qty*((entry-stop).abs()+(entry+stop)*fee)
     }
     fun riskQuantity(entry:BigDecimal,stop:BigDecimal,fee:BigDecimal,balance:BigDecimal,available:BigDecimal,maxMargin:BigDecimal,riskPercent:BigDecimal,dailyRemaining:BigDecimal,leverage:Int,exchangeCap:BigDecimal,rules:DemoSymbolRules):BigDecimal{
         require(leverage in 1..20&&entry.signum()>0&&stop.signum()>0&&entry!=stop&&fee.signum()>=0&&fee<BigDecimal("0.01"))

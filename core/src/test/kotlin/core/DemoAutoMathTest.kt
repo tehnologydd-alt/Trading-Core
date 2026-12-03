@@ -17,5 +17,8 @@ fun main(){
     val qty=DemoAutoMath.riskQuantity(d("100"),d("95"),d("0.001"),d("1000"),d("1000"),d("100"),d("1"),d("30"),10,d("10000"),rules)
     check(qty*(d("5")+d("195")*d("0.001"))<=d("10"))
     check(qty*d("100")<=d("1000"))
-    println("PASS DEMO rounding, targets, daily risk, fee-adjusted stop and sizing")
+    check(DemoAutoMath.remainingDailyRisk(d("30"),d("-10"),d("12")).compareTo(d("8"))==0)
+    check(DemoAutoMath.remainingDailyRisk(d("30"),d("-10"),d("21")).signum()==0)
+    check(DemoAutoMath.reservedRisk(d("100"),d("95"),d("2"),d("0.001")).compareTo(d("10.390"))==0)
+    println("PASS DEMO rounding, targets, portfolio daily risk, fee-adjusted stop and sizing")
 }

@@ -30,7 +30,7 @@ internal fun loadForecastExecutions(context:Context,ledger:SqlLedger,ids:Set<Str
     val paper=ledger.trackingTransaction{val tx=this as PaperTransaction;ids.associateWith{tx.paperPosition(it)}}
     val archived=DemoExecutionArchive(context).use{it.read(ids)}.toMutableMap()
     // Read current after archive. If begin raced, a missing old cycle is recovered on the next UI refresh.
-    DemoAutoStore(context).state()?.let{s->val id=s.optString("signal");if(id in ids)archived[id]=s}
+    DemoAutoStore(context).states().forEach{s->val id=s.optString("signal");if(id in ids)archived[id]=s}
     return DemoHistoryDb(context).use{db->ids.associateWith{id->
         val s=archived[id]
         val fills=if(s==null)emptyList()else{

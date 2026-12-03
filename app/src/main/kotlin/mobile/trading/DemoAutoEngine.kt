@@ -21,19 +21,41 @@ internal class DemoAutoStore(private val context:Context){
     fun enabled()=p.getBoolean("enabled",false)
     fun armedAt()=p.getLong("armed",0)
     fun lastAttempt()=p.getLong("attempt",0)
-    fun state():JSONObject?=p.getString("cycle",null)?.let{JSONObject(it)}
-    fun active()=state()?.optString("phase")?.let{it!="DONE"}==true
+    // Legacy single cycle remains readable until first successful atomic write of v2 state.
+    fun states():List<JSONObject>{
+        val raw=p.getString("cycles_v2",null)
+        if(raw==null)return listOfNotNull(p.getString("cycle",null)?.let{JSONObject(it)})
+        val rows=JSONArray(raw)
+        return List(rows.length()){rows.getJSONObject(it)}
+    }
+    fun activeStates()=states().filter{it.getString("phase")!="DONE"}
+    fun active()=activeStates().isNotEmpty()
+    fun state()=states().lastOrNull()
+    private fun write(rows:List<JSONObject>,at:Long?=null){
+        check(rows.map{it.getString("signal")}.distinct().size==rows.size)
+        val edit=p.edit().putString("cycles_v2",JSONArray(rows).toString()).remove("cycle")
+        if(at!=null)edit.putLong("attempt",maxOf(at,lastAttempt()))
+        check(edit.commit()){"Не удалось сохранить состояние DEMO"}
+    }
     fun status()=p.getString("status","Автовход выключен")!!
     fun message(s:String){p.edit().putString("status",s).apply()}
     fun enable(v:Boolean){
         if(!v){check(p.edit().putBoolean("enabled",false).commit());return}
         synchronized(DemoExecutionLock){check(p.edit().putBoolean("enabled",true).putLong("armed",System.currentTimeMillis()).commit())}
     }
-    fun save(s:JSONObject){check(p.edit().putString("cycle",s.toString()).commit()){"Не удалось сохранить состояние DEMO"}}
+    fun save(s:JSONObject){
+        val rows=states()
+        check(rows.any{it.getString("signal")==s.getString("signal")}){"Цикл DEMO отсутствует"}
+        write(rows.map{if(it.getString("signal")==s.getString("signal"))s else it})
+    }
     fun begin(s:JSONObject,at:Long){
-        // Archive the previous cycle before replacing the durable current intent.
-        state()?.let{old->check(old.getString("phase")=="DONE");DemoExecutionArchive(context).use{it.save(old)}}
-        check(p.edit().putString("cycle",s.toString()).putLong("attempt",at).commit()){"Не удалось сохранить намерение DEMO"}
+        val rows=states()
+        val active=rows.filter{it.getString("phase")!="DONE"}
+        check(active.size<3&&active.none{it.getString("symbol")==s.getString("symbol")})
+        check(rows.none{it.getString("signal")==s.getString("signal")})
+        // Commit completed history before replacing it in the preference snapshot.
+        DemoExecutionArchive(context).use{db->rows.filter{it.getString("phase")=="DONE"}.forEach{db.save(it)}}
+        write(active+s,at)
     }
 }
 private class AutoApiError(val code:Int,val status:Int):IllegalStateException("DEMO HTTP "+status+" · Binance "+code)
@@ -121,8 +143,8 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
     private fun phase(s:JSONObject,value:String){s.put("phase",value);store.save(s)}
     private fun id(s:JSONObject,suffix:String)=s.getString("base")+"-"+suffix
     private fun positions(api:DemoAutoApi,s:JSONObject):BigDecimal{
-        val p=api.positions()
-        check(p.all{it.getString("symbol")==s.getString("symbol")&&it.getString("positionSide")=="BOTH"}){"Обнаружена сторонняя позиция; требуется ручная проверка"}
+        val p=api.positions().filter{it.getString("symbol")==s.getString("symbol")}
+        check(p.size<=1&&p.all{it.getString("positionSide")=="BOTH"}){"Неоднозначная позиция по активу; требуется ручная проверка"}
         val amount=p.singleOrNull()?.getString("positionAmt")?.toBigDecimal()?:BigDecimal.ZERO
         check(amount.signum()==0||amount.signum()==if(s.getString("side")=="BUY")1 else -1){"Направление позиции изменено"}
         val filled=s.optString("filled","0").toBigDecimal()
@@ -142,10 +164,7 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
             catch(e:Exception){
                 val message="DEMO: "+(if(e is IllegalStateException)e.message?.take(180) else e.javaClass.simpleName)
                 store.message(message)
-                // Error belongs only to the active durable cycle, not unrelated forecasts.
-                withContext(Dispatchers.IO){synchronized(DemoExecutionLock){
-                    store.state()?.takeIf{it.optString("phase")!="DONE"}?.let{it.put("lastError",message).put("errorAt",System.currentTimeMillis());store.save(it)}
-                }}
+                // Account-level failure is not attributed to unrelated forecast cards.
             }
             delay(5000)
         }
@@ -156,25 +175,42 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
         val (apiKey,key)=vault.read()
         try{
             val api=DemoAutoApi(apiKey,key)
-            val current=store.state()
-            if(current!=null&&current.getString("phase")!="DONE"){
-                check(current.getString("account")==fingerprint(apiKey)){"Ключ DEMO изменён; восстановите исходное подключение"}
-                follow(api,current)
-                return
+            val current=store.activeStates()
+            check(current.all{it.getString("account")==fingerprint(apiKey)}){"Ключ DEMO изменён; восстановите исходное подключение"}
+            // First service uncertain/unprotected entries, then regular monitoring. Isolate a cycle failure.
+            var failed=false
+            for(s in current.sortedBy{if(it.getString("phase")=="MONITOR")1 else 0}){
+                try{follow(api,s)}catch(ex:Exception){
+                    if(ex is CancellationException)throw ex
+                    failed=true
+                    val message="DEMO "+s.getString("symbol")+": "+(if(ex is IllegalStateException)ex.message?.take(160) else ex.javaClass.simpleName)
+                    s.put("lastError",message).put("errorAt",System.currentTimeMillis());store.save(s);store.message(message)
+                }
             }
-            if(!store.enabled()||!runtime.wantsMonitoring())return
+            if(failed||!store.enabled()||!runtime.wantsMonitoring())return
+            val active=store.activeStates()
+            val policy=PaperManager(runtime.ledger).risk()
+            val maxPositions=minOf(3,policy.maxPositions,runtime.portfolio.favorites.value.size)
+            if(active.size>=maxPositions){store.message("DEMO: сопровождается "+active.size+" / "+maxPositions+" позиций");return}
+            val checkTime=System.currentTimeMillis()
+            if(active.any{it.getString("phase")!="MONITOR"||it.optString("slStatus")!="NEW"||checkTime-it.optLong("slCheckedAt",0) !in 0..30_000||checkTime-it.optLong("positionCheckedAt",0) !in 0..30_000||it.optString("lastError").isNotBlank()}){
+                store.message("DEMO: новые входы заблокированы до сверки защиты");return
+            }
+            val occupied=active.map{it.getString("symbol")}.toSet()
+            val seen=store.states().map{it.getString("signal")}.toSet()
             val previous=manual.read()
             check(previous==null||DemoOrderProtocol.terminal(previous.status)){"Сначала завершите ручной DEMO-ордер"}
             val now=System.currentTimeMillis()
             val f=runtime.tracker.list(limit=100).filter{it.status==ForecastStatus.ACTIVE&&it.stored.route==OutcomeMode.WORKING&&it.enteredAt!=null}.filter{
-                val t=it.enteredAt!!;t>maxOf(store.armedAt(),store.lastAttempt())&&now-t in -2000..30_000&&it.hits==0
+                val t=it.enteredAt!!;t>store.armedAt()&&now-t in -2000..30_000&&it.hits==0&&it.candidate.key.asset in runtime.portfolio.favorites.value&&it.candidate.key.asset !in occupied&&it.candidate.id !in seen
             }.maxByOrNull{it.enteredAt!!}
-            if(f==null){store.message("Авто DEMO: ожидание нового рабочего входа");return}
+            if(f==null){store.message("DEMO: "+active.size+" / "+maxPositions+" · ожидание нового входа");return}
+            if(DemoExecutionArchive(context).use{it.read(setOf(f.candidate.id)).isNotEmpty()})return
             val m=runtime.portfolio.status.value[f.candidate.key.asset]
             if(m?.flow==null||freshQuote(m.price,m.tradeAge,m.sampledElapsedMs,android.os.SystemClock.elapsedRealtime())==null){store.message("Авто DEMO: нет свежего потока");return}
-            // Dedicated empty DEMO account; no netting with any manual/external position.
+            // Dedicated account: only positions and orders owned by existing cycles are allowed.
             check(!api.obj("/fapi/v1/positionSide/dual").getBoolean("dualSidePosition")){"Требуется One-way"}
-            check(api.positions().isEmpty()&&api.normal().isEmpty()&&api.algo().isEmpty()){"Перед новым циклом DEMO счёт должен быть без позиций и ордеров"}
+            verifyOwned(api,active)
             val account=api.obj("/fapi/v3/account")
             val assets=account.getJSONArray("assets")
             val usdt=(0 until assets.length()).map{assets.getJSONObject(it)}.first{it.getString("asset")=="USDT"}
@@ -182,9 +218,9 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
             check(available.signum()>0&&balance.signum()>0){"Нет доступной маржи DEMO"}
             val c=f.candidate;val long=c.key.side==Side.LONG
             val rules=api.rules(c.key.asset)
-            val policy=PaperManager(runtime.ledger).risk()
             val daily=api.dailyNet()
-            val remainingRisk=DemoAutoMath.remainingDailyRisk(BigDecimal.valueOf(policy.dailyLoss),daily)
+            val reserved=active.fold(BigDecimal.ZERO){sum,s->sum+reservedRisk(s)}
+            val remainingRisk=DemoAutoMath.remainingDailyRisk(BigDecimal.valueOf(policy.dailyLoss),daily,reserved)
             if(remainingRisk.signum()==0){store.message("DEMO: дневной лимит убытка достигнут · UTC");return}
             val fee=api.fee(c.key.asset)
             val config=api.leverage(c.key.asset,policy.leverage)
@@ -209,7 +245,9 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
             val still=runtime.ledger.trackingTransaction{tracked(c.id)}
             val fresh=runtime.portfolio.status.value[c.key.asset]
             if(still?.status!=ForecastStatus.ACTIVE||still.hits!=0||System.currentTimeMillis()-f.enteredAt!! !in -2000..30_000||fresh?.flow==null||freshQuote(fresh.price,fresh.tradeAge,fresh.sampledElapsedMs,android.os.SystemClock.elapsedRealtime())==null){store.message("DEMO: прогноз устарел до отправки");return}
-            check(api.positions().isEmpty()&&api.normal().isEmpty()&&api.algo().isEmpty()){"Счёт изменился при подготовке входа"}
+            verifyOwned(api,active)
+            // Recheck portfolio risk after the slower preflight. Existing exposure is conservatively reserved at original size.
+            check(DemoAutoMath.remainingDailyRisk(BigDecimal.valueOf(policy.dailyLoss),api.dailyNet(),reserved)>=qty*((entry-stop).abs()+(entry+stop)*fee)){"Дневной резерв риска изменился"}
             if(!store.enabled()||!runtime.wantsMonitoring()||System.currentTimeMillis()-f.enteredAt!! !in -2000..30_000)return
             store.begin(s,f.enteredAt!!)
             store.message("DEMO: отправка IOC · "+c.key.asset)
@@ -217,6 +255,34 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
             entryResult(s,order)
             follow(api,s)
         }finally{key.fill(0)}
+    }
+    private fun reservedRisk(s:JSONObject):BigDecimal{
+        val entry=s.getString("entry").toBigDecimal()
+        val stop=s.getString("stop").toBigDecimal()
+        val qty=s.getString("qty").toBigDecimal()
+        val fee=s.optString("feeRate").toBigDecimalOrNull()?:error("Для старой позиции нет ставки комиссии; новые входы заблокированы")
+        return DemoAutoMath.reservedRisk(entry,stop,qty,fee)
+    }
+    private fun verifyOwned(api:DemoAutoApi,active:List<JSONObject>){
+        val bySymbol=active.associateBy{it.getString("symbol")}
+        check(bySymbol.size==active.size)
+        val positions=api.positions()
+        check(positions.map{it.getString("symbol")}.distinct().size==positions.size)
+        for(p in positions){
+            val s=bySymbol[p.getString("symbol")]?:error("Сторонняя позиция DEMO; новые входы заблокированы")
+            val amount=p.getString("positionAmt").toBigDecimal()
+            val sign=if(s.getString("side")=="BUY")1 else -1
+            check(p.getString("positionSide")=="BOTH"&&amount.signum()==sign&&amount.abs()<=s.getString("filled").toBigDecimal()){"Объём или направление изменены извне"}
+        }
+        // Missing position is not permission to reopen: finish its reconciliation first.
+        check(positions.map{it.getString("symbol")}.toSet()==bySymbol.keys){"Ожидается сверка открытых позиций"}
+        val normal=api.normal();val algo=api.algo()
+        check(normal.all{o->bySymbol[o.getString("symbol")]?.let{s->o.getString("clientOrderId").startsWith(s.getString("base")+"-")}==true}){"Сторонний обычный ордер DEMO"}
+        check(algo.all{o->bySymbol[o.getString("symbol")]?.let{s->o.getString("clientAlgoId").startsWith(s.getString("base")+"-")}==true}){"Сторонний защитный ордер DEMO"}
+        for(s in active){
+            val suffix=if(s.optString("beState") in setOf("ACTIVE","CONFIRMED"))"b" else "s"
+            check(algo.any{it.getString("symbol")==s.getString("symbol")&&it.getString("clientAlgoId")==id(s,suffix)}){"SL отсутствует в списке открытых ордеров"}
+        }
     }
     private fun entryResult(s:JSONObject,j:JSONObject){
         check(j.getString("clientOrderId")==id(s,"e")&&j.getString("symbol")==s.getString("symbol"))

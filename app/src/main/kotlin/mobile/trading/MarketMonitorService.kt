@@ -91,7 +91,7 @@ class MarketMonitorService:Service(){
         val store=DemoAutoStore(runtime.context)
         while(currentCoroutineContext().isActive){
             if(vault.exists()){
-                val symbols=(runtime.portfolio.favorites.value+listOfNotNull(store.state()?.optString("symbol"),DemoIntentJournal(runtime.context).read()?.symbol)).filter{it.matches(Regex("[A-Z0-9]{1,20}USDT"))}.distinct().take(10)
+                val symbols=(runtime.portfolio.favorites.value+store.states().map{it.optString("symbol")}+listOfNotNull(DemoIntentJournal(runtime.context).read()?.symbol)).filter{it.matches(Regex("[A-Z0-9]{1,20}USDT"))}.distinct().take(10)
                 val client=DemoHistoryClient(runtime.context)
                 try{client.load(symbols)}catch(e:CancellationException){throw e}catch(_:Exception){}finally{client.close()}
             }
