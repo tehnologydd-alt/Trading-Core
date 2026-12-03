@@ -39,6 +39,7 @@ internal class TradingRuntime private constructor(val context:Context) {
     fun setStatus(status:MonitorStatus){mutable.value=status}
     fun startIfIdle(activity:Activity){
         if(status.value.running||status.value.busy)return
+        if(FullBackup.blocked(context)){setWanted(false);setStatus(MonitorStatus(detail="Сначала завершите откат в настройках"));return}
         setWanted(true)
         setStatus(MonitorStatus(busy=true,detail="Запуск наблюдения"))
         try { activity.startForegroundService(Intent(activity,MarketMonitorService::class.java)) }
@@ -62,7 +63,7 @@ class MarketMonitorService:Service(){
     override fun onCreate(){super.onCreate(); runtime=TradingRuntime.get(applicationContext);createChannels()}
     override fun onBind(intent:Intent?):IBinder?=null
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
-        if(intent?.action==STOP || !runtime.wantsMonitoring()){runtime.setWanted(false);stopSelf();return START_NOT_STICKY}
+        if(intent?.action==STOP || !runtime.wantsMonitoring() || FullBackup.blocked(runtime.context)){runtime.setWanted(false);stopSelf();return START_NOT_STICKY}
         try{
             val n=foregroundNotification()
             if(Build.VERSION.SDK_INT>=29)startForeground(FOREGROUND_ID,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) else startForeground(FOREGROUND_ID,n)

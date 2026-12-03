@@ -75,10 +75,14 @@ import kotlinx.coroutines.*
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text("Резервная копия",style=MaterialTheme.typography.titleMedium)
-            Text("ZIP: проверенный снимок SQLite, прогнозы, фильтр, виртуальные счета, настройки риска и плеча, избранные активы и SHA-256. Файл сохраняется в выбранное место.")
-            Text("Для восстановления остановите наблюдение. Копия не зашифрована.",style=MaterialTheme.typography.bodySmall)
-            Button(onClick={export.launch("trading-core-${System.currentTimeMillis()}.zip")},enabled=!busy){Text("Создать резервную копию")}
-            OutlinedButton(onClick={importFile.launch(arrayOf("application/zip","application/octet-stream"))},enabled=!busy&&!monitor.running&&!monitor.busy&&!runtime.wantsMonitoring()){Text("Восстановить из копии")}
+            Text("ZIP: VIRTUAL, прогнозы DEMO, журнал исполнений и расчётов DEMO, завершённые циклы, риск, плечо и оба списка избранного. API-ключи не входят. SHA-256 для каждой части.")
+            Text("Для полной копии и восстановления завершите управляемые DEMO-циклы и остановите наблюдение. Копия не зашифрована. LIVE-история с биржи не сохраняется локально.",style=MaterialTheme.typography.bodySmall)
+            val recovery=FullBackup.blocked(runtime.context)
+            if(recovery){Text("Прервано восстановление. Запуск наблюдения заблокирован.",color=Negative)
+                Button(onClick={busy=true;scope.launch{try{FullBackup.recover(runtime);message="Откат завершён"}catch(e:Exception){message=e.message}finally{busy=false}}},enabled=!busy&&!monitor.running&&!monitor.busy){Text("Восстановить данные до импорта")}
+            }
+            Button(onClick={export.launch("trading-core-${System.currentTimeMillis()}.zip")},enabled=!busy&&!recovery&&!monitor.running&&!monitor.busy&&!runtime.wantsMonitoring()){Text("Создать резервную копию")}
+            OutlinedButton(onClick={importFile.launch(arrayOf("application/zip","application/octet-stream"))},enabled=!busy&&!recovery&&!monitor.running&&!monitor.busy&&!runtime.wantsMonitoring()){Text("Восстановить из копии")}
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
             message?.let{Text(it)}
         }

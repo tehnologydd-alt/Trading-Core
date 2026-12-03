@@ -29,6 +29,10 @@ internal class DemoAutoStore(private val context:Context){
         return List(rows.length()){rows.getJSONObject(it)}
     }
     fun activeStates()=states().filter{it.getString("phase")!="DONE"}
+    internal fun restoreCompleted(rows:List<JSONObject>,attempt:Long){
+        check(!active()&&rows.all{it.getString("phase")=="DONE"}&&rows.size<=3)
+        enable(false);write(rows,attempt.coerceAtLeast(0));message("Автовход выключен после восстановления")
+    }
     fun active()=activeStates().isNotEmpty()
     fun state()=states().lastOrNull()
     private fun write(rows:List<JSONObject>,at:Long?=null){

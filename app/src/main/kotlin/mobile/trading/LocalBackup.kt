@@ -57,6 +57,9 @@ internal object LocalBackup {
         return assets
     }
     suspend fun restore(runtime:TradingRuntime,source:Uri):Unit=withContext(Dispatchers.IO){
+        check(!FullBackup.blocked(runtime.context)){"Сначала завершите откат"}
+        val full=checkNotNull(runtime.context.contentResolver.openInputStream(source)).use{FullBackup.isFull(it)}
+        if(full){FullBackup.restore(runtime,source);return@withContext}
         runtime.monitorLock.withLock{
             check(!runtime.status.value.running&&!runtime.status.value.busy&&!runtime.wantsMonitoring()){"Сначала остановите наблюдение"}
             runtime.setStatus(MonitorStatus(busy=true,detail="Восстановление базы"))
@@ -78,22 +81,5 @@ internal object LocalBackup {
             finally{file.delete()}
         }
     }
-    suspend fun export(runtime:TradingRuntime,destination:Uri):Long=withContext(Dispatchers.IO){
-        val context=runtime.context
-        val temp=File.createTempFile("trading-snapshot-",".db",context.cacheDir)
-        try{
-            val favorites=synchronized(runtime.tracker){runtime.ledger.snapshotTo(temp);runtime.portfolio.favorites.value.toList()}
-            val hash=MessageDigest.getInstance("SHA-256")
-            temp.inputStream().use{input->val buf=ByteArray(64*1024);while(true){val n=input.read(buf);if(n<0)break;hash.update(buf,0,n)}}
-            val digest=hash.digest().joinToString(""){ "%02x".format(it.toInt() and 255) }
-            val manifest=JSONObject().put("format","trading-core-backup-v1").put("schema",10).put("created",System.currentTimeMillis()).put("sha256",digest).put("favorites",JSONArray(favorites)).put("databaseBytes",temp.length())
-            checkNotNull(context.contentResolver.openOutputStream(destination,"w")){"Не удалось открыть файл назначения"}.use{out->
-                ZipOutputStream(out.buffered()).use{zip->
-                    zip.putNextEntry(ZipEntry("manifest.json"));zip.write(manifest.toString(2).toByteArray(Charsets.UTF_8));zip.closeEntry()
-                    zip.putNextEntry(ZipEntry("trading.db"));temp.inputStream().use{it.copyTo(zip)};zip.closeEntry()
-                }
-            }
-            temp.length()
-        }finally{temp.delete()}
-    }
+    suspend fun export(runtime:TradingRuntime,destination:Uri):Long=FullBackup.export(runtime,destination)
 }

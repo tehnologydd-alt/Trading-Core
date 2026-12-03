@@ -20,6 +20,11 @@ internal class DemoIntentJournal(context:Context){
         val j=JSONObject(raw)
         DemoIntent(j.getString("id"),j.getString("symbol"),j.getString("account"),j.getString("status"),j.getString("executed"),j.getString("exchangeId"),j.getString("detail"),j.optString("side"),j.optString("quantity"),j.optString("price"))
     }
+    internal fun restoreTerminal(i:DemoIntent?){
+        check(read()?.let{DemoOrderProtocol.terminal(it.status)}!=false)
+        check(i==null||DemoOrderProtocol.terminal(i.status))
+        if(i==null)check(prefs.edit().remove("intent").commit())else save(i)
+    }
     fun save(i:DemoIntent){
         check(prefs.edit().putString("intent",JSONObject().put("id",i.id).put("symbol",i.symbol).put("account",i.account).put("status",i.status).put("executed",i.executed).put("exchangeId",i.exchangeId).put("detail",i.detail).put("side",i.side).put("quantity",i.quantity).put("price",i.price).toString()).commit()){"Не удалось сохранить журнал DEMO"}
     }
