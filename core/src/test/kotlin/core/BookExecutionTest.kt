@@ -44,5 +44,14 @@ fun main(){
     check(VirtualEvidence.result(p,stored)==null)
     check(VirtualEvidence.result(exit,stored.copy(route=OutcomeMode.SHADOW))?.mode==OutcomeMode.SHADOW)
     check(VirtualEvidence.result(exit.copy(id="legacy"),StoredForecast(c.copy(id="legacy"),OutcomeMode.WORKING))==null)
-    println("PASS: book VWAP, visible depth, directional TP, stale quote, staged stop and recovery")
+    val initial=p.copy(openedAt=20000)
+    val fills=mutableListOf(VirtualFill(initial.openedAt,"ENTRY",initial.quantity,initial.entry,initial.fees))
+    val a1=BookExecution.advance(initial,c,b(40000,110.0,1.0),40000){fills.add(it)}
+    val a2=BookExecution.advance(a1,c,b(80000,99.0,2.0),80000){fills.add(it)}
+    val charges=VirtualFundingMath.calculate(a2,fills,listOf(FundingRateRow(60000,0.001,100.0)))
+    check(charges.single().quantity==2.0&&abs(charges.single().amount+0.2)<1e-9)
+    check(VirtualFundingMath.calculate(a2,fills,emptyList()).isEmpty())
+    check(runCatching{VirtualFundingMath.calculate(a2,fills,listOf(FundingRateRow(40000,0.001,100.0)))}.isFailure)
+    check(runCatching{VirtualFundingMath.calculate(a2,fills.dropLast(1),emptyList())}.isFailure)
+    println("PASS: book VWAP, partial fills, journal and funding quantity at settlement")
 }

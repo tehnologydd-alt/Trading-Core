@@ -56,7 +56,7 @@ object BookExecution {
         if(i>p.hits||p.status!=PaperStatus.OPEN)return 0.0
         return (p.quantity-p.remaining-i*p.quantity/3).coerceIn(0.0,p.quantity/3)
     }
-    fun advance(p:PaperPosition,c:Candidate,book:BookSnapshot,now:Long):PaperPosition{
+    fun advance(p:PaperPosition,c:Candidate,book:BookSnapshot,now:Long,onFill:(VirtualFill)->Unit={}):PaperPosition{
         if(p.status==PaperStatus.CLOSED||!fresh(book,now)||book.time<=p.openedAt||book.time<(p.endedAt?:0L))return p
         val long=p.side==Side.LONG
         val levels=if(long)book.bids else book.asks
@@ -71,6 +71,7 @@ object BookExecution {
             if(f==null)return if(pending)p else p.copy(status=PaperStatus.UNVERIFIED,endedAt=book.time,closeReason=reason)
             val fee=f.average*f.qty*p.feeRate
             val pnl=(if(long)1 else -1)*(f.average-p.entry)*f.qty-fee
+            onFill(VirtualFill(book.time,reason,f.qty,f.average,fee))
             val left=(p.remaining-f.qty).coerceAtLeast(0.0)
             val complete=left<=p.quantity*1e-10
             return p.copy(status=if(complete)PaperStatus.CLOSED else PaperStatus.UNVERIFIED,remaining=if(complete)0.0 else left,realized=p.realized+pnl,fees=p.fees+fee,endedAt=book.time,exit=if(complete)f.average else null,closeReason=if(complete&&pending)"BOOK_RECOVERY_"+reason else reason)
@@ -95,6 +96,7 @@ object BookExecution {
             }
             val fee=qty*target*p.feeRate
             val pnl=(if(long)1 else -1)*(target-p.entry)*qty-fee
+            onFill(VirtualFill(book.time,"TP"+(i+1),qty,target,fee))
             val closed=i==2&&complete
             next=next.copy(hits=if(complete)i+1 else i,remaining=if(closed)0.0 else (next.remaining-qty).coerceAtLeast(0.0),realized=next.realized+pnl,fees=next.fees+fee,
                 status=if(closed)PaperStatus.CLOSED else PaperStatus.OPEN,endedAt=if(closed)book.time else null,exit=if(closed)target else null,closeReason=if(closed)"TARGETS" else null)

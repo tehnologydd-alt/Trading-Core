@@ -11,6 +11,37 @@ import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class LedgerIntegrationTest {
+    @Test fun virtualFundingAtomicAndIdempotent(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val name="integration-funding.db";val file=context.getDatabasePath(name)
+        SQLiteDatabase.deleteDatabase(file)
+        val ledger=SqlLedger(context,name)
+        try{
+            val c=Candidate("book:funding",SignalKey("BTCUSDT",60000,Setup.BREAKOUT,Phase.RANGE,Side.LONG),10000,100.0,90.0,listOf(110.0,120.0,130.0))
+            ForecastCoordinator(ledger).register(c)
+            val p=PaperPosition(c.id,c.key.asset,Side.LONG,20000,100.0,3.0,0.0005)
+            ledger.trackingTransaction{
+                val tx=this as VirtualEvidenceTransaction
+                tx.savePaperPosition(p)
+                val b=BookSnapshot(1,40000,listOf(Level(110.0,1.0)),listOf(Level(110.1,1.0)))
+                val next=BookExecution.advance(p,c,b,40000){tx.appendVirtualFill(p.id,it)}
+                tx.savePaperPosition(next)
+                val stop=BookSnapshot(2,80000,listOf(Level(99.0,2.0)),listOf(Level(99.1,2.0)))
+                tx.savePaperPosition(BookExecution.advance(next,c,stop,80000){tx.appendVirtualFill(p.id,it)})
+            }
+            val before=PaperManager(ledger).snapshot().first.balance
+            assertEquals(0,FilterManager(ledger).rows().single().total)
+            val job=checkNotNull(ledger.nextFundingJob(500000))
+            val rates=listOf(FundingRateRow(60000,0.001,100.0))
+            ledger.settleFunding(job,rates,500000)
+            assertEquals(before-0.2,PaperManager(ledger).snapshot().first.balance,0.000001)
+            assertEquals(1,FilterManager(ledger).rows().single().total)
+            assertEquals("VERIFIED",StatisticsManager(ledger).executionHistory(listOf(c.id)).getValue(c.id).state)
+            ledger.settleFunding(job,rates,600000)
+            assertEquals(before-0.2,PaperManager(ledger).snapshot().first.balance,0.000001)
+            assertNull(ledger.nextFundingJob(600000))
+        }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
+    }
     @Test fun virtualGateUsesOnlyFinancialSettlementsAndIsolatedShadow(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val name="integration-virtual-gate.db";val file=context.getDatabasePath(name)
@@ -87,7 +118,7 @@ class LedgerIntegrationTest {
             assertFalse(ledger.pendingEvents().any{it.seq==first.seq})
             ledger.snapshotTo(copy)
             SQLiteDatabase.openDatabase(copy.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{db->
-                assertEquals(8,db.version)
+                assertEquals(9,db.version)
                 db.rawQuery("SELECT COUNT(*) FROM virtual_deposit",null).use{c->assertTrue(c.moveToFirst());assertEquals(1,c.getInt(0))}
             }
             ledger.close();ledger=SqlLedger(context,dbName)
@@ -134,6 +165,9 @@ class LedgerIntegrationTest {
                 val names=db.rawQuery("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'event_%'",null).use{c->buildList{while(c.moveToNext())add(c.getString(0))}}
                 names.forEach{db.execSQL("DROP TRIGGER "+it)}
                 db.execSQL("DROP TABLE monitor_event")
+                db.execSQL("DROP TABLE virtual_funding_charge")
+                db.execSQL("DROP TABLE virtual_fill")
+                db.execSQL("DROP TABLE virtual_funding_state")
                 db.execSQL("DROP TABLE virtual_filter_result")
                 db.execSQL("DROP TABLE shadow_position")
                 db.version=6

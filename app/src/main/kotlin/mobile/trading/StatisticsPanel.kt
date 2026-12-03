@@ -18,13 +18,14 @@ private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжен
 @Composable internal fun StatisticsPanel(manager:StatisticsManager) {
     var snapshot by remember { mutableStateOf<StatisticsSnapshot?>(null) }
     var records by remember { mutableStateOf<List<PaperPosition>>(emptyList()) }
+    var journal by remember{mutableStateOf<Map<String,VirtualExecutionHistory>>(emptyMap())}
     var error by remember { mutableStateOf<String?>(null) }
     var page by remember { mutableIntStateOf(0) }
     var refresh by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
     LaunchedEffect(manager,page,refresh) {
         loading=true
-        try { val result=withContext(Dispatchers.IO){manager.snapshot() to manager.closedPage(page*50)}; snapshot=result.first; records=result.second; error=null }
+        try { val result=withContext(Dispatchers.IO){val rows=manager.closedPage(page*50);Triple(manager.snapshot(),rows,manager.executionHistory(rows.map{it.id}))}; snapshot=result.first; records=result.second;journal=result.third; error=null }
         catch(e:kotlinx.coroutines.CancellationException){throw e}
         catch(e:Exception){error=e.message?:"Ошибка статистики"}
         finally{loading=false}
@@ -36,7 +37,7 @@ private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжен
         val t=s.trading; val m=t.totals
         Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
             Text("Закрытые виртуальные сделки",style=MaterialTheme.typography.titleMedium)
-            Text("История включает прежнюю модель и новую модель стакана; результаты не пересчитаны.",style=MaterialTheme.typography.labelSmall)
+            Text("Итог включает ранее закрытые сделки и предварительные результаты до сверки funding; новые начисления добавляются после сверки. Обновите историю для актуальных данных.",style=MaterialTheme.typography.labelSmall)
             Text("${if(m.net>0) "+" else ""}${fmt(m.net)} USDT",color=if(m.net<0) Negative else Positive,style=MaterialTheme.typography.headlineMedium)
             Text("Чистый результат · ${m.count} сделок",style=MaterialTheme.typography.labelMedium)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) { MetricTile("Win rate",m.winRate?.let { fmt(it)+"%" }?:"—",Modifier.weight(1f)); MetricTile("Profit factor",m.profitFactor?.let(::fmt)?:"—",Modifier.weight(1f)) }
@@ -64,7 +65,19 @@ private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжен
             Text("${p.asset} · ${p.side} · ${p.closeReason?:"CLOSED"}")
             Text(if(BookExecution.usesBook(p.id))"Модель стакана" else "Прежняя модель",style=MaterialTheme.typography.labelSmall)
             Text("Вход ${fmt(p.entry)} · выход ${p.exit?.let(::fmt)?:"—"} · TP ${p.hits}/3 · ${p.leverage}×")
-            Text("Чистый результат ${fmt(p.realized)} USDT · комиссии ${fmt(p.fees)} USDT")
+            val detail=journal[p.id]
+            Text((if(detail?.state=="PENDING")"Предварительный результат " else "Чистый результат ")+fmt(p.realized)+" USDT · комиссии "+fmt(p.fees)+" USDT")
+            if(detail!=null){
+                Text(if(detail.state=="VERIFIED")"Funding: "+fmt(detail.funding?:0.0)+" USDT · сверено" else "Funding: "+detail.reason,color=if(detail.state=="VERIFIED")MaterialTheme.colorScheme.onSurface else Amber,style=MaterialTheme.typography.labelSmall)
+                var show by remember(p.id){mutableStateOf(false)}
+                TextButton(onClick={show=!show}){Text(if(show)"Скрыть исполнения" else "Исполнения · "+detail.fills.size)}
+                if(show){
+                    detail.fills.forEach{f->
+                        Text(f.kind+" · "+java.text.SimpleDateFormat("dd.MM HH:mm:ss",Locale.getDefault()).format(java.util.Date(f.time))+" · "+f.quantity+" @ "+f.price+" · комиссия "+f.fee,style=MaterialTheme.typography.bodySmall)
+                    }
+                    detail.charges.forEach{r->Text("Funding · "+java.util.Date(r.time)+" · объём "+r.quantity+" · "+r.amount+" USDT",style=MaterialTheme.typography.bodySmall)}
+                }
+            }else if(BookExecution.usesBook(p.id))Text("Прежняя модель · funding не учитывался",style=MaterialTheme.typography.labelSmall)
             p.endedAt?.let { Text(java.text.SimpleDateFormat("dd.MM.yyyy HH:mm:ss",Locale.getDefault()).format(java.util.Date(it))) }
         } } }
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){TextButton(onClick={page--},enabled=page>0&&!loading){Text("Назад")};Text("Стр. ${page+1}");TextButton(onClick={page++},enabled=(page+1)*50<m.count&&!loading){Text("Далее")}}

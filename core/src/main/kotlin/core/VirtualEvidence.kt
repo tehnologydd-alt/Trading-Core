@@ -5,6 +5,7 @@ interface VirtualEvidenceTransaction:RiskTransaction {
     fun shadowPosition(id:String):PaperPosition?
     fun shadowPositions():List<PaperPosition>
     fun saveShadowPosition(p:PaperPosition)
+    fun appendVirtualFill(id:String,fill:VirtualFill){}
 }
 object VirtualEvidence {
     fun result(p:PaperPosition,stored:StoredForecast):Outcome?{

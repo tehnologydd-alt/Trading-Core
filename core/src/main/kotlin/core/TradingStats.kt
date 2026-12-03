@@ -29,8 +29,10 @@ data class StatisticsSnapshot(val trading:TradingStats,val forecasts:ForecastMet
 interface StatisticsTransaction {
     fun statistics():StatisticsSnapshot
     fun closedPaperPage(limit:Int,offset:Int):List<PaperPosition>
+    fun executionHistory(id:String):VirtualExecutionHistory?=null
 }
 class StatisticsManager(private val ledger:TrackingLedger) {
     fun snapshot()=ledger.trackingTransaction { (this as StatisticsTransaction).statistics() }
+    fun executionHistory(ids:List<String>)=ledger.trackingTransaction{val tx=this as StatisticsTransaction;ids.mapNotNull{id->tx.executionHistory(id)?.let{id to it}}.toMap()}
     fun closedPage(offset:Int=0,limit:Int=50)=ledger.trackingTransaction { (this as StatisticsTransaction).closedPaperPage(limit.coerceIn(1,100),offset.coerceAtLeast(0)) }
 }

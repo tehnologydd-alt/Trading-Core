@@ -129,12 +129,12 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
             val tx=this as? PaperTransaction?:return@trackingTransaction
             tx.paperPositions(100).filter{it.asset==asset&&BookExecution.usesBook(it.id)&&it.status!=PaperStatus.CLOSED}.forEach{p->
                 val c=forecast(p.id)?.candidate?:return@forEach
-                val next=BookExecution.advance(p,c,book,now)
+                val next=BookExecution.advance(p,c,book,now){fill->(tx as? VirtualEvidenceTransaction)?.appendVirtualFill(p.id,fill)}
                 if(next!=p)tx.savePaperPosition(next)
             }
             if(tx is VirtualEvidenceTransaction)tx.shadowPositions().filter{it.asset==asset}.forEach{p->
                 val c=forecast(p.id)?.candidate?:return@forEach
-                val next=BookExecution.advance(p,c,book,now)
+                val next=BookExecution.advance(p,c,book,now){fill->tx.appendVirtualFill(p.id,fill)}
                 if(next!=p)tx.saveShadowPosition(next)
             }
         }

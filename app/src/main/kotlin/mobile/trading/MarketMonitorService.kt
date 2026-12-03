@@ -84,6 +84,7 @@ class MarketMonitorService:Service(){
                             launch{runtime.liveObserver.run()}
                             launch{syncDemoHistory()}
                             launch{DemoSettlementWorker(runtime.context).run()}
+                            launch{VirtualFundingWorker(runtime.ledger).run()}
                         }
                     }catch(e:CancellationException){throw e}
                     catch(e:Exception){reason="Наблюдение остановлено: "+(e.message?:e.javaClass.simpleName);runtime.setWanted(false);stopSelf()}
