@@ -143,14 +143,14 @@ internal class DemoHistoryClient(context:Context){
             check(entryId.matches(Regex("[0-9]+"))&&entryId!="0"&&executed!=null&&executed.signum()>0){"Вход не подтверждён"}
             if(entry!=null)check(DemoOrderProtocol.terminal(entry.getString("status"))){"Вход ещё не завершён"}
             val exitIds=mutableSetOf<String>()
-            for(k in listOf("exitOrderId","slOrderId","beOrderId"))cycle.optString(k).takeIf{it.matches(Regex("[0-9]+"))&&it!="0"}?.let{exitIds.add(it)}
+            for(k in listOf("exitOrderId","slOrderId","beOrderId","trailOrderId"))cycle.optString(k).takeIf{it.matches(Regex("[0-9]+"))&&it!="0"}?.let{exitIds.add(it)}
             val targets=cycle.optJSONObject("targetResults")
             targets?.keys()?.forEach{k->targets.optJSONObject(k)?.optString("orderId")?.takeIf{it.matches(Regex("[0-9]+"))&&it!="0"}?.let{exitIds.add(it)}}
             // Restore IDs of final fills that happened while the application was stopped.
             for(suffix in listOf("t0","t1","t2","x")){
                 order(suffix)?.let{if(it.getString("executedQty").toBigDecimal().signum()>0)exitIds.add(it.getString("orderId"))}
             }
-            for(suffix in listOf("s","b"))actualStop(suffix)?.let{exitIds.add(it)}
+            for(suffix in listOf("s","b","c"))actualStop(suffix)?.let{exitIds.add(it)}
             check(exitIds.isNotEmpty()&&exitIds.size<=8&&entryId !in exitIds){"Выходы не связаны с прогнозом"}
             fun trades(args:String):List<DemoFill>{
                 val rows=JSONArray(signed("/fapi/v1/userTrades","symbol="+symbol+"&"+args+"&limit=1000"))

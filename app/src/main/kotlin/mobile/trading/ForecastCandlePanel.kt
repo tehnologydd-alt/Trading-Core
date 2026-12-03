@@ -64,7 +64,10 @@ private object CandleHistory {
     TextButton(onClick={expanded=!expanded}){Text(if(expanded)"Скрыть свечной график" else "Открыть свечной график")}
     if(expanded){
         if(view.isNotEmpty()){
-            ForecastCandleCanvas(f,view,anchor,visibleEnd,demoActive)
+            val trail=demo?.takeIf{demoActive&&it.optInt("trailStage",0)>0&&it.optString("slStatus")=="NEW"&&System.currentTimeMillis()-it.optLong("slCheckedAt",0) in 0..30_000}
+            val trailPrice=trail?.optString("activeStopPrice")?.toDoubleOrNull()?.takeIf{it.isFinite()&&it>0}
+            ForecastCandleCanvas(f,view,anchor,visibleEnd,demoActive,trailPrice,trail?.optLong("trailActivatedAt",0))
+            if(trailPrice!=null)Text("Действующий ступенчатый SL DEMO: "+price(trailPrice)+" USDT",color=Amber,style=MaterialTheme.typography.labelMedium)
             val format=java.text.SimpleDateFormat("dd.MM HH:mm",java.util.Locale.getDefault())
             Text("M1 · "+format.format(java.util.Date(view.first().closeTime))+" — "+format.format(java.util.Date(view.last().closeTime)),style=MaterialTheme.typography.labelSmall)
             Text(if(anchor!=null)"SL рассчитан от свечи "+format.format(java.util.Date(anchor)) else "Исходная свеча SL не подтверждена",style=MaterialTheme.typography.labelSmall,color=if(anchor==null)Amber else MaterialTheme.colorScheme.onSurfaceVariant)
@@ -80,11 +83,11 @@ private object CandleHistory {
     val levels=listOf("SL" to c.invalidation,"Плановый вход" to c.referencePrice)+c.targets.mapIndexed{i,p->"TP"+(i+1) to p}
     levels.forEach{(label,p)->Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(label,color=if(label=="SL")Negative else if(label.startsWith("TP"))Positive else MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.labelMedium);Text(price(p)+" USDT",style=MaterialTheme.typography.labelMedium)}}
 }
-@Composable private fun ForecastCandleCanvas(f:TrackedForecast,bars:List<Candle>,anchor:Long?,visibleEnd:Long?,demoActive:Boolean){
+@Composable private fun ForecastCandleCanvas(f:TrackedForecast,bars:List<Candle>,anchor:Long?,visibleEnd:Long?,demoActive:Boolean,trailPrice:Double?,trailAt:Long?){
     val c=f.candidate
     val entryColor=MaterialTheme.colorScheme.primary
     val grid=MaterialTheme.colorScheme.outline.copy(alpha=.2f)
-    val prices=bars.flatMap{listOf(it.high,it.low)}+c.targets+listOf(c.invalidation,c.referencePrice)+(f.entry?.let{listOf(it)}?:emptyList())+(f.exit?.let{listOf(it)}?:emptyList())
+    val prices=bars.flatMap{listOf(it.high,it.low)}+c.targets+listOf(c.invalidation,c.referencePrice)+(f.entry?.let{listOf(it)}?:emptyList())+(f.exit?.let{listOf(it)}?:emptyList())+listOfNotNull(trailPrice)
     val low=prices.min();val high=prices.max();val span=(high-low).coerceAtLeast(high*.00001)
     Canvas(Modifier.fillMaxWidth().height(240.dp)){
         val first=bars.first().closeTime-60_000L;val last=bars.last().closeTime+1
@@ -106,6 +109,7 @@ private object CandleHistory {
             drawLine(ink,Offset(px,y(b.high)),Offset(px,y(b.low)),strokeWidth=1.dp.toPx())
             drawRect(ink,Offset(px-w/2,minOf(y(b.open),y(b.close))),Size(w,abs(y(b.open)-y(b.close)).coerceAtLeast(1.dp.toPx())))
         }
+        if(trailPrice!=null){val trailX=x(trailAt?.takeIf{it>0}?:last);drawLine(Amber,Offset(trailX,y(trailPrice)),Offset(size.width,y(trailPrice)),strokeWidth=2.dp.toPx())}
         val levelStart=x(c.time)
         c.targets.forEach{drawLine(Positive,Offset(levelStart,y(it)),Offset(maxOf(levelStart,end),y(it)),strokeWidth=1.dp.toPx())}
         drawLine(entryColor,Offset(levelStart,entry),Offset(maxOf(levelStart,end),entry),strokeWidth=1.5.dp.toPx())

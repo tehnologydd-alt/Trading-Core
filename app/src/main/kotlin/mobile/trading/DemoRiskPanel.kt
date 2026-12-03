@@ -63,12 +63,12 @@ private fun exactRiskValue(value:Double)=BigDecimal.valueOf(value).stripTrailing
                 (1..3).forEach{n->FilterChip(selected=positions==n,onClick={positions=n},label={Text(n.toString())},enabled=!busy)}
             }
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
-                Text("Безубыток после TP1",modifier=Modifier.weight(1f))
-                Switch(checked=be,onCheckedChange={be=it},enabled=!busy)
+                Text("Ступенчатая защита · обязательна",modifier=Modifier.weight(1f))
+                Text("ВКЛ",color=Positive)
             }
             HorizontalDivider()
             Text("Правила исполнения",style=MaterialTheme.typography.titleMedium)
-            Text("Вход IOC · One-way · SL и TP из прогноза. При достаточном объёме три цели, иначе весь объём на TP3. Безубыток возможен только после фактического исполнения TP1.",style=MaterialTheme.typography.bodySmall)
+            Text("Вход IOC · One-way · SL и TP из прогноза. При достаточном объёме три цели, иначе весь объём на TP3. При достижении TP1 — SL в безубыток; TP2 — SL на TP1. Не зависит от распределения ордеров.",style=MaterialTheme.typography.bodySmall)
             Text("Фактический размер может быть меньше разрешённой суммы из-за риска, свободной маржи и ограничений биржи. Новый профиль действует на новые автоматические входы; существующие ордера не меняются.",style=MaterialTheme.typography.bodySmall)
             error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())

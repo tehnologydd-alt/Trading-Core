@@ -20,5 +20,11 @@ fun main(){
     check(DemoAutoMath.remainingDailyRisk(d("30"),d("-10"),d("12")).compareTo(d("8"))==0)
     check(DemoAutoMath.remainingDailyRisk(d("30"),d("-10"),d("21")).signum()==0)
     check(DemoAutoMath.reservedRisk(d("100"),d("95"),d("2"),d("0.001")).compareTo(d("10.390"))==0)
+    check(DemoAutoMath.touchedStage(false,d("51700"),d("52247"),d("51707"))==2)
+    check(DemoAutoMath.touchedStage(true,d("110"),d("110"),d("120"))==1)
+    check(DemoAutoMath.trailingPrice(false,2,d("53073.6"),d("0.001"),d("0.1"),d("52247.4")).compareTo(d("52247.4"))==0)
+    check(DemoAutoMath.improves(false,d("52247.4"),d("53327.4")))
+    check(!DemoAutoMath.placeable(false,d("52300"),d("52247.4")))
+    check(DemoAutoMath.placeable(false,d("52000"),d("52247.4")))
     println("PASS DEMO rounding, targets, portfolio daily risk, fee-adjusted stop and sizing")
 }

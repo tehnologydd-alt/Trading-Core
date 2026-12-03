@@ -3,6 +3,19 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 data class DemoTarget(val price:BigDecimal,val qty:BigDecimal)
 object DemoAutoMath {
+    fun touchedStage(long:Boolean,price:BigDecimal,first:BigDecimal,second:BigDecimal):Int {
+        require(price.signum()>0&&first.signum()>0&&second.signum()>0)
+        require(if(long)second>first else second<first)
+        return if(if(long)price>=second else price<=second)2 else if(if(long)price>=first else price<=first)1 else 0
+    }
+    fun trailingPrice(long:Boolean,stage:Int,entry:BigDecimal,fee:BigDecimal,tick:BigDecimal,first:BigDecimal):BigDecimal{
+        require(stage in 1..2)
+        val be=feeAdjustedStop(entry,fee,tick,long)
+        val tp=round(first,tick,long)
+        return if(stage==1)be else if(long)maxOf(be,tp)else minOf(be,tp)
+    }
+    fun improves(long:Boolean,newStop:BigDecimal,oldStop:BigDecimal)=if(long)newStop>oldStop else newStop<oldStop
+    fun placeable(long:Boolean,quote:BigDecimal,stop:BigDecimal)=if(long)quote>stop else quote<stop
     fun feeAdjustedStop(entry:BigDecimal,fee:BigDecimal,tick:BigDecimal,long:Boolean):BigDecimal{
         require(entry.signum()>0&&fee.signum()>=0&&fee<BigDecimal("0.01"))
         val one=BigDecimal.ONE

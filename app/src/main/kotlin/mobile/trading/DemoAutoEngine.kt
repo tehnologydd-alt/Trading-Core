@@ -64,7 +64,7 @@ private class DemoAutoApi(private val api:String,private val key:ByteArray){
         private val http=OkHttpClient.Builder().connectTimeout(8,TimeUnit.SECONDS).callTimeout(12,TimeUnit.SECONDS).retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false).build()
     }
     private fun raw(method:String,path:String,q:String="",signed:Boolean=true):String{
-        val allowed=setOf("/fapi/v1/time","/fapi/v1/exchangeInfo","/fapi/v1/positionSide/dual","/fapi/v3/account","/fapi/v3/positionRisk","/fapi/v1/openOrders","/fapi/v1/openAlgoOrders","/fapi/v1/order","/fapi/v1/algoOrder","/fapi/v1/leverage","/fapi/v1/symbolConfig","/fapi/v1/commissionRate","/fapi/v1/income")
+        val allowed=setOf("/fapi/v1/time","/fapi/v1/exchangeInfo","/fapi/v1/positionSide/dual","/fapi/v3/account","/fapi/v3/positionRisk","/fapi/v1/openOrders","/fapi/v1/openAlgoOrders","/fapi/v1/order","/fapi/v1/algoOrder","/fapi/v1/leverage","/fapi/v1/symbolConfig","/fapi/v1/commissionRate","/fapi/v1/income","/fapi/v2/ticker/price","/fapi/v1/klines")
         require(path in allowed)
         require(method=="GET"||(path in setOf("/fapi/v1/order","/fapi/v1/algoOrder")&&method in setOf("POST","DELETE"))||(path=="/fapi/v1/leverage"&&method=="POST"))
         val url=DemoOrderProtocol.HOST+path+if(q.isNotEmpty()&&method!="POST")"?"+q else ""
@@ -125,6 +125,19 @@ private class DemoAutoApi(private val api:String,private val key:ByteArray){
         val relevant=rows.filter{it.getString("incomeType") in tradingTypes}
         check(relevant.all{it.getString("asset")=="USDT"}){"Дневной P&L в нескольких валютах; новые входы заблокированы"}
         return relevant.distinctBy{it.getString("incomeType") to it.getString("tranId")}.fold(BigDecimal.ZERO){a,j->a+j.getString("income").toBigDecimal()}
+    }
+    fun demoTime()=JSONObject(raw("GET","/fapi/v1/time",signed=false)).getLong("serverTime")
+    fun contractQuote(symbol:String):Pair<Long,BigDecimal>{
+        require(symbol.matches(Regex("[A-Z0-9]{1,20}USDT")))
+        val j=JSONObject(raw("GET","/fapi/v2/ticker/price","symbol="+symbol,signed=false))
+        check(j.getString("symbol")==symbol)
+        val t=j.getLong("time");val price=j.getString("price").toBigDecimal()
+        check(price.signum()>0&&demoTime()-t in 0..5000){"DEMO: цена контракта устарела"}
+        return t to price
+    }
+    fun targetCandles(symbol:String,from:Long,to:Long):JSONArray{
+        require(symbol.matches(Regex("[A-Z0-9]{1,20}USDT"))&&from>0&&to>=from)
+        return JSONArray(raw("GET","/fapi/v1/klines","symbol="+symbol+"&interval=1m&startTime="+from+"&endTime="+to+"&limit=500",signed=false))
     }
     fun positions()=list("/fapi/v3/positionRisk").filter{it.getString("positionAmt").toBigDecimal().signum()!=0}
     fun normal()=list("/fapi/v1/openOrders")
@@ -244,7 +257,7 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
                 .put("targets",JSONArray(targets.map{plain(it)})).put("step",plain(rules.step)).put("minQty",plain(rules.minQty)).put("minNotional",plain(rules.minNotional))
                 .put("account",fingerprint(apiKey)).put("index",0)
                 .put("actualLeverage",config.getInt("leverage").toString()).put("marginType",config.optString("marginType"))
-                .put("tick",plain(rules.tick)).put("feeRate",plain(fee)).put("breakEven",policy.breakEven)
+                .put("tick",plain(rules.tick)).put("feeRate",plain(fee)).put("breakEven",true)
                 .put("dailyNetBefore",plain(daily)).put("beState","WAITING")
             // Preflight can take time: recheck the same forecast immediately before recording/sending.
             if(!store.enabled()||!runtime.wantsMonitoring())return
@@ -287,13 +300,14 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
         check(normal.all{o->bySymbol[o.getString("symbol")]?.let{s->o.getString("clientOrderId").startsWith(s.getString("base")+"-")}==true}){"Сторонний обычный ордер DEMO"}
         check(algo.all{o->bySymbol[o.getString("symbol")]?.let{s->o.getString("clientAlgoId").startsWith(s.getString("base")+"-")}==true}){"Сторонний защитный ордер DEMO"}
         for(s in active){
-            val suffix=if(s.optString("beState") in setOf("ACTIVE","CONFIRMED"))"b" else "s"
+            val suffix=activeStop(s)
             check(algo.any{it.getString("symbol")==s.getString("symbol")&&it.getString("clientAlgoId")==id(s,suffix)}){"SL отсутствует в списке открытых ордеров"}
         }
     }
     private fun entryResult(s:JSONObject,j:JSONObject){
         check(j.getString("clientOrderId")==id(s,"e")&&j.getString("symbol")==s.getString("symbol"))
         s.put("entryStatus",j.getString("status")).put("entryOrderId",j.getString("orderId")).put("avgPrice",j.optString("avgPrice","")).put("entryCheckedAt",System.currentTimeMillis())
+        j.optLong("updateTime",0).takeIf{it>0}?.let{s.put("entryExchangeTime",it)}
         s.remove("lastError")
         val fill=j.getString("executedQty").toBigDecimal()
         check(fill.signum()>=0&&fill<=s.getString("qty").toBigDecimal())
@@ -304,7 +318,7 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
     private fun stopResult(s:JSONObject,j:JSONObject,suffix:String="s"){
         check(j.getString("clientAlgoId")==id(s,suffix))
         s.put("slStatus",j.getString("algoStatus")).put("slCheckedAt",System.currentTimeMillis()).put("slAlgoId",j.optString("algoId",""))
-        j.optString("actualOrderId","").takeIf{it.isNotBlank()&&it!="0"}?.let{s.put(if(suffix=="b")"beOrderId" else "slOrderId",it)}
+        j.optString("actualOrderId","").takeIf{it.isNotBlank()&&it!="0"}?.let{s.put(when(suffix){"b"->"beOrderId";"c"->"trailOrderId";else->"slOrderId"},it)}
         store.save(s)
     }
     private fun rememberTarget(s:JSONObject,i:Int,j:JSONObject){
@@ -314,53 +328,122 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
         s.put("targetResults",rows);store.save(s)
     }
     // Never remove the original stop until the replacement has been confirmed NEW.
-    private fun advanceBreakEven(api:DemoAutoApi,s:JSONObject){
-        val plan=s.optJSONArray("plan")?:return
-        if(!s.optBoolean("breakEven",false)||plan.length()!=3)return
-        val tp1=s.optJSONObject("targetResults")?.optJSONObject("0")
-        if(tp1?.optString("status")!="FILLED")return
-        val symbol=s.getString("symbol");val side=opposite(s.getString("side"))
-        when(s.optString("beState","WAITING")){
-            "WAITING"->{
-                val avg=s.optString("avgPrice").toBigDecimalOrNull()?:return
-                if(avg.signum()<=0||!s.has("tick")||!s.has("feeRate"))return
-                val long=s.getString("side")=="BUY"
-                val target=DemoAutoMath.feeAdjustedStop(avg,s.getString("feeRate").toBigDecimal(),s.getString("tick").toBigDecimal(),long)
-                val initial=s.getString("stop").toBigDecimal()
-                if(if(long)target<=initial else target>=initial){s.put("beState","NOT_NEEDED");store.save(s);return}
-                val m=runtime.portfolio.status.value[symbol]
-                val price=freshQuote(m?.price,m?.tradeAge,m?.sampledElapsedMs,android.os.SystemClock.elapsedRealtime())?:return
-                if(if(long)BigDecimal.valueOf(price)<=target else BigDecimal.valueOf(price)>=target)return
-                s.put("bePrice",plain(target)).put("beState","PENDING");store.save(s)
-                try{
-                    val j=api.post("/fapi/v1/algoOrder","algoType=CONDITIONAL&symbol="+symbol+"&side="+side+"&positionSide=BOTH&type=STOP_MARKET&triggerPrice="+plain(target)+"&workingType=CONTRACT_PRICE&closePosition=true&clientAlgoId="+id(s,"b"))
-                    check(j.getString("clientAlgoId")==id(s,"b"))
-                    if(j.getString("algoStatus")=="NEW"){s.put("beState","CONFIRMED");store.save(s)}
-                }catch(ex:AutoApiError){
-                    if(ex.status in 400..499&&ex.code !in setOf(-1006,-1007,-1008)){
-                        s.put("beState","REJECTED").put("beError",ex.message);store.save(s)
-                    }else throw ex
+    private fun activeStop(s:JSONObject)=s.optString("activeStopSuffix").ifBlank{
+        if(s.optString("beState") in setOf("ACTIVE","CONFIRMED"))"b" else "s"
+    }
+    private fun migrateTrail(s:JSONObject){
+        if(s.has("trailVersion"))return
+        s.put("trailVersion",1).put("breakEven",true)
+        val legacy=s.optString("beState")
+        s.put("activeStopSuffix",activeStop(s))
+        s.put("trailStage",if(legacy in setOf("ACTIVE","CONFIRMED","NOT_NEEDED"))1 else 0)
+        if(legacy=="CONFIRMED")s.put("retireStop","s")
+        if(legacy=="PENDING")s.put("trailPending","b").put("trailPendingStage",1).put("trailPendingPrice",s.optString("bePrice"))
+        if(legacy=="REJECTED")s.put("trailRejected",1)
+        store.save(s)
+    }
+    private fun advanceTrail(api:DemoAutoApi,s:JSONObject){
+        migrateTrail(s)
+        val symbol=s.getString("symbol");val long=s.getString("side")=="BUY";val side=opposite(s.getString("side"))
+        // Resolve an ambiguous POST before any other replacement. Never send it twice.
+        val pending=s.optString("trailPending")
+        if(pending.isNotBlank()){
+            val j=try{api.conditional(id(s,pending))}catch(ex:AutoApiError){
+                if(ex.code in setOf(-2011,-2013)){s.put("trailMessage","Ожидается сверка нового SL");store.save(s);return}
+                throw ex
+            }
+            check(j.getString("clientAlgoId")==id(s,pending)&&j.getString("symbol")==symbol)
+            when(j.getString("algoStatus")){
+                "NEW"->{
+                    val old=activeStop(s)
+                    s.put("activeStopSuffix",pending).put("trailStage",s.getInt("trailPendingStage"))
+                        .put("activeStopPrice",s.getString("trailPendingPrice")).put("trailActivatedAt",System.currentTimeMillis())
+                    if(old!=pending)s.put("retireStop",old)
+                    s.remove("trailPending");s.remove("trailMessage")
+                    stopResult(s,j,pending)
                 }
+                "REJECTED","CANCELED","EXPIRED"->{s.put("trailRejected",s.getInt("trailPendingStage")).put("trailMessage","Новый SL не принят; исходный сохранён");s.remove("trailPending");store.save(s)}
+                else->{s.put("trailMessage","Новый SL требует сверки");store.save(s)}
             }
-            "PENDING"->{
-                try{
-                    val j=api.conditional(id(s,"b"))
-                    check(j.getString("clientAlgoId")==id(s,"b"))
-                    if(j.getString("algoStatus")=="NEW"){s.put("beState","CONFIRMED");store.save(s)}
-                    else if(j.getString("algoStatus") in setOf("CANCELED","EXPIRED","REJECTED")){s.put("beState","REJECTED");store.save(s)}
-                }catch(ex:AutoApiError){
-                    // An ambiguous submission is not repeated; original stop remains.
-                    if(ex.code !in setOf(-2011,-2013))throw ex
+            return
+        }
+        val retire=s.optString("retireStop")
+        if(retire.isNotBlank()){
+            val current=api.conditional(id(s,activeStop(s)))
+            check(current.getString("algoStatus")=="NEW"){"Новая защита не подтверждена"}
+            val open=api.algo().filter{it.getString("symbol")==symbol}.map{it.getString("clientAlgoId")}
+            if(id(s,retire) in open)api.cancel("/fapi/v1/algoOrder","clientAlgoId="+id(s,retire))
+            val after=api.algo().filter{it.getString("symbol")==symbol}.map{it.getString("clientAlgoId")}
+            if(id(s,retire) !in after&&id(s,activeStop(s)) in after){s.remove("retireStop");store.save(s)}
+            return
+        }
+        val prices=s.getJSONArray("targets")
+        val first=prices.getString(0).toBigDecimal();val second=prices.getString(1).toBigDecimal()
+        var reached=s.optInt("trailReached",0)
+        val results=s.optJSONObject("targetResults")
+        if(s.optJSONArray("plan")?.length()==3){
+            for(i in 0..1)if(results?.optJSONObject(i.toString())?.optString("status")=="FILLED")reached=maxOf(reached,i+1)
+        }
+        val (now,quote)=api.contractQuote(symbol)
+        var entered=s.optLong("entryExchangeTime",0)
+        if(entered<=0){
+            val j=api.order(symbol,id(s,"e"))
+            check(j.getString("clientOrderId")==id(s,"e")&&j.getString("symbol")==symbol&&j.getString("executedQty").toBigDecimal().signum()>0)
+            entered=j.optLong("updateTime",0)
+            check(entered>0){"Нет времени фактического входа DEMO"}
+            s.put("entryExchangeTime",entered)
+        }
+        if(now>=entered)reached=maxOf(reached,DemoAutoMath.touchedStage(long,quote,first,second))
+        // Recover closed DEMO candles after the actual entry, not public production prices.
+        // Exclude the entry candle and preserve a durable cursor, including after APK updates.
+        val start=(entered/60_000L+1)*60_000L
+        val from=maxOf(start,s.optLong("trailCursor",start))
+        val lastClosed=now/60_000L*60_000L-1
+        if(reached<2&&from<=lastClosed){
+            val to=minOf(lastClosed,from+500*60_000L-1)
+            val rows=api.targetCandles(symbol,from,to)
+            var cursor=from
+            for(i in 0 until rows.length()){
+                val k=rows.getJSONArray(i);val opened=k.getLong(0);val closed=k.getLong(6)
+                if(opened!=cursor||closed!=opened+59_999L||closed>to)break
+                if(k.getLong(8)>0){
+                    val extreme=k.getString(if(long)2 else 3).toBigDecimal()
+                    reached=maxOf(reached,DemoAutoMath.touchedStage(long,extreme,first,second))
                 }
+                cursor=closed+1
             }
-            "CONFIRMED"->{
-                val j=api.conditional(id(s,"b"))
-                if(j.getString("algoStatus")!="NEW")return
-                val original=api.conditional(id(s,"s"))
-                if(original.getString("algoStatus")=="NEW")api.cancel("/fapi/v1/algoOrder","clientAlgoId="+id(s,"s"))
-                val open=api.algo().filter{it.getString("symbol")==symbol}.map{it.getString("clientAlgoId")}
-                if(id(s,"s") !in open&&id(s,"b") in open){s.put("beState","ACTIVE");stopResult(s,j,"b")}
-            }
+            s.put("trailCursor",cursor)
+        }
+        s.put("trailReached",reached);store.save(s)
+        val stage=s.optInt("trailStage",0)
+        if(reached<=stage||reached<=s.optInt("trailRejected",0))return
+        // Old cycles can lack the fee/tick metadata; refresh read-only configuration.
+        val avg=s.optString("avgPrice").toBigDecimalOrNull()?.takeIf{it.signum()>0}
+            ?:s.optString("positionEntry").toBigDecimalOrNull()?.takeIf{it.signum()>0}?:return
+        val tick=s.optString("tick").toBigDecimalOrNull()?:api.rules(symbol).tick
+        val fee=s.optString("feeRate").toBigDecimalOrNull()?:api.fee(symbol)
+        val target=DemoAutoMath.trailingPrice(long,reached,avg,fee,tick,first)
+        val active=api.conditional(id(s,activeStop(s)))
+        check(active.getString("algoStatus")=="NEW"&&active.getString("symbol")==symbol)
+        val oldPrice=active.getString("triggerPrice").toBigDecimal()
+        if(!DemoAutoMath.improves(long,target,oldPrice)){
+            s.put("trailStage",reached).put("activeStopPrice",plain(oldPrice)).put("trailMessage","Действующий SL не хуже");store.save(s);return
+        }
+        val fresh=api.contractQuote(symbol).second
+        if(!DemoAutoMath.placeable(long,fresh,target)){
+            s.put("trailMessage","Уровень достигнут, цена уже за новым SL; действующий стоп сохранён");store.save(s);return
+        }
+        val suffix=if(reached==2)"c" else "b"
+        check(suffix!=activeStop(s))
+        s.put("trailPending",suffix).put("trailPendingStage",reached).put("trailPendingPrice",plain(target));store.save(s)
+        try{
+            val j=api.post("/fapi/v1/algoOrder","algoType=CONDITIONAL&symbol="+symbol+"&side="+side+"&positionSide=BOTH&type=STOP_MARKET&triggerPrice="+plain(target)+"&workingType=CONTRACT_PRICE&closePosition=true&clientAlgoId="+id(s,suffix))
+            check(j.getString("clientAlgoId")==id(s,suffix))
+            // Next tick must confirm via GET before switching or retiring the prior stop.
+        }catch(ex:AutoApiError){
+            if(ex.status in 400..499&&ex.code !in setOf(-1006,-1007,-1008,-2010)){
+                s.put("trailRejected",reached).put("trailMessage","Биржа отклонила новый SL: "+ex.message);s.remove("trailPending");store.save(s)
+            }else throw ex
         }
     }
     private fun follow(api:DemoAutoApi,s:JSONObject){
@@ -416,7 +499,7 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
                 }
                 "MONITOR"->{
                     if(positions(api,s).signum()==0){phase(s,"CLEANUP");return@repeat}
-                    val suffix=if(s.optString("beState") in setOf("ACTIVE","CONFIRMED"))"b" else "s"
+                    val suffix=activeStop(s)
                     val stop=api.conditional(id(s,suffix));stopResult(s,stop,suffix)
                     if(stop.getString("algoStatus")!="NEW"){phase(s,"EMERGENCY");return@repeat}
                     val open=api.normal().filter{it.getString("symbol")==symbol}.associateBy{it.getString("clientOrderId")}
@@ -427,9 +510,9 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
                         rememberTarget(s,i,o)
                         if(target !in open&&o.getString("status")!="FILLED"){phase(s,"EMERGENCY");return@repeat}
                     }
-                    advanceBreakEven(api,s)
+                    advanceTrail(api,s)
                     s.remove("lastError");store.save(s)
-                    store.message("DEMO "+symbol+" · SL и цели сверены · BE "+s.optString("beState","не настроен"))
+                    store.message("DEMO "+symbol+" · SL и цели сверены · ступень "+s.optInt("trailStage",0))
                     return
                 }
                 "EMERGENCY"->{
@@ -450,7 +533,7 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
                     // Do not discard protection on a single transient empty positionRisk result.
                     if(System.currentTimeMillis()-s.optLong("flatFirstAt",System.currentTimeMillis())<5000)return
                     // Collect final exchange IDs before removing leftover orders; absence never means a fill.
-                    for(suffix in listOf("s","b")){
+                    for(suffix in listOf("s","b","c")){
                         try{stopResult(s,api.conditional(id(s,suffix)),suffix)}catch(_:Exception){}
                     }
                     val prefix=s.getString("base")+"-"

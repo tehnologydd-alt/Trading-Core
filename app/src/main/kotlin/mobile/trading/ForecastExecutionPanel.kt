@@ -79,10 +79,12 @@ import org.json.JSONObject
             Text(label+": "+message,style=MaterialTheme.typography.bodySmall,color=if(status=="FILLED"||recent&&status=="NEW")Positive else if(i==null&&plan!=null)MaterialTheme.colorScheme.onSurfaceVariant else Amber)
         }
         if(plan?.length()==1)Text("Объём не позволил разделить позицию: весь объём запланирован на TP3. Касания TP1/TP2 не закрывают часть позиции.",style=MaterialTheme.typography.bodySmall,color=Amber)
-        if(s.optBoolean("breakEven",false))Text("Безубыток: "+when{
-            plan?.length()==1->"не предусмотрен: TP1 не выставлен"
-            else->when(s.optString("beState")){"ACTIVE"->"новый SL подтверждён · "+s.optString("bePrice");"CONFIRMED"->"новый SL подтверждён, проверка отмены старого";"REJECTED"->"не принят, исходный SL сохранён";"PENDING"->"ожидание подтверждения, исходный SL сохранён";"NOT_NEEDED"->"исходный SL не хуже";else->"после фактического исполнения TP1"}
-        },style=MaterialTheme.typography.bodySmall,color=if(s.optString("beState")=="ACTIVE"&&plan?.length()!=1)Positive else Amber)
+        val stage=s.optInt("trailStage",if(s.optString("beState")=="ACTIVE")1 else 0)
+        val reached=s.optInt("trailReached",0)
+        Text("Ступенчатый SL: "+when(stage){2->"TP1 · "+s.optString("activeStopPrice");1->"безубыток · "+s.optString("activeStopPrice",s.optString("bePrice"));else->"исходный SL"},style=MaterialTheme.typography.bodySmall,color=if(stage>0&&slFresh&&s.optString("slStatus")=="NEW")Positive else Amber)
+        Text("Достигнутая ступень DEMO: "+if(reached>0)"TP"+reached else "ожидание TP1",style=MaterialTheme.typography.labelSmall)
+        if(s.optString("trailPending").isNotBlank())Text("Новый SL ожидает подтверждения Binance",color=Amber,style=MaterialTheme.typography.bodySmall)
+        s.optString("trailMessage").takeIf{it.isNotBlank()}?.let{Text(it,color=Amber,style=MaterialTheme.typography.bodySmall)}
         s.optString("lastError").takeIf{it.isNotBlank()}?.let{Text(it,color=Negative,style=MaterialTheme.typography.bodySmall)}
     }
     if(settled&&net!=null)Text("Чистый результат DEMO: "+net.stripTrailingZeros().toPlainString()+" USDT",color=if(net.signum()>0)Positive else if(net.signum()<0)Negative else MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.titleMedium)
