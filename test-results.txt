@@ -27,3 +27,7 @@ PASS: virtual entry, fee, deduplication, shadow and overlap exclusion
 PASS: partial targets, exact remaining amount and duplicate settlement
 PASS: short partial exit and observed stop
 PASS: disabled entries, no retroactive fill and gap locks account
+PASS: risk sized notional and position cap
+PASS: independent fee-adjusted long stop and no duplicate close
+PASS: short stop and UTC daily closed loss gate
+PASS: gap recovery only at subsequent observed trade, idempotent

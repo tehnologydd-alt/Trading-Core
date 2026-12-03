@@ -72,8 +72,10 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
     }
     @Synchronized fun onTrade(asset: String,t: MarketTrade) {
         val changed=active.values.filter { it.candidate.key.asset==asset }.map { it to lifecycle.tick(it,t) }.filter { it.first!=it.second }.map { it.second }
-        if(changed.isEmpty()) return
+        val protective=active.values.filter { f -> f.candidate.key.asset==asset && f.status==ForecastStatus.ACTIVE && f.hits>0 && f.entry?.let { entry -> if(f.candidate.key.side==Side.LONG) t.price<=feeAdjustedEntry(entry,0.0005,Side.LONG) else t.price>=feeAdjustedEntry(entry,0.0005,Side.SHORT) }==true }
+        if(changed.isEmpty() && protective.isEmpty()) return
         ledger.trackingTransaction {
+            (this as? PaperTransaction)?.let { tx -> protective.forEach { paper.onPrice(tx,it,t) } }
             changed.forEach { f ->
                 saveTracked(f)
                 (this as? PaperTransaction)?.let { paper.transition(it,f,active[f.candidate.id]?.status==ForecastStatus.WAITING) }
@@ -82,5 +84,6 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
         }
         changed.forEach { if(it.open) active[it.candidate.id]=it else active.remove(it.candidate.id) }
     }
+    @Synchronized fun recoverPaper(asset:String,t:MarketTrade): Boolean = ledger.trackingTransaction { val tx=this as? RiskTransaction ?: return@trackingTransaction true; paper.recover(tx,asset,t); tx.uncertainPositions(asset).isEmpty() }
     fun list(workingOnly: Boolean=true,limit: Int=100): List<TrackedForecast> = ledger.trackingTransaction { listTracked(workingOnly,limit.coerceIn(1,500)) }
 }

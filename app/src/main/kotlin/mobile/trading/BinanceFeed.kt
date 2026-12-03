@@ -64,6 +64,7 @@ class BinanceFeed(private val tracker: ForecastTracker) {
             }
             initial.forEach(::consume)
             var lastUi=0L
+            var recovered=false
             val initializedAt=System.currentTimeMillis()
             while(isActive) {
                 val raw=withTimeout(15_000) { JSONObject(inbox.receive()) }; consume(raw.optJSONObject("data")?:raw)
@@ -72,6 +73,7 @@ class BinanceFeed(private val tracker: ForecastTracker) {
                     if(now-initializedAt>45_000) { check(now-book.time in 0..15_000) { "STALE_DEPTH" }; check(trades.latest()?.let { now-it.time in 0..15_000 } == true) { "STALE_TRADES" } }
                     val b=book.totals(now); val t=trades.totals(now); val latest=trades.latest()
                     val flow=if(b!=null && t!=null && latest!=null && kotlin.math.abs(book.time-latest.time)<=2000) OrderFlow.calculate(minOf(book.time,latest.time),b.first,b.second,t.first,t.second) else null
+                    if(!recovered && flow!=null && latest!=null && now-latest.time in 0..2000) { recovered=tracker.recoverPaper(symbol,latest) }
                     val analysis=core.analyze(symbol,60_000,bars.values.toList(),flow,now)
                     analysis.candidates.forEach { tracker.publish(it,now) }
                     mutable.value=FeedStatus(if(flow!=null) "Синхронизирован" else "Ожидание актуальных данных",symbol,latest?.takeIf { now-it.time in 0..5000 }?.price,flow,bars.size,analysis.state.phase,analysis.reason)

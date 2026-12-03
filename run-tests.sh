@@ -12,3 +12,5 @@ java -cp "$jar" core.ForecastTrackingTestKt
 java -cp "$jar" core.FilterPolicyTestKt
 
 java -cp "$jar" core.PaperTradingTestKt
+
+java -cp "$jar" core.RiskTestKt

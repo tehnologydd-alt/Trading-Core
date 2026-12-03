@@ -72,8 +72,9 @@ private enum class Screen(val title: String, val symbol: String) {
             if (error != null) { InfoCard("Хранилище", error!!); OutlinedButton(onClick = { refresh++ }) { Text("Повторить") } }
             if (settings) {
                 FilterPanel(filters)
+                RiskPanel(paper)
                 InfoCard("Режимы", "Виртуальный — локальная симуляция. Демо и Live недоступны. Подключений и торговых ключей нет.")
-                InfoCard("О программе", "Версия 0.6.0 · Android 8+ · Математическое ядро без ИИ и самообучения.")
+                InfoCard("О программе", "Версия 0.7.0 · Android 8+ · Математическое ядро без ИИ и самообучения.")
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
                     InfoCard("Binance Futures · ${market.symbol}", market.message)
@@ -100,8 +101,8 @@ private enum class Screen(val title: String, val symbol: String) {
                         }
                         InfoCard("Баланс USDT", "${price(a.balance)} · доступно ${price(a.available)} · резерв ${price(a.reserved)}")
                         InfoCard("Позиции", "Открыто ${a.open} · завершено ${a.closed} · непроверено ${a.uncertain} · комиссии ${price(a.fees)}")
-                        if(a.uncertain>0) InfoCard("Разрыв данных", "Новые виртуальные входы заблокированы. Остаток зарезервирован; автоматическое разрешение разрыва ещё не реализовано.")
-                        positions.forEach { p -> InfoCard("${p.asset} · ${p.side} · ${p.status}", "Вход ${price(p.entry)} · остаток ${price(p.remaining)} · TP ${p.hits}/3 · реализовано ${price(p.realized)} USDT") }
+                        if(a.uncertain>0) InfoCard("Разрыв данных", "Новые виртуальные входы заблокированы. Остаток зарезервирован до восстановления синхронного потока; затем закрывается по наблюдаемой цене.")
+                        positions.forEach { p -> InfoCard("${p.asset} · ${p.side} · ${p.status}", "Вход ${price(p.entry)} · остаток ${price(p.remaining)} · TP ${p.hits}/3 · реализовано ${price(p.realized)} USDT · ${p.closeReason ?: if(p.breakEven) "Безубыток после TP1" else "Исходный стоп"}") }
                     }
                     InfoCard("DEMO / LIVE", "Недоступны; ключи и отправка ордеров не реализованы.")
                 }

@@ -1,0 +1,35 @@
+package core
+import kotlin.math.abs
+private class RiskMemory: RiskTransaction {
+    val pos=linkedMapOf<String,PaperPosition>(); var cfg=RiskPolicy(); var net=0.0
+    override fun riskPolicy()=cfg
+    override fun saveRiskPolicy(value:RiskPolicy){cfg=value}
+    override fun closedNetSince(time:Long)=net
+    override fun uncertainPositions(asset:String)=pos.values.filter{it.asset==asset&&it.status==PaperStatus.UNVERIFIED}
+    override fun paperPosition(id:String)=pos[id]
+    override fun savePaperPosition(p:PaperPosition){pos[p.id]=p}
+    override fun paperAccount()=PaperAccount(1000.0,0.0,pos.values.count{it.status==PaperStatus.OPEN},pos.values.count{it.status==PaperStatus.UNVERIFIED},pos.values.count{it.status==PaperStatus.CLOSED},0.0)
+    override fun paperAssetBusy(asset:String)=pos.values.any{it.asset==asset&&it.status!=PaperStatus.CLOSED}
+    override fun paperPositions(limit:Int)=pos.values.take(limit)
+    override fun paperEnabled()=true
+    override fun setPaperEnabled(enabled:Boolean){}
+}
+fun main(){
+    val db=RiskMemory(); val e=PaperEngine(); val l=ForecastLifecycle()
+    fun start(id:String, side:Side=Side.LONG,asset:String="BTCUSDT"):TrackedForecast {
+        val c=Candidate(id,SignalKey(asset,60000,Setup.BREAKOUT,Phase.RANGE,side),100,100.0,if(side==Side.LONG)90.0 else 110.0,if(side==Side.LONG)listOf(110.0,120.0,130.0) else listOf(90.0,80.0,70.0))
+        return l.tick(l.start(StoredForecast(c,OutcomeMode.WORKING),200),MarketTrade(1,201,100.0,1.0,false))
+    }
+    fun tick(f:TrackedForecast,t:Long,p:Double)=l.tick(f,MarketTrade(t,t,p,1.0,false))
+    val f=start("a");e.transition(db,f,true);check(db.pos.getValue("a").quantity<1.0)
+    db.cfg=db.cfg.copy(maxPositions=1);e.transition(db,start("busy",asset="ETHUSDT"),true);check("busy" !in db.pos)
+    println("PASS: risk sized notional and position cap")
+    val hit=tick(f,202,110.0);e.transition(db,hit);val stop=feeAdjustedEntry(100.0,0.0005,Side.LONG);e.onPrice(db,hit,MarketTrade(203,203,stop,1.0,false));check(db.pos.getValue("a").status==PaperStatus.CLOSED&&db.pos.getValue("a").closeReason=="BREAK_EVEN")
+    val prior=db.pos.getValue("a");e.transition(db,tick(hit,204,130.0));check(prior==db.pos.getValue("a"))
+    println("PASS: independent fee-adjusted long stop and no duplicate close")
+    val s=start("s",Side.SHORT);e.transition(db,s,true);val sh=tick(s,202,90.0);e.transition(db,sh);e.onPrice(db,sh,MarketTrade(203,203,feeAdjustedEntry(100.0,0.0005,Side.SHORT),1.0,false));check(db.pos.getValue("s").closeReason=="BREAK_EVEN")
+    db.net=-30.0;e.transition(db,start("daily"),true);check("daily" !in db.pos);db.net=0.0
+    println("PASS: short stop and UTC daily closed loss gate")
+    val g=start("gap");e.transition(db,g,true);e.transition(db,l.gap(g,202));e.recover(db,"BTCUSDT",MarketTrade(1,201,99.0,1.0,false));check(db.pos.getValue("gap").status==PaperStatus.UNVERIFIED);e.recover(db,"BTCUSDT",MarketTrade(2,203,97.0,1.0,false));val recovered=db.pos.getValue("gap");check(recovered.closeReason=="GAP_RECOVERY"&&recovered.exit==97.0&&recovered.remaining==0.0);e.recover(db,"BTCUSDT",MarketTrade(3,204,98.0,1.0,false));check(recovered==db.pos.getValue("gap"))
+    println("PASS: gap recovery only at subsequent observed trade, idempotent")
+}
