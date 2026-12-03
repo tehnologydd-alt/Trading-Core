@@ -70,7 +70,7 @@ private fun reasonLabel(reason:String)=when(reason){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
                 Column(Modifier.weight(1f)){Text(m.symbol,style=MaterialTheme.typography.titleLarge);Text("Binance Futures · M1",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}
-                StatusPill(if(online)"Поток активен" else "Нет синхронизации",if(online)Positive else Amber)
+                StatusPill(if(online)"Поток активен" else "Прогнозы на паузе",if(online)Positive else Amber)
             }
             Text(m.price?.let{price(it)+" USDT"}?:"—",style=MaterialTheme.typography.headlineMedium)
             if(m.candles.isNotEmpty()){
@@ -82,6 +82,9 @@ private fun reasonLabel(reason:String)=when(reason){
             Text(reasonLabel(m.reason),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             if(m.flow!=null){FlowMeter("Дисбаланс стакана",m.flow.imbalance);FlowMeter("Дельта сделок",m.flow.tradeDelta)}
             else Text(m.message,style=MaterialTheme.typography.bodySmall,color=Amber)
+            Text("Сделки: ${m.tradeAge?.let{it.toString()+" мс"}?:"нет"} · стакан: ${m.depthAge?.let{it.toString()+" мс"}?:"нет"}",style=MaterialTheme.typography.labelSmall)
+            Text("Переподключений: ${m.reconnects}",style=MaterialTheme.typography.labelSmall)
+            m.lastError?.let{Text("Последняя ошибка: $it",style=MaterialTheme.typography.labelSmall,color=Amber)}
         }
     }
 }

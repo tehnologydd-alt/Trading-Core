@@ -20,3 +20,5 @@ java -cp "$jar" core.TradingStatsTestKt
 java -cp "$jar" core.LeverageTestKt
 
 java -cp "$jar" core.DemoProtocolTestKt
+
+java -cp "$jar" core.FeedClockTestKt

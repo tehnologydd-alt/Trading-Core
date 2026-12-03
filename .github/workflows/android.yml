@@ -64,7 +64,11 @@ jobs:
           export SIGNING_TMP="$tmp"
           python3 - <<'PY'
           import os, json, base64, pathlib
-          bundle = json.loads(os.environ["SIGNING_BUNDLE"])
+          try:
+              bundle = json.loads(os.environ["SIGNING_BUNDLE"].strip().lstrip("\ufeff"))
+              assert isinstance(bundle, dict) and "keystore" in bundle and "password" in bundle
+          except (ValueError, AssertionError):
+              raise SystemExit("TRADING_SIGNING_BUNDLE must contain the entire JSON file, not only the password or filename.")
           p = pathlib.Path(os.environ["SIGNING_TMP"])
           (p / "key.p12").write_bytes(base64.b64decode(bundle["keystore"], validate=True))
           (p / "password").write_text(bundle["password"])
