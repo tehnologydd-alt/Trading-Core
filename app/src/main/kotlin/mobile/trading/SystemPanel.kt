@@ -34,6 +34,8 @@ import kotlinx.coroutines.*
 @Composable internal fun SystemPanel(runtime:TradingRuntime){
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
+    val monitor by runtime.status.collectAsState()
+    var restoreUri by remember{mutableStateOf<android.net.Uri?>(null)}
     var busy by remember{mutableStateOf(false)}
     var message by remember{mutableStateOf<String?>(null)}
     var permitted by remember{mutableStateOf(Build.VERSION.SDK_INT<33||context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED)}
@@ -49,6 +51,18 @@ import kotlinx.coroutines.*
             }
         }
     }
+    val importFile=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->restoreUri=uri}
+    restoreUri?.let{uri->
+        AlertDialog(onDismissRequest={restoreUri=null},title={Text("Восстановить резервную копию?")},text={Text("Текущая локальная история и настройки будут заменены архивом. Сначала сохраните копию текущих данных. Автовход будет отключён.")},confirmButton={TextButton(onClick={
+            restoreUri=null;busy=true;message=null
+            scope.launch{
+                try{LocalBackup.restore(runtime,uri);message="Архив восстановлен. Проверьте баланс и настройки перед запуском."}
+                catch(e:CancellationException){throw e}
+                catch(e:Exception){message="Ошибка восстановления: "+(e.message?:e.javaClass.simpleName)}
+                finally{busy=false}
+            }
+        }){Text("Восстановить")}},dismissButton={TextButton(onClick={restoreUri=null}){Text("Отмена")}})
+    }
     MonitorPanel(runtime)
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -62,8 +76,9 @@ import kotlinx.coroutines.*
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text("Резервная копия",style=MaterialTheme.typography.titleMedium)
             Text("ZIP: проверенный снимок SQLite, прогнозы, фильтр, виртуальные счета, настройки риска и плеча, избранные активы и SHA-256. Файл сохраняется в выбранное место.")
-            Text("Экспорт доступен сейчас. Импорт архива пока не реализован; копия не зашифрована.",style=MaterialTheme.typography.bodySmall)
+            Text("Для восстановления остановите наблюдение. Копия не зашифрована.",style=MaterialTheme.typography.bodySmall)
             Button(onClick={export.launch("trading-core-${System.currentTimeMillis()}.zip")},enabled=!busy){Text("Создать резервную копию")}
+            OutlinedButton(onClick={importFile.launch(arrayOf("application/zip","application/octet-stream"))},enabled=!busy&&!monitor.running&&!monitor.busy&&!runtime.wantsMonitoring()){Text("Восстановить из копии")}
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
             message?.let{Text(it)}
         }

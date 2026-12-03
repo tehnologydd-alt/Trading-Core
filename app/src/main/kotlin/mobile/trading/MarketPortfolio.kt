@@ -24,6 +24,12 @@ internal class MarketPortfolio(context:Context, private val tracker:ForecastTrac
             chosen.value=clean
         }
     }
+    internal fun restoreSelection(next:List<String>){
+        tracker.restoreAssetSelection(next.toSet()){
+            check(prefs.edit().putString("favorites",next.joinToString(",")).commit()){"Не удалось восстановить избранное"}
+            chosen.value=next.toList()
+        }
+    }
     suspend fun catalog():List<String> = withContext(Dispatchers.IO){
         val req=Request.Builder().url("https://fapi.binance.com/fapi/v1/exchangeInfo").build()
         catalogClient.newCall(req).execute().use{r->

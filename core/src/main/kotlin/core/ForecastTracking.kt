@@ -65,6 +65,13 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
         }
         persist(); selectedAssets=next.toSet()
     }
+    /** Used only with monitoring stopped and a validated database restored. */
+    @Synchronized fun restoreAssetSelection(next:Set<String>,persist:()->Unit) {
+        require(next.size in 1..3 && next.all{it.matches(Regex("[A-Z0-9]{1,20}USDT"))})
+        persist()
+        active.clear()
+        selectedAssets=next.toSet()
+    }
     @Synchronized fun gap(now: Long,asset:String?=null) {
         ledger.trackingTransaction { openTracked().filter { asset==null || it.candidate.key.asset==asset }.forEach { val next=lifecycle.gap(it,now); saveTracked(next); (this as? PaperTransaction)?.let { tx -> paper.transition(tx,next) } } }
         if(asset==null) active.clear() else active.entries.removeAll { it.value.candidate.key.asset==asset }

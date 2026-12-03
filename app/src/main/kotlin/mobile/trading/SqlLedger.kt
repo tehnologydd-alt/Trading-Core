@@ -89,6 +89,40 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
             check(copy.version==7)
         }
     }
+    // Restore rows, not a live database file. SQLite rolls back the whole operation on error.
+    @Synchronized internal fun restoreSnapshot(file:java.io.File,assets:Set<String>,applySettings:()->Unit={}){
+        require(assets.size in 1..3 && assets.all{it.matches(Regex("[A-Z0-9]{1,20}USDT"))})
+        val db=writableDatabase
+        SQLiteDatabase.openDatabase(file.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{copy->
+            check(copy.version==7){"Несовместимая версия базы"}
+            copy.rawQuery("PRAGMA integrity_check",null).use{c->check(c.moveToFirst()&&c.getString(0)=="ok"&&!c.moveToNext()){"База повреждена"}}
+            copy.rawQuery("PRAGMA foreign_key_check",null).use{c->check(!c.moveToFirst()){"Нарушены связи базы"}}
+            copy.rawQuery("SELECT f.asset FROM tracking t JOIN forecast f ON f.id=t.id WHERE t.status IN ('WAITING','ACTIVE') UNION SELECT asset FROM paper_position WHERE status!='CLOSED'",null).use{c->while(c.moveToNext())check(c.getString(0) in assets){"В архиве нет активного инструмента в избранном"}}
+        }
+        val tables=listOf("forecast","outcome","tracking","filter_policy","filter_control","virtual_account","virtual_deposit","paper_config","risk_policy","paper_position","monitor_event")
+        db.execSQL("ATTACH DATABASE ? AS restored",arrayOf(file.absolutePath))
+        try{
+            db.beginTransaction()
+            try{
+                fun schema(prefix:String)=db.rawQuery("SELECT type,name,sql FROM $prefix.sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY type,name",null).use{c->buildList{while(c.moveToNext())add(Triple(c.getString(0),c.getString(1),c.getString(2).trim()))}}
+                val expected=schema("main")
+                check(expected==schema("restored")){"Схема архива не совпадает с приложением"}
+                val triggers=expected.filter{it.first=="trigger"}
+                triggers.forEach{db.execSQL("DROP TRIGGER "+it.second)}
+                tables.asReversed().forEach{db.execSQL("DELETE FROM main.$it")}
+                tables.forEach{db.execSQL("INSERT INTO main.$it SELECT * FROM restored.$it")}
+                db.execSQL("DELETE FROM main.sqlite_sequence")
+                db.execSQL("INSERT INTO main.sqlite_sequence SELECT * FROM restored.sqlite_sequence")
+                triggers.forEach{db.execSQL(it.third)}
+                db.rawQuery("PRAGMA main.foreign_key_check",null).use{c->check(!c.moveToFirst()){"Нарушены связи восстановленной базы"}}
+                db.rawQuery("SELECT COUNT(*) FROM virtual_account",null).use{c->check(c.moveToFirst()&&c.getInt(0)>0){"В архиве отсутствует виртуальный счёт"}}
+                Tx(db).setPaperEnabled(false)
+                db.execSQL("UPDATE monitor_event SET handled=1")
+                applySettings()
+                db.setTransactionSuccessful()
+            }finally{db.endTransaction()}
+        }finally{db.execSQL("DETACH DATABASE restored")}
+    }
     @Synchronized override fun <T> transaction(block: LedgerTransaction.() -> T): T {
         val db = writableDatabase
         db.beginTransaction()

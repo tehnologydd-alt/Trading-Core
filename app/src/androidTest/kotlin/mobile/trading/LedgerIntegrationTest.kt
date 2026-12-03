@@ -47,6 +47,27 @@ class LedgerIntegrationTest {
             assertEquals(ForecastStatus.UNVERIFIED,ledger.trackingTransaction{tracked("eth")!!.status})
         }finally{ledger.close();copy.delete();SQLiteDatabase.deleteDatabase(dbFile)}
     }
+    @Test fun restoreSnapshotReplacesAccountAndDisablesAutoEntry(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val name="integration-restore.db";val file=context.getDatabasePath(name)
+        SQLiteDatabase.deleteDatabase(file)
+        val copy=File.createTempFile("restore-test-",".db",context.cacheDir)
+        val ledger=SqlLedger(context,name)
+        try{
+            val manager=PaperManager(ledger)
+            manager.newAccount(100.0);manager.deposit(25.0);manager.configureRisk(RiskPolicy(leverage=17))
+            manager.setEnabled(true);ledger.snapshotTo(copy)
+            manager.deposit(500.0)
+            assertEquals(625.0,manager.snapshot().first.balance,0.000001)
+            ledger.restoreSnapshot(copy,setOf("BTCUSDT"))
+            assertEquals(125.0,manager.snapshot().first.balance,0.000001)
+            assertEquals(17,manager.risk().leverage)
+            assertFalse(manager.snapshot().third)
+            manager.deposit(1.0)
+            try{ledger.restoreSnapshot(copy,setOf("BTCUSDT")){error("test rollback")};fail("Expected rollback")}catch(_:IllegalStateException){}
+            assertEquals(126.0,manager.snapshot().first.balance,0.000001)
+        }finally{ledger.close();copy.delete();SQLiteDatabase.deleteDatabase(file)}
+    }
     @Test fun migrationFromSixPreservesWalletAndAddsOutbox(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val name="integration-migration.db"
