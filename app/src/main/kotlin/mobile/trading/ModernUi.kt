@@ -144,28 +144,6 @@ private fun reasonLabel(reason:String)=when(reason){
         }
     }
 }
-@Composable internal fun ForecastLevels(f:TrackedForecast){
-    val c=f.candidate
-    val levels=(c.targets.mapIndexed{i,p->Triple("TP${i+1}",p,Positive)}+listOf(Triple("Вход",c.referencePrice,MaterialTheme.colorScheme.primary),Triple("SL",c.invalidation,Negative))).sortedByDescending{it.second}
-    val high=levels.first().second;val low=levels.last().second;val span=(high-low).coerceAtLeast(1e-12)
-    val grid=MaterialTheme.colorScheme.outline.copy(alpha=.22f)
-    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically){
-        Canvas(Modifier.weight(1f).height(122.dp)){
-            val margin=8.dp.toPx()
-            fun y(p:Double)=margin+(size.height-2*margin)*(1-((p-low)/span).toFloat())
-            val entry=y(c.referencePrice);val stop=y(c.invalidation);val tp=y(c.targets.last())
-            drawRect(Positive.copy(alpha=.10f),Offset(0f,minOf(entry,tp)),Size(size.width,abs(entry-tp)))
-            drawRect(Negative.copy(alpha=.10f),Offset(0f,minOf(entry,stop)),Size(size.width,abs(entry-stop)))
-            for(i in 1..3){val x=size.width*i/4;drawLine(grid,Offset(x,0f),Offset(x,size.height))}
-            levels.forEach{(_,p,ink)->drawLine(ink,Offset(0f,y(p)),Offset(size.width,y(p)),strokeWidth=1.5.dp.toPx())}
-            drawCircle(Color.White,radius=3.dp.toPx(),center=Offset(size.width*.3f,entry))
-        }
-        Column(Modifier.weight(1.1f),verticalArrangement=Arrangement.spacedBy(5.dp)){
-            levels.forEach{(label,p,ink)->Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(label,color=ink,style=MaterialTheme.typography.labelMedium);Text(price(p),style=MaterialTheme.typography.labelMedium)}}
-        }
-    }
-    Text("Схема ценовых уровней · не график движения",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-}
 private fun quantityText(value:Double):String = java.math.BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()
 private fun moneyText(value:Double):String=String.format(java.util.Locale.US,"%.2f",value)
 @Composable internal fun PositionTile(p:PaperPosition,f:TrackedForecast?=null,quote:Double?=null){

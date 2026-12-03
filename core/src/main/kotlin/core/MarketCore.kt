@@ -38,6 +38,28 @@ class MarketCore(private val cfg: Config = Config()) {
             h[1].price < h[0].price && l[1].price < l[0].price -> Phase.DOWN
             else -> Phase.TRANSITION }
     }
+    /** Reconstruct only the geometric stop anchor for a known v1 forecast, without generating a signal. */
+    fun stopAnchor(c:Candidate,closedBars:List<Candle>):Long? {
+        if(c.key.version!="1.0.0")return null
+        val b=closedBars.filter{it.closeTime<=c.time}.sortedBy{it.closeTime}.takeLast(cfg.lookback)
+        if(b.size!=cfg.lookback||b.last().closeTime!=c.time||b.last().close!=c.referencePrice||b.zipWithNext().any{(a,z)->z.closeTime-a.closeTime!=c.key.timeframeMs})return null
+        val prior=b.dropLast(1);val x=b.last();val r=prior.takeLast(cfg.rangeBars)
+        val long=c.key.side==Side.LONG
+        val pad=r.map{it.high-it.low}.average()*cfg.buffer
+        val anchor=when(c.key.setup){
+            Setup.CONTINUATION,Setup.REVERSAL->{
+                val s=swings(prior).lastOrNull{it.high!=long}?:return null
+                prior[s.index]
+            }
+            Setup.BREAKOUT->if(long)r.last{it.low==r.minOf{v->v.low}} else r.last{it.high==r.maxOf{v->v.high}}
+            Setup.RANGE_BOUNCE->{
+                val rr=r+x
+                if(long)rr.last{it.low==rr.minOf{v->v.low}} else rr.last{it.high==rr.maxOf{v->v.high}}
+            }
+        }
+        val reconstructed=if(long)anchor.low-pad else anchor.high+pad
+        return anchor.closeTime.takeIf{abs(reconstructed-c.invalidation)<=max(1e-9,abs(c.invalidation)*1e-10)}
+    }
     fun analyze(asset: String, timeframeMs: Long, closedBars: List<Candle>, flow: Flow?, now: Long): Analysis {
         require(asset.isNotBlank() && timeframeMs > 0 && now > 0)
         val empty = MarketState(Phase.UNKNOWN,0.0,0.0,emptyList(),null,null)

@@ -1,0 +1,66 @@
+package mobile.trading
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.*
+import java.math.BigDecimal
+
+@Composable internal fun DemoJournalPanel(assets:List<String>){
+    val context=LocalContext.current.applicationContext
+    val client=remember{DemoHistoryClient(context)}
+    var expanded by remember{mutableStateOf(false)}
+    var request by remember{mutableIntStateOf(0)}
+    var result by remember{mutableStateOf<DemoJournalSnapshot?>(null)}
+    var busy by remember{mutableStateOf(false)}
+    var error by remember{mutableStateOf<String?>(null)}
+    var show by remember{mutableIntStateOf(20)}
+    LaunchedEffect(expanded,request,assets){
+        if(!expanded)return@LaunchedEffect
+        busy=true;error=null
+        try{result=client.load(assets)}
+        catch(e:CancellationException){throw e}
+        catch(e:Exception){error=e.message?:"Журнал DEMO недоступен"}
+        finally{busy=false}
+    }
+    Card(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        Text("Журнал исполнений DEMO",style=MaterialTheme.typography.titleMedium)
+        Text("Последние 24 часа · выбранные активы и активы открытых позиций. Комиссии по фактическим исполнениям Binance.",style=MaterialTheme.typography.bodySmall)
+        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            Button(onClick={expanded=!expanded},enabled=!busy){Text(if(expanded)"Скрыть" else "Открыть журнал")}
+            if(expanded)OutlinedButton(onClick={request++},enabled=!busy){Text("Обновить")}
+        }
+        if(expanded){
+            if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+            error?.let{Text(it,color=Amber)}
+            result?.let{s->
+                Text("Активы: "+s.coverage,style=MaterialTheme.typography.labelSmall)
+                Text("Синхронизация: "+java.util.Date(s.syncedAt),style=MaterialTheme.typography.labelSmall)
+                if(s.truncated)Text("Достигнут лимит API: история неполная, итоги ниже только по полученным записям.",color=Amber)
+                fun sum(values:List<String>)=values.fold(BigDecimal.ZERO){a,b->a+b.toBigDecimal()}.stripTrailingZeros().toPlainString()
+                val fees=s.fills.groupBy{it.commissionAsset}
+                val funding=s.funding.groupBy{it.asset}
+                Text("Реализованный P&L: "+sum(s.fills.map{it.pnl})+" USDT")
+                fees.forEach{(asset,fs)->Text("Комиссии: "+sum(fs.map{it.commission})+" "+asset)}
+                funding.forEach{(asset,fs)->Text("Funding: "+sum(fs.map{it.amount})+" "+asset)}
+                if(fees.keys.all{it=="USDT"}&&funding.keys.all{it=="USDT"}){
+                    val net=s.fills.sumOf{it.pnl.toBigDecimal()}-s.fills.sumOf{it.commission.toBigDecimal()}+s.funding.sumOf{it.amount.toBigDecimal()}
+                    Text("Итог по полученным записям: "+net.stripTrailingZeros().toPlainString()+" USDT",color=if(net.signum()>=0)Positive else Negative,style=MaterialTheme.typography.titleMedium)
+                }else Text("Итог в одной валюте не рассчитан: комиссии или funding в других активах.",style=MaterialTheme.typography.labelSmall)
+                Text("Исполнений: "+s.fills.size+" · funding: "+s.funding.size)
+                s.fills.take(show).forEach{f->
+                    HorizontalDivider()
+                    Text(f.symbol+" · "+f.side+" · "+if(f.maker)"Maker" else "Taker",style=MaterialTheme.typography.titleSmall)
+                    Text("Цена "+f.price+" · объём "+f.qty+" "+f.symbol.removeSuffix("USDT"))
+                    Text("P&L "+f.pnl+" USDT · комиссия "+f.commission+" "+f.commissionAsset)
+                    Text("Trade "+f.id+" · Order "+f.orderId+" · "+java.util.Date(f.time),style=MaterialTheme.typography.labelSmall)
+                }
+                if(show<s.fills.size)TextButton(onClick={show+=20}){Text("Ещё исполнения")}
+                if(s.fills.isEmpty()&&s.funding.isEmpty())Text("За выбранный период записей нет.")
+            }
+        }
+    }}
+}

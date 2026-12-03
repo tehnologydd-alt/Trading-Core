@@ -84,7 +84,11 @@ import core.AccountEnvironment
             error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
         }
     }
-    if(!live && configured) DemoExecutionPanel(favorites,onUpdated={refreshRequest++})
+    if(!live && configured) {
+        DemoExecutionPanel(favorites,onUpdated={refreshRequest++})
+        val assets=(favorites+snapshot?.positions.orEmpty().map{it.symbol}+snapshot?.orders.orEmpty().map{it.symbol}).distinct().take(10)
+        DemoJournalPanel(assets)
+    }
     snapshot?.let{s->
         Card(Modifier.fillMaxWidth()){
             Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){

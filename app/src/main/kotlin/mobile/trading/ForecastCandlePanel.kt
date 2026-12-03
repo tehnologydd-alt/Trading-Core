@@ -1,0 +1,114 @@
+package mobile.trading
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import core.*
+import kotlinx.coroutines.*
+import okhttp3.*
+import org.json.JSONArray
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+
+private object CandleHistory {
+    private val http=OkHttpClient.Builder().connectTimeout(10,TimeUnit.SECONDS).callTimeout(15,TimeUnit.SECONDS).followRedirects(false).build()
+    suspend fun load(c:Candidate):List<Candle> = withContext(Dispatchers.IO){
+        require(c.key.asset.matches(Regex("[A-Z0-9]{1,20}USDT"))&&c.key.timeframeMs==60_000L)
+        val start=(c.time-70*60_000L).coerceAtLeast(0)
+        val url="https://fapi.binance.com/fapi/v1/klines?symbol="+c.key.asset+"&interval=1m&startTime="+start+"&limit=180"
+        http.newCall(Request.Builder().url(url).build()).execute().use{r->
+            check(r.isSuccessful){"Binance HTTP "+r.code}
+            val data=JSONArray(checkNotNull(r.body).string())
+            val now=System.currentTimeMillis()
+            buildList{for(i in 0 until data.length()){
+                val k=data.getJSONArray(i);val time=k.getLong(6)
+                if(time<now)add(Candle(time,k.getDouble(1),k.getDouble(2),k.getDouble(3),k.getDouble(4)))
+            }}
+        }
+    }
+}
+@Composable internal fun ForecastCandlePanel(f:TrackedForecast,liveBars:List<Candle>,initiallyExpanded:Boolean){
+    val c=f.candidate
+    var expanded by rememberSaveable(c.id){mutableStateOf(initiallyExpanded)}
+    var retry by remember{mutableIntStateOf(0)}
+    var history by remember(c.id){mutableStateOf<List<Candle>>(emptyList())}
+    var error by remember(c.id){mutableStateOf<String?>(null)}
+    var loading by remember(c.id){mutableStateOf(false)}
+    LaunchedEffect(c.id,expanded,retry){
+        if(expanded&&history.isEmpty()){
+            loading=true;error=null
+            try{history=CandleHistory.load(c)}
+            catch(e:CancellationException){throw e}
+            catch(e:Exception){error=e.message?:"Не удалось загрузить свечи"}
+            finally{loading=false}
+        }
+    }
+    val bars=(history+liveBars).distinctBy{it.closeTime}.sortedBy{it.closeTime}
+    val anchor=remember(c,bars){MarketCore().stopAnchor(c,bars)}
+    val first=(minOf(c.time,anchor?:c.time)-8*60_000L)
+    val last=(f.endedAt?: (c.time+90*60_000L)).coerceAtMost(c.time+90*60_000L)+2*60_000L
+    val view=bars.filter{it.closeTime in first..last}
+    TextButton(onClick={expanded=!expanded}){Text(if(expanded)"Скрыть свечной график" else "Открыть свечной график")}
+    if(expanded){
+        if(view.isNotEmpty()){
+            ForecastCandleCanvas(f,view,anchor)
+            val format=java.text.SimpleDateFormat("dd.MM HH:mm",java.util.Locale.getDefault())
+            Text("M1 · "+format.format(java.util.Date(view.first().closeTime))+" — "+format.format(java.util.Date(view.last().closeTime)),style=MaterialTheme.typography.labelSmall)
+            Text(if(anchor!=null)"SL рассчитан от свечи "+format.format(java.util.Date(anchor)) else "Исходная свеча SL не подтверждена",style=MaterialTheme.typography.labelSmall,color=if(anchor==null)Amber else MaterialTheme.colorScheme.onSurfaceVariant)
+            f.enteredAt?.let{Text("Свеча входа: "+format.format(java.util.Date(it)),style=MaterialTheme.typography.labelSmall)}
+            if(f.endedAt==null&&bars.lastOrNull()?.closeTime?.let{it>last}==true)Text("Показано начало прогноза (до 90 минут после сигнальной свечи).",style=MaterialTheme.typography.labelSmall)
+        }else if(!loading)Text("Свечи недоступны — только сохранённые уровни.",color=Amber,style=MaterialTheme.typography.bodySmall)
+        if(loading)LinearProgressIndicator(Modifier.fillMaxWidth())
+        error?.let{Text(it,color=Amber,style=MaterialTheme.typography.bodySmall);TextButton(onClick={retry++}){Text("Повторить")}}
+    }
+    val levels=listOf("SL" to c.invalidation,"Плановый вход" to c.referencePrice)+c.targets.mapIndexed{i,p->"TP"+(i+1) to p}
+    levels.forEach{(label,p)->Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(label,color=if(label=="SL")Negative else if(label.startsWith("TP"))Positive else MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.labelMedium);Text(price(p)+" USDT",style=MaterialTheme.typography.labelMedium)}}
+}
+@Composable private fun ForecastCandleCanvas(f:TrackedForecast,bars:List<Candle>,anchor:Long?){
+    val c=f.candidate
+    val entryColor=MaterialTheme.colorScheme.primary
+    val grid=MaterialTheme.colorScheme.outline.copy(alpha=.2f)
+    val prices=bars.flatMap{listOf(it.high,it.low)}+c.targets+listOf(c.invalidation,c.referencePrice)+(f.entry?.let{listOf(it)}?:emptyList())+(f.exit?.let{listOf(it)}?:emptyList())
+    val low=prices.min();val high=prices.max();val span=(high-low).coerceAtLeast(high*.00001)
+    Canvas(Modifier.fillMaxWidth().height(240.dp)){
+        val first=bars.first().closeTime-60_000L;val last=bars.last().closeTime+1
+        val duration=(last-first).coerceAtLeast(60_000L)
+        val margin=8.dp.toPx()
+        fun x(t:Long)=((t-first).toDouble()/duration).toFloat().coerceIn(0f,1f)*size.width
+        fun y(p:Double)=margin+(size.height-2*margin)*(1-((p-low)/span).toFloat())
+        val start=x(f.enteredAt?:c.time)
+        val end=x(f.endedAt?:last)
+        val entry=y(c.referencePrice);val stop=y(c.invalidation);val tp=y(c.targets.last())
+        if(end>start){
+            drawRect(Positive.copy(alpha=.10f),Offset(start,minOf(entry,tp)),Size(end-start,abs(entry-tp)))
+            drawRect(Negative.copy(alpha=.10f),Offset(start,minOf(entry,stop)),Size(end-start,abs(entry-stop)))
+        }
+        for(i in 1..4)drawLine(grid,Offset(0f,size.height*i/5),Offset(size.width,size.height*i/5))
+        val w=(size.width*60000f/duration*.6f).coerceAtLeast(.6f)
+        bars.forEach{b->
+            val px=x(b.closeTime-30_000);val ink=if(b.close>=b.open)Positive else Negative
+            drawLine(ink,Offset(px,y(b.high)),Offset(px,y(b.low)),strokeWidth=1.dp.toPx())
+            drawRect(ink,Offset(px-w/2,minOf(y(b.open),y(b.close))),Size(w,abs(y(b.open)-y(b.close)).coerceAtLeast(1.dp.toPx())))
+        }
+        val levelStart=x(c.time)
+        c.targets.forEach{drawLine(Positive,Offset(levelStart,y(it)),Offset(maxOf(levelStart,end),y(it)),strokeWidth=1.dp.toPx())}
+        drawLine(entryColor,Offset(levelStart,entry),Offset(maxOf(levelStart,end),entry),strokeWidth=1.5.dp.toPx())
+        drawLine(Negative,Offset(x(anchor?:c.time),stop),Offset(maxOf(levelStart,end),stop),strokeWidth=1.5.dp.toPx())
+        anchor?.let{t->bars.firstOrNull{it.closeTime==t}?.let{b->
+            val px=x(t-30_000);val py=y(if(c.key.side==Side.LONG)b.low else b.high)
+            drawCircle(Negative,4.dp.toPx(),Offset(px,py),style=androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx()))
+            drawLine(Negative,Offset(px,py),Offset(px,stop),strokeWidth=1.dp.toPx())
+        }}
+        f.enteredAt?.let{t->if(t in first..last&&f.entry!=null){
+            val px=x(t);drawLine(entryColor.copy(alpha=.6f),Offset(px,0f),Offset(px,size.height));drawCircle(Color.White,3.dp.toPx(),Offset(px,y(checkNotNull(f.entry))))
+        }}
+        f.endedAt?.let{t->if(t in first..last&&f.exit!=null)drawCircle(if(f.status==ForecastStatus.STOP)Negative else Positive,4.dp.toPx(),Offset(x(t),y(checkNotNull(f.exit))))}
+    }
+}

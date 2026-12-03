@@ -92,7 +92,7 @@ private enum class Screen(val title: String) {
         AlertDialog(onDismissRequest={target.value=null},title={Text("Прогноз из уведомления")},text={
             Column(Modifier.heightIn(max=480.dp).verticalScroll(ScrollState(0))){
                 val f=record
-                if(f!=null)ForecastCard(f) else Text(if(loaded)"Запись не найдена" else "Загрузка")
+                if(f!=null)ForecastCard(f,markets[f.candidate.key.asset]?.candles.orEmpty()) else Text(if(loaded)"Запись не найдена" else "Загрузка")
             }
         },confirmButton={TextButton(onClick={target.value=null}){Text("Закрыть")}})
     }
@@ -114,7 +114,7 @@ private enum class Screen(val title: String) {
                 when(settingsTab) {
                     0 -> FilterPanel(filters)
                     1 -> RiskPanel(paper)
-                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — ручное тестовое исполнение. LIVE — чтение счёта."); InfoCard("Trading Core","Версия 0.14.1 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
+                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — ручное тестовое исполнение. LIVE — чтение счёта."); InfoCard("Trading Core","Версия 0.15.0 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
                 }
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
@@ -144,7 +144,7 @@ private enum class Screen(val title: String) {
                     }
                     val visible=open.filter { forecastTab==0 || (forecastTab==1 && it.status==ForecastStatus.WAITING) || (forecastTab==2 && it.status==ForecastStatus.ACTIVE) }
                     if(visible.isEmpty()) InfoCard("Нет прогнозов","Система ожидает подходящие рыночные условия.")
-                    visible.forEach { ForecastCard(it) }
+                    visible.forEach { f -> key(f.candidate.id){ForecastCard(f,markets[f.candidate.key.asset]?.candles.orEmpty())} }
                     Text("Заблокированные сигналы не публикуются.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Screen.TRADING -> {
@@ -182,7 +182,7 @@ private enum class Screen(val title: String) {
                     if(showStats) StatisticsPanel(stats) else {
                         val closed=records.filterNot { it.open }
                         if(closed.isEmpty()) InfoCard("История", "Нет завершённых рабочих прогнозов.")
-                        closed.forEach { ForecastCard(it) }
+                        closed.forEach { f -> key(f.candidate.id){ForecastCard(f,emptyList(),initiallyExpanded=false)} }
                     }
                 }
             }
@@ -195,7 +195,7 @@ private enum class Screen(val title: String) {
 
 internal fun price(value: Double): String = java.text.DecimalFormat("0.#####",java.text.DecimalFormatSymbols(java.util.Locale.US)).format(value)
 private fun stamp(value: Long): String = java.text.SimpleDateFormat("dd.MM HH:mm:ss",java.util.Locale.getDefault()).format(java.util.Date(value))
-@Composable private fun ForecastCard(f: TrackedForecast) {
+@Composable private fun ForecastCard(f: TrackedForecast,liveBars:List<Candle> = emptyList(),initiallyExpanded:Boolean=true) {
     val c=f.candidate
     val status=when(f.status) {
         ForecastStatus.WAITING -> "Ожидает входа"
@@ -217,7 +217,7 @@ private fun stamp(value: Long): String = java.text.SimpleDateFormat("dd.MM HH:mm
                 StatusPill(status,color)
                 Text(stamp(f.publishedAt),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            ForecastLevels(f)
+            ForecastCandlePanel(f,liveBars,initiallyExpanded)
             TargetProgress(f.hits)
             f.entry?.let { Text("Наблюдаемый вход: ${price(it)}",style=MaterialTheme.typography.bodySmall) }
             f.endedAt?.let { Text("Завершён: ${stamp(it)}",style=MaterialTheme.typography.bodySmall) }

@@ -26,3 +26,5 @@ java -cp "$jar" core.FeedClockTestKt
 java -cp "$jar" core.PositionValuationTestKt
 
 java -cp "$jar" core.DemoOrderProtocolTestKt
+
+java -cp "$jar" core.StopAnchorTestKt
