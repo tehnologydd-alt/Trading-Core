@@ -5,6 +5,10 @@ import core.AccountEnvironment
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.channels.Channel
 import java.security.MessageDigest
 
 internal data class DemoObserved(val snapshot:DemoSnapshot?=null,val account:String="",val error:String?=null)
@@ -13,7 +17,17 @@ internal class DemoAccountObserver(private val context:Context){
     private val client=DemoClient(AccountEnvironment.DEMO)
     private val mutable=MutableStateFlow(DemoObserved())
     val state=mutable.asStateFlow()
-    suspend fun run(){
+    private val refresh=Channel<Unit>(Channel.CONFLATED)
+    private val privateStream=DemoPrivateStream(vault){refresh.trySend(Unit)}
+    val privateStatus=privateStream.status
+    val book=ExchangeBookStream(AccountEnvironment.DEMO)
+    suspend fun run()=coroutineScope{
+        launch{privateStream.run()}
+        launch{state.map{it.snapshot?.positions.orEmpty().map{p->p.symbol}.distinct().sorted().take(20).toSet()}.distinctUntilChanged().collectLatest{book.run(it)}}
+        try{poll()}finally{mutable.value=DemoObserved()}
+    }
+    private suspend fun poll(){
+        var retry=10_000L
         while(currentCoroutineContext().isActive){
             try{
                 if(!vault.exists())mutable.value=DemoObserved()
@@ -24,11 +38,14 @@ internal class DemoAccountObserver(private val context:Context){
                         if(mutable.value.account!=account)mutable.value=DemoObserved(account=account)
                         val s=client.snapshot(api,key)
                         mutable.value=DemoObserved(s,account)
+                        retry=10_000L
                     }finally{key.fill(0)}
                 }
             }catch(e:CancellationException){throw e}
-            catch(e:Exception){mutable.value=mutable.value.copy(error=if(e is IllegalStateException)e.message else e.javaClass.simpleName)}
-            delay(10_000)
+            catch(e:Exception){mutable.value=mutable.value.copy(error=if(e is IllegalStateException)e.message else e.javaClass.simpleName);retry=(retry*2).coerceAtMost(60_000)}
+            // Coalesced events wake reconciliation; minimum interval avoids request storms.
+            delay(1000)
+            if(retry==10_000L)withTimeoutOrNull(retry-1000){refresh.receive()}else delay(retry-1000)
         }
     }
 }

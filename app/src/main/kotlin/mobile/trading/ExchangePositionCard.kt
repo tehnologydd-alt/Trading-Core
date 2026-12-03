@@ -22,7 +22,7 @@ private fun decimal(v:String?)=v?.toBigDecimalOrNull()
         Text(value,style=MaterialTheme.typography.bodyMedium)
     }
 }
-@Composable internal fun ExchangePositionCard(p:DemoPosition,s:DemoSnapshot,mode:String,owner:JSONObject?,stale:Boolean){
+@Composable internal fun ExchangePositionCard(p:DemoPosition,s:DemoSnapshot,mode:String,owner:JSONObject?,stale:Boolean,streamQuote:core.TimedTopQuote?=null){
     val qty=decimal(p.amount)?.abs()?:BigDecimal.ZERO
     val asset=p.symbol.removeSuffix("USDT")
     val entry=decimal(p.entry)
@@ -89,12 +89,16 @@ private fun decimal(v:String?)=v?.toBigDecimalOrNull()
             PositionLine("Открытый остаток",displayDecimal(qty,12)+" "+asset)
             PositionLine("Цена входа",displayDecimal(entry,5))
             PositionLine("Mark price",displayDecimal(decimal(p.mark),5))
-            val quote=p.top
-            val age=p.topAgeMs
-            val elapsed=p.topSampleElapsed
-            val quoteFresh=quote!=null&&age!=null&&elapsed!=null&&android.os.SystemClock.elapsedRealtime()-elapsed in 0..(5000L-age)
+            var clock by remember{mutableLongStateOf(android.os.SystemClock.elapsedRealtime())}
+            LaunchedEffect(Unit){while(true){kotlinx.coroutines.delay(500);clock=android.os.SystemClock.elapsedRealtime()}}
+            val now=maxOf(clock,android.os.SystemClock.elapsedRealtime())
+            val ws=streamQuote?.takeIf{it.fresh(now)}
+            val quote=ws?.quote?:p.top
+            val age=ws?.ageMs?:p.topAgeMs
+            val elapsed=ws?.sampledElapsed?:p.topSampleElapsed
+            val quoteFresh=quote!=null&&age!=null&&elapsed!=null&&now-elapsed in 0..(5000L-age)
             HorizontalDivider()
-            Text("Стакан "+mode+" · BID / ASK",style=MaterialTheme.typography.titleSmall)
+            Text("Стакан "+mode+" · BID / ASK · "+if(ws!=null)"WS" else "REST",style=MaterialTheme.typography.titleSmall)
             if(quote!=null){
                 PositionLine("BID · продажа",displayDecimal(quote.bid,8)+" USDT")
                 PositionLine("Объём BID",displayDecimal(quote.bidQty,12)+" "+asset)

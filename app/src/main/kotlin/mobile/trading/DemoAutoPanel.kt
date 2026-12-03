@@ -14,6 +14,7 @@ import kotlinx.coroutines.*
     val runtime=remember{TradingRuntime.get(context)}
     val monitor by runtime.status.collectAsState()
     val observed by runtime.demoObserver.state.collectAsState()
+    val privateStatus by runtime.demoObserver.privateStatus.collectAsState()
     var enabled by remember{mutableStateOf(store.enabled())}
     var active by remember{mutableStateOf(store.active())}
     var status by remember{mutableStateOf(store.status())}
@@ -32,10 +33,11 @@ import kotlinx.coroutines.*
             Text(status,color=if(active)Amber else MaterialTheme.colorScheme.onSurfaceVariant)
             Text("Активные циклы: "+cycles.count{it.optString("phase")!="DONE"}+" / 3",style=MaterialTheme.typography.labelMedium)
             observed.snapshot?.let{s->Text("Binance: "+s.positions.size+" открытых позиций · "+java.util.Date(s.received),style=MaterialTheme.typography.labelSmall)}
+            Text(privateStatus,style=MaterialTheme.typography.labelSmall)
             observed.error?.let{Text("Сверка Binance: "+it,color=Amber,style=MaterialTheme.typography.labelSmall)}
             cycles.forEach{c->Text(c.optString("symbol")+" · "+c.optString("phase"),style=MaterialTheme.typography.labelSmall);c.optString("lastError").takeIf{it.isNotBlank()}?.let{Text(it,color=Negative,style=MaterialTheme.typography.labelSmall)}}
             Text(if(monitor.running)"Фоновый сервис активен" else "Запустите наблюдение на Обзоре",color=if(monitor.running)Positive else Amber)
-            Text("Тестовый режим: до трёх независимых циклов, по одному на актив, One-way DEMO. IOC вход, биржевой SL, до трёх reduce-only целей. Плечо, маржа, риск и дневной лимит берутся из отдельных настроек сделок DEMO. После подтверждённого достижения TP1 — безубыток, TP2 — SL на TP1, независимо от количества ордеров; прежний стоп сохраняется до подтверждения нового. Общий резерв дневного риска учитывает уже открытые позиции.",style=MaterialTheme.typography.bodySmall)
+            Text("Тестовый режим: до трёх независимых циклов, по одному на актив, One-way DEMO. IOC вход, биржевой SL, до трёх reduce-only целей. Плечо, маржа, риск и дневной лимит берутся из отдельных настроек сделок DEMO. После подтверждённого достижения TP1 — безубыток, TP2 — SL на TP1, независимо от количества ордеров; перенос одного SL через подтверждённую отмену и замену; при сбое восстанавливается защита. Общий резерв дневного риска учитывает уже открытые позиции.",style=MaterialTheme.typography.bodySmall)
             Text("Выключение прекращает новые входы; текущий цикл продолжает сверку при работающем сервисе. При ошибке проверяйте позиции и ордера на самой DEMO-бирже.",style=MaterialTheme.typography.labelSmall)
             error?.let{Text(it,color=Negative)}
         }

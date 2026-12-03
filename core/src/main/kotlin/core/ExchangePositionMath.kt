@@ -29,3 +29,9 @@ object ExchangePositionMath {
         return (if(long)exit-entry else entry-exit)*qty
     }
 }
+
+/** A quote is usable only within its original age budget; UI redraw does not renew it. */
+data class TimedTopQuote(val quote:ExchangeTopQuote,val sampledElapsed:Long,val ageMs:Long,val updateId:Long){
+    fun fresh(elapsed:Long)=ageMs in 0..5000&&elapsed>=sampledElapsed&&elapsed-sampledElapsed<=5000-ageMs
+    fun follows(previous:TimedTopQuote?)=previous==null||updateId>previous.updateId&&quote.time>=previous.quote.time
+}

@@ -29,6 +29,11 @@ import core.AccountEnvironment
     val scope=rememberCoroutineScope()
     val runtime=remember{TradingRuntime.get(context.applicationContext)}
     val observed by runtime.demoObserver.state.collectAsState()
+    val monitor by runtime.status.collectAsState()
+    val privateStatus by runtime.demoObserver.privateStatus.collectAsState()
+    val demoBook by runtime.demoObserver.book.state.collectAsState()
+    val screenBook=remember(environment){ExchangeBookStream(environment)}
+    val screenQuotes by screenBook.state.collectAsState()
     var accountFingerprint by remember{mutableStateOf("")}
     var cycles by remember{mutableStateOf<List<org.json.JSONObject>>(emptyList())}
     LaunchedEffect(live,configured){if(!live&&configured){while(true){cycles=DemoAutoStore(context).states();delay(1000)}}}
@@ -101,6 +106,14 @@ import core.AccountEnvironment
         DemoJournalPanel(assets)
     }
     val displayed=if(!live&&configured&&accountFingerprint.isNotBlank()&&observed.account==accountFingerprint&&(observed.snapshot?.received?:0)>(snapshot?.received?:0))observed.snapshot else snapshot
+    val useServiceBook=!live&&monitor.running&&observed.account==accountFingerprint&&accountFingerprint.isNotBlank()
+    val bookSymbols=if(configured&&autoRefresh&&!useServiceBook)displayed?.positions.orEmpty().map{it.symbol}.distinct().sorted().take(20).toSet()else emptySet()
+    LaunchedEffect(environment,bookSymbols){screenBook.run(bookSymbols)}
+    val bookState=if(useServiceBook)demoBook else screenQuotes
+    if(configured){
+        Text("Стакан: "+bookState.detail,style=MaterialTheme.typography.labelSmall,color=if(bookState.quotes.isNotEmpty())Positive else Amber)
+        if(!live)Text(privateStatus,style=MaterialTheme.typography.labelSmall)
+    }
     displayed?.let{s->
         Card(Modifier.fillMaxWidth()){
             Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -113,7 +126,7 @@ import core.AccountEnvironment
         SectionHeading("Позиции · ${s.positions.size}",if(live)"Все активы реального счёта" else "Все активы тестового счёта")
         if(s.positions.isEmpty())Text(if(stale||System.currentTimeMillis()-s.received>30_000) "Последний снимок без позиций · требуется обновление" else "Открытых позиций нет")
         s.positions.forEach{p->key(p.symbol,p.positionSide){
-            ExchangePositionCard(p,s,mode,if(live)null else observedOwner(p,s,cycles,accountFingerprint),stale||System.currentTimeMillis()-s.received>30_000)
+            ExchangePositionCard(p,s,mode,if(live)null else observedOwner(p,s,cycles,accountFingerprint),stale||System.currentTimeMillis()-s.received>30_000,bookState.quotes[p.symbol])
         }}
         SectionHeading("Обычные ордера · ${s.orders.size}","Данные Binance $mode")
         if(s.orders.isEmpty())Text("Нет открытых ордеров")

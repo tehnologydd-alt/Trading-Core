@@ -14,5 +14,10 @@ fun main(){
     check(book.exitQty(false)==d("3"))
     check(book.fresh(6000)&&!book.fresh(6001)&&!book.fresh(999))
     check(runCatching{ExchangeTopQuote(d("101"),d("2"),d("100"),d("3"),1000)}.isFailure)
+    val q=TimedTopQuote(book,100,250,10)
+    check(q.fresh(4850)&&!q.fresh(4851)&&!q.fresh(99))
+    check(!q.follows(q))
+    check(q.copy(updateId=11).follows(q))
+    check(!q.copy(updateId=11,quote=book.copy(time=999)).follows(q))
     println("PASS exchange position display, exit allocation and top quote freshness")
 }
