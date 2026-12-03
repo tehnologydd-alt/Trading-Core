@@ -21,7 +21,11 @@ import kotlinx.coroutines.withContext
     error?.let { Text(it,color=MaterialTheme.colorScheme.error) }
     draft?.let { p ->
         Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            Text("Максимальный номинал: ${p.maxNotional.toInt()} USDT")
+            Text("Плечо: ${p.leverage}×",style=MaterialTheme.typography.titleMedium)
+            Slider(p.leverage.toFloat(),{draft=p.copy(leverage=it.toInt().coerceIn(1,20))},valueRange=1f..20f,steps=18,enabled=!busy)
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("1×");Text("20×")}
+            Text("Максимальная маржа: ${p.maxNotional.toInt()} USDT")
+            Text("Предельный номинал до ограничений риска: ${price(p.maxNotional*p.leverage)} USDT",style=MaterialTheme.typography.bodySmall)
             Slider(p.maxNotional.toFloat(),{draft=p.copy(maxNotional=it.toDouble())},valueRange=10f..1000f,enabled=!busy)
             Text("Риск на вход: ${String.format(java.util.Locale.US,"%.1f",p.riskPercent)}%")
             Slider(p.riskPercent.toFloat().coerceIn(0.1f,5f),{draft=p.copy(riskPercent=it.toDouble())},valueRange=0.1f..5f,enabled=!busy)
@@ -30,7 +34,7 @@ import kotlinx.coroutines.withContext
             Text("Макс. позиций: ${p.maxPositions}")
             Slider(p.maxPositions.toFloat(),{draft=p.copy(maxPositions=it.toInt().coerceIn(1,10))},valueRange=1f..10f,steps=8,enabled=!busy)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) { Text("Безубыток после TP1"); Switch(p.breakEven,{draft=p.copy(breakEven=it)},enabled=!busy) }
-            Text("Настройки для новых виртуальных позиций. Лимит убытка по закрытым сделкам, не по плавающему P&L. Цена стопа не гарантируется.",style=MaterialTheme.typography.bodySmall)
+            Text("Настройки для новых виртуальных позиций. Плечо фиксируется при входе. Ликвидация моделируется по упрощённой изолированной марже (0,5% поддерживающей маржи), без биржевых уровней и funding. Лимит убытка по закрытым сделкам, не по плавающему P&L. Цена стопа не гарантируется.",style=MaterialTheme.typography.bodySmall)
             Button(onClick={busy=true;scope.launch {try {withContext(Dispatchers.IO){manager.configureRisk(p)};saved=p;error=null} catch(e:kotlinx.coroutines.CancellationException){throw e} catch(e:Exception){error=e.message?:"Ошибка сохранения"} finally{busy=false}}},enabled=!busy&&p!=saved){Text("Сохранить риск")}
         } }
     }

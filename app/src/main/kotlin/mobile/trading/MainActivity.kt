@@ -30,8 +30,8 @@ class MainActivity : ComponentActivity() {
         val coordinator = ForecastCoordinator(ledger)
         val tracker = ForecastTracker(ledger)
         val filters = FilterManager(ledger)
-        val feed = BinanceFeed(tracker)
-        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { feed.run("BTCUSDT") } }
+        val feed = MarketPortfolio(applicationContext,tracker)
+        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { feed.run() } }
         setContent { MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF73B4FF), onPrimary = Color(0xFF08213C), background = Color(0xFF0B111B), surface = Color(0xFF151E2C), surfaceVariant = Color(0xFF202D40), onSurfaceVariant = Color(0xFFB3C0D2), secondaryContainer = Color(0xFF243E60), onSecondaryContainer = Color(0xFFB6D7FF), outline = Color(0xFF394A60))) { TradingShell(coordinator, feed, tracker, filters, PaperManager(ledger), StatisticsManager(ledger)) } }
     }
     override fun onDestroy() { val job = lifecycleScope.coroutineContext[kotlinx.coroutines.Job]; job?.invokeOnCompletion { ledger.close() }; super.onDestroy() }
@@ -39,8 +39,12 @@ class MainActivity : ComponentActivity() {
 private enum class Screen(val title: String) {
     OVERVIEW("Обзор"), FORECASTS("Прогнозы"), TRADING("Торговля"), HISTORY("История")
 }
-@Composable private fun TradingShell(coordinator: ForecastCoordinator, feed: BinanceFeed, tracker: ForecastTracker, filters: FilterManager, paper: PaperManager, stats: StatisticsManager) {
-    val market by feed.status.collectAsState()
+@Composable private fun TradingShell(coordinator: ForecastCoordinator, feed: MarketPortfolio, tracker: ForecastTracker, filters: FilterManager, paper: PaperManager, stats: StatisticsManager) {
+    val markets by feed.status.collectAsState()
+    val favorites by feed.favorites.collectAsState()
+    var selected by rememberSaveable { mutableStateOf("BTCUSDT") }
+    var selectAssets by rememberSaveable { mutableStateOf(false) }
+    val market=markets[selected.takeIf { it in favorites }?:favorites.first()]?:FeedStatus(symbol=selected.takeIf { it in favorites }?:favorites.first())
     var tab by rememberSaveable { mutableStateOf(Screen.OVERVIEW.name) }
     var settings by rememberSaveable { mutableStateOf(false) }
     var showStats by rememberSaveable { mutableStateOf(true) }
@@ -80,10 +84,13 @@ private enum class Screen(val title: String) {
                 when(settingsTab) {
                     0 -> FilterPanel(filters)
                     1 -> RiskPanel(paper)
-                    else -> { InfoCard("Режимы","Virtual — локальная симуляция. DEMO и LIVE пока недоступны."); InfoCard("Trading Core","Версия 0.9.0 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
+                    else -> { InfoCard("Режимы","Virtual — локальная симуляция. DEMO и LIVE пока недоступны."); InfoCard("Trading Core","Версия 0.10.0 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
                 }
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){ Text("Избранное · ${favorites.size}/3",style=MaterialTheme.typography.titleMedium); TextButton(onClick={selectAssets=true}){Text("Выбрать активы")} }
+                    favorites.forEach { asset -> AssetTile(asset,markets[asset],market.symbol==asset){ selected=asset } }
+                    if(selectAssets) AssetPicker(feed,onClose={selectAssets=false})
                     MarketDashboard(market)
                     AccountDashboard(account?.first,account?.third)
                     SectionHeading("Прогнозы","Статистика журнала")
@@ -112,6 +119,7 @@ private enum class Screen(val title: String) {
                 Screen.TRADING -> {
                     SectionHeading("Виртуальная торговля","Без отправки ордеров на биржу")
                     AccountDashboard(account?.first,account?.third)
+                    WalletPanel(paper,account?.first,onChanged={refresh++})
                     account?.let { (a,positions,enabled) ->
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
                             Text("Автоматическое открытие",Modifier.weight(1f))

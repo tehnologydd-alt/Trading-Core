@@ -1,0 +1,55 @@
+package mobile.trading
+
+import android.content.Context
+import core.ForecastTracker
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import okhttp3.*
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+/** A single tracker and independent public feeds; a reconnect affects only its asset. */
+internal class MarketPortfolio(context:Context, private val tracker:ForecastTracker){
+    private val prefs=context.getSharedPreferences("market_portfolio",Context.MODE_PRIVATE)
+    private val chosen=MutableStateFlow(prefs.getString("favorites","BTCUSDT")!!.split(",").filter{it.matches(Regex("[A-Z0-9]{1,20}USDT"))}.distinct().take(3).ifEmpty{listOf("BTCUSDT")})
+    val favorites=chosen.asStateFlow()
+    private val statuses=MutableStateFlow<Map<String,FeedStatus>>(emptyMap())
+    val status=statuses.asStateFlow()
+    private val catalogClient=OkHttpClient.Builder().connectTimeout(10,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS).build()
+    init { tracker.configureAssets(chosen.value.toSet()) }
+    suspend fun save(next:List<String>)=withContext(Dispatchers.IO){
+        val clean=next.distinct()
+        tracker.configureAssets(clean.toSet()){
+            check(prefs.edit().putString("favorites",clean.joinToString(",")).commit()){"Не удалось сохранить избранное"}
+            chosen.value=clean
+        }
+    }
+    suspend fun catalog():List<String> = withContext(Dispatchers.IO){
+        val req=Request.Builder().url("https://fapi.binance.com/fapi/v1/exchangeInfo").build()
+        catalogClient.newCall(req).execute().use{r->
+            check(r.isSuccessful){"HTTP ${r.code}"}
+            val a=JSONObject(checkNotNull(r.body).string()).getJSONArray("symbols")
+            buildList { for(i in 0 until a.length()){
+                val v=a.getJSONObject(i);val symbol=v.getString("symbol")
+                if(v.optString("status")=="TRADING" && v.optString("contractType")=="PERPETUAL" && v.optString("quoteAsset")=="USDT" && v.optString("marginAsset")=="USDT" && symbol.matches(Regex("[A-Z0-9]{1,20}USDT"))) add(symbol)
+            } }.distinct().sorted().also{check(it.isNotEmpty()){"Нет доступных контрактов"}}
+        }
+    }
+    suspend fun run()=coroutineScope{
+        val jobs=mutableMapOf<String,Job>()
+        try{
+            chosen.collect { assets ->
+                for(asset in jobs.keys.toList().filter{it !in assets}){jobs.remove(asset)?.cancelAndJoin();statuses.update{it-asset}}
+                for(asset in assets.filter{it !in jobs}){
+                    val feed=BinanceFeed(tracker)
+                    jobs[asset]=launch {
+                        coroutineScope {
+                            val observer=launch { feed.status.collect{v->statuses.update{it+(asset to v.copy(symbol=asset))}} }
+                            try{feed.run(asset)}finally{observer.cancel()}
+                        }
+                    }
+                }
+            }
+        }finally{statuses.value=emptyMap()}
+    }
+}

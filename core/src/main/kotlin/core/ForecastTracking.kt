@@ -56,12 +56,21 @@ interface TrackingLedger : ForecastLedger {
 class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle: ForecastLifecycle = ForecastLifecycle(), filter: SignalFilter = SignalFilter(), private val paper: PaperEngine = PaperEngine()) {
     private val coordinator=ForecastCoordinator(ledger,filter)
     private val active=linkedMapOf<String,TrackedForecast>()
-    @Synchronized fun gap(now: Long) {
-        ledger.trackingTransaction { openTracked().forEach { val next=lifecycle.gap(it,now); saveTracked(next); (this as? PaperTransaction)?.let { tx -> paper.transition(tx,next) } } }
-        active.clear()
+    private var selectedAssets: Set<String>? = null
+    @Synchronized fun configureAssets(next:Set<String>,persist:()->Unit = {}) {
+        require(next.size in 1..3 && next.all { it.matches(Regex("[A-Z0-9]{1,20}USDT")) })
+        val removed=selectedAssets.orEmpty()-next
+        ledger.trackingTransaction {
+            require(removed.none { asset -> openTracked().any { it.candidate.key.asset==asset } || (this as? PaperTransaction)?.paperAssetBusy(asset)==true }) { "Нельзя убрать актив с незавершённым прогнозом или позицией" }
+        }
+        persist(); selectedAssets=next.toSet()
+    }
+    @Synchronized fun gap(now: Long,asset:String?=null) {
+        ledger.trackingTransaction { openTracked().filter { asset==null || it.candidate.key.asset==asset }.forEach { val next=lifecycle.gap(it,now); saveTracked(next); (this as? PaperTransaction)?.let { tx -> paper.transition(tx,next) } } }
+        if(asset==null) active.clear() else active.entries.removeAll { it.value.candidate.key.asset==asset }
     }
     @Synchronized fun publish(c: Candidate, now: Long): TrackedForecast? {
-        if(active.values.any { it.candidate.key==c.key }) return null
+        if(selectedAssets?.contains(c.key.asset)==false || active.values.any { it.candidate.key==c.key }) return null
         val f=ledger.trackingTransaction {
             if(tracked(c.id)!=null || forecast(c.id)!=null) return@trackingTransaction null
             val next=lifecycle.start(coordinator.registerIn(this,c),now)
@@ -72,7 +81,7 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
     }
     @Synchronized fun onTrade(asset: String,t: MarketTrade) {
         val changed=active.values.filter { it.candidate.key.asset==asset }.map { it to lifecycle.tick(it,t) }.filter { it.first!=it.second }.map { it.second }
-        val protective=active.values.filter { f -> f.candidate.key.asset==asset && f.status==ForecastStatus.ACTIVE && f.hits>0 && f.entry?.let { entry -> if(f.candidate.key.side==Side.LONG) t.price<=feeAdjustedEntry(entry,0.0005,Side.LONG) else t.price>=feeAdjustedEntry(entry,0.0005,Side.SHORT) }==true }
+        val protective=active.values.filter { f -> f.candidate.key.asset==asset && f.status==ForecastStatus.ACTIVE && f.entry?.let { entry -> liquidationReached(entry,20,f.candidate.key.side,0.0005,t.price) || (f.hits>0 && if(f.candidate.key.side==Side.LONG) t.price<=feeAdjustedEntry(entry,0.0005,Side.LONG) else t.price>=feeAdjustedEntry(entry,0.0005,Side.SHORT)) }==true }
         if(changed.isEmpty() && protective.isEmpty()) return
         ledger.trackingTransaction {
             (this as? PaperTransaction)?.let { tx -> protective.forEach { paper.onPrice(tx,it,t) } }

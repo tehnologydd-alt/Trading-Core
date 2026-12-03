@@ -42,16 +42,17 @@ private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжен
             if(m.count>0) { Row(Modifier.fillMaxWidth().height(7.dp),horizontalArrangement=Arrangement.spacedBy(2.dp)) { if(m.wins>0) androidx.compose.foundation.layout.Box(Modifier.weight(m.wins.toFloat()).fillMaxHeight().then(androidx.compose.ui.Modifier)) { Canvas(Modifier.fillMaxSize()){drawRect(Positive)} }; if(m.losses>0) Box(Modifier.weight(m.losses.toFloat()).fillMaxHeight()) { Canvas(Modifier.fillMaxSize()){drawRect(Negative)} }; if(m.flat>0) Box(Modifier.weight(m.flat.toFloat()).fillMaxHeight()) { Canvas(Modifier.fillMaxSize()){drawRect(Color.Gray)} } }; Text("+${m.wins} / −${m.losses} / 0:${m.flat}",style=MaterialTheme.typography.labelMedium) }
             Text("Комиссии закрытых сделок: ${fmt(m.fees)} USDT")
             Text("Макс. просадка по закрытиям: ${fmt(t.maxClosedDrawdown)} USDT")
-            Text("Доходность от стартового баланса: ${fmt(m.net/t.initialBalance*100)}%")
+            Text("Начальный капитал: ${fmt(t.initialBalance)} USDT · пополнено ${fmt(t.deposits)} USDT")
+            if(t.deposits==0.0) Text("Доходность от стартового баланса: ${fmt(m.net/t.initialBalance*100)}%") else Text("Доходность в % не рассчитывается при пополнениях",style=MaterialTheme.typography.bodySmall)
             if(t.points.size<2) Text("Нет данных для графика") else {
-                Text("Баланс по закрытым позициям: ${fmt(t.points.last().balance)} USDT")
+                Text("Капитал + закрытый P&L (без пополнений): ${fmt(t.points.last().balance)} USDT")
                 val low=t.points.minOf{it.balance}; val high=t.points.maxOf{it.balance}; val span=(high-low).coerceAtLeast(0.01)
                 val line=MaterialTheme.colorScheme.primary
                 Canvas(Modifier.fillMaxWidth().height(144.dp)) {
                     val pts=t.points.mapIndexed { i,p->Offset(size.width*i/(t.points.size-1),size.height*(1-((p.balance-low)/span).toFloat())) }
                     pts.zipWithNext().forEach{(a,b)->drawLine(line,a,b,strokeWidth=2.dp.toPx())}
                 }
-                Text("Последние ${t.points.size} точек закрытия; не equity и не внутридневная просадка.",style=MaterialTheme.typography.bodySmall)
+                Text("Последние ${t.points.size} точек закрытия; без пополнений; не equity и не внутридневная просадка.",style=MaterialTheme.typography.bodySmall)
             }
         } }
         Text("Методики · закрытые сделки",style=MaterialTheme.typography.titleMedium)
@@ -64,7 +65,7 @@ private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжен
         if(records.isEmpty()) Text("Нет записей на странице")
         records.forEach { p -> Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
             Text("${p.asset} · ${p.side} · ${p.closeReason?:"CLOSED"}")
-            Text("Вход ${fmt(p.entry)} · выход ${p.exit?.let(::fmt)?:"—"} · TP ${p.hits}/3")
+            Text("Вход ${fmt(p.entry)} · выход ${p.exit?.let(::fmt)?:"—"} · TP ${p.hits}/3 · ${p.leverage}×")
             Text("Чистый результат ${fmt(p.realized)} USDT · комиссии ${fmt(p.fees)} USDT")
             p.endedAt?.let { Text(java.text.SimpleDateFormat("dd.MM.yyyy HH:mm:ss",Locale.getDefault()).format(java.util.Date(it))) }
         } } }

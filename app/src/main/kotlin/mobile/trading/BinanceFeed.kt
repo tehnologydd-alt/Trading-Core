@@ -18,15 +18,15 @@ class BinanceFeed(private val tracker: ForecastTracker) {
     private fun rest(path: String): String = client.newCall(Request.Builder().url("https://fapi.binance.com$path").build()).execute().use { r -> check(r.isSuccessful) { "HTTP ${r.code}" }; checkNotNull(r.body).string() }
     private fun levels(a: JSONArray)=List(a.length()) { i -> a.getJSONArray(i).let { Level(it.getDouble(0),it.getDouble(1)) } }
     suspend fun run(symbol: String) = withContext(Dispatchers.IO) {
-        require(symbol.matches(Regex("[A-Z0-9]{2,20}USDT")))
+        require(symbol.matches(Regex("[A-Z0-9]{1,20}USDT")))
         var delayMs=1000L
         try { while(isActive) {
             mutable.value=FeedStatus("Подключение",symbol)
-            try { tracker.gap(System.currentTimeMillis()); session(symbol); delayMs=1000 }
+            try { tracker.gap(System.currentTimeMillis(),symbol); session(symbol); delayMs=1000 }
             catch(e: TimeoutCancellationException) { mutable.value=FeedStatus("Тайм-аут потока",symbol); delay(delayMs); delayMs=(delayMs*2).coerceAtMost(30_000) }
             catch(e: CancellationException) { throw e }
             catch(e: Exception) { mutable.value=FeedStatus("Переподключение: ${e.message?.take(100) ?: e.javaClass.simpleName}",symbol); delay(delayMs); delayMs=(delayMs*2).coerceAtMost(30_000) }
-        } } finally { mutable.value=FeedStatus(symbol=symbol); tracker.gap(System.currentTimeMillis()) }
+        } } finally { mutable.value=FeedStatus(symbol=symbol); tracker.gap(System.currentTimeMillis(),symbol) }
     }
     private suspend fun session(symbol: String) = coroutineScope {
         val inbox=Channel<String>(4096)
@@ -80,6 +80,6 @@ class BinanceFeed(private val tracker: ForecastTracker) {
                     lastUi=now
                 }
             }
-        } finally { depth.cancel(); market.cancel(); inbox.cancel(); tracker.gap(System.currentTimeMillis()) }
+        } finally { depth.cancel(); market.cancel(); inbox.cancel(); tracker.gap(System.currentTimeMillis(),symbol) }
     }
 }

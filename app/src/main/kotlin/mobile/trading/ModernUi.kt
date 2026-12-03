@@ -117,10 +117,11 @@ private fun reasonLabel(reason:String)=when(reason){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){Text("Виртуальный счёт",style=MaterialTheme.typography.titleMedium);StatusPill(if(enabled==true)"Автовход вкл." else if(enabled==false)"Автовход выкл." else "Загрузка",if(enabled==true)Positive else MaterialTheme.colorScheme.onSurfaceVariant)}
             Text(a?.let{String.format(java.util.Locale.US,"%.2f USDT",it.balance)}?:"—",style=MaterialTheme.typography.headlineMedium)
+            a?.let { Text("Счёт №${it.sessionId} · старт ${price(it.initialBalance)} · пополнения ${price(it.deposits)} USDT",style=MaterialTheme.typography.labelSmall) }
             Text("Учтённый баланс · без плавающего P&L",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 MetricTile("Доступно",a?.let{price(it.available)}?:"—",Modifier.weight(1f))
-                MetricTile("Резерв",a?.let{price(it.reserved)}?:"—",Modifier.weight(1f))
+                MetricTile("Маржа",a?.let{price(it.reserved)}?:"—",Modifier.weight(1f))
             }
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 MetricTile("Открыто",a?.open?.toString()?:"—",Modifier.weight(1f))
@@ -172,6 +173,8 @@ private fun reasonLabel(reason:String)=when(reason){
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 MetricTile("Вход",price(p.entry),Modifier.weight(1f));MetricTile("Остаток",price(p.remaining),Modifier.weight(1f))
             }
+            Text("Плечо ${p.leverage}× · маржа ${price(p.margin)} USDT",style=MaterialTheme.typography.labelMedium)
+            if(p.leverage>1) Text("Модельный уровень ликвидации: ${price(modelLiquidationPrice(p.entry,p.leverage,p.side,p.feeRate))}",style=MaterialTheme.typography.bodySmall,color=Amber)
             TargetProgress(p.hits)
             Text("Реализовано: ${price(p.realized)} USDT",color=if(p.realized>=0)Positive else Negative,style=MaterialTheme.typography.titleMedium)
             Text("Комиссии: ${price(p.fees)} USDT",style=MaterialTheme.typography.bodySmall)

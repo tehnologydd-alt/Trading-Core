@@ -7,7 +7,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import core.*
 
-class SqlLedger(context: Context) : SQLiteOpenHelper(context.applicationContext, "trading.db", null, 5), TrackingLedger {
+class SqlLedger(context: Context) : SQLiteOpenHelper(context.applicationContext, "trading.db", null, 6), TrackingLedger {
     override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE forecast (id TEXT PRIMARY KEY NOT NULL, asset TEXT NOT NULL, tf INTEGER NOT NULL, setup TEXT NOT NULL, phase TEXT NOT NULL, side TEXT NOT NULL, version TEXT NOT NULL, created INTEGER NOT NULL, entry REAL NOT NULL, stop REAL NOT NULL, tp1 REAL NOT NULL, tp2 REAL NOT NULL, tp3 REAL NOT NULL, route TEXT NOT NULL)")
@@ -17,6 +17,7 @@ class SqlLedger(context: Context) : SQLiteOpenHelper(context.applicationContext,
         createFilter(db)
         createPaper(db)
         createRisk(db)
+        createWallet(db)
     }
     private fun createTracking(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE tracking (id TEXT PRIMARY KEY NOT NULL REFERENCES forecast(id), published INTEGER NOT NULL, status TEXT NOT NULL, entered INTEGER, actual_entry REAL, hits INTEGER NOT NULL, ended INTEGER, exit REAL, net_r REAL)")
@@ -36,8 +37,22 @@ class SqlLedger(context: Context) : SQLiteOpenHelper(context.applicationContext,
         db.execSQL("ALTER TABLE paper_position ADD COLUMN close_reason TEXT")
         db.execSQL("CREATE TABLE risk_policy (id INTEGER PRIMARY KEY CHECK(id=1), notional REAL NOT NULL, risk_pct REAL NOT NULL, daily_loss REAL NOT NULL, max_positions INTEGER NOT NULL, break_even INTEGER NOT NULL)")
     }
+    private fun createWallet(db:SQLiteDatabase) {
+        db.execSQL("CREATE TABLE virtual_account (id INTEGER PRIMARY KEY AUTOINCREMENT, initial REAL NOT NULL, created INTEGER NOT NULL)")
+        db.execSQL("INSERT INTO virtual_account(id,initial,created) VALUES(1,1000,0)")
+        db.execSQL("CREATE TABLE virtual_deposit (id INTEGER PRIMARY KEY AUTOINCREMENT, account_id INTEGER NOT NULL REFERENCES virtual_account(id), amount REAL NOT NULL, created INTEGER NOT NULL)")
+        db.execSQL("ALTER TABLE paper_position ADD COLUMN account_id INTEGER NOT NULL DEFAULT 1")
+        db.execSQL("ALTER TABLE paper_position ADD COLUMN leverage INTEGER NOT NULL DEFAULT 1")
+        db.execSQL("ALTER TABLE risk_policy ADD COLUMN leverage INTEGER NOT NULL DEFAULT 1")
+        db.execSQL("CREATE INDEX paper_account ON paper_position(account_id,status)")
+    }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        require(oldVersion in 1..4 && newVersion == 5); if(oldVersion == 1) createTracking(db); if(oldVersion < 3) createFilter(db); if(oldVersion < 4) createPaper(db); createRisk(db)
+        require(oldVersion in 1..5 && newVersion == 6)
+        if(oldVersion == 1) createTracking(db)
+        if(oldVersion < 3) createFilter(db)
+        if(oldVersion < 4) createPaper(db)
+        if(oldVersion < 5) createRisk(db)
+        createWallet(db)
     }
     @Synchronized override fun <T> transaction(block: LedgerTransaction.() -> T): T {
         val db = writableDatabase
@@ -49,7 +64,7 @@ class SqlLedger(context: Context) : SQLiteOpenHelper(context.applicationContext,
         val db=writableDatabase; db.beginTransaction()
         try { val value=Tx(db).block(); db.setTransactionSuccessful(); return value } finally { db.endTransaction() }
     }
-    private class Tx(private val db: SQLiteDatabase) : TrackingTransaction, FilterPolicyTransaction, RiskTransaction, StatisticsTransaction {
+    private class Tx(private val db: SQLiteDatabase) : TrackingTransaction, FilterPolicyTransaction, RiskTransaction, StatisticsTransaction, WalletTransaction {
         private fun Cursor.s(name: String) = getString(getColumnIndexOrThrow(name))
         private fun Cursor.l(name: String) = getLong(getColumnIndexOrThrow(name))
         private fun Cursor.d(name: String) = getDouble(getColumnIndexOrThrow(name))
@@ -109,24 +124,47 @@ class SqlLedger(context: Context) : SQLiteOpenHelper(context.applicationContext,
         override fun filterKeys(): List<SignalKey> = db.rawQuery("SELECT DISTINCT asset,tf,setup,phase,side,version FROM forecast ORDER BY asset,tf,setup,phase,side,version",null).use { c ->
             buildList { while(c.moveToNext()) add(SignalKey(c.s("asset"),c.l("tf"),Setup.valueOf(c.s("setup")),Phase.valueOf(c.s("phase")),Side.valueOf(c.s("side")),c.s("version"))) }
         }
-        private fun Cursor.readPaper() = PaperPosition(s("id"),s("asset"),Side.valueOf(s("side")),l("opened"),d("entry"),d("qty"),d("fee_rate"),l("hits").toInt(),d("remaining"),d("realized"),d("fees"),PaperStatus.valueOf(s("status")),optionalLong("ended"),optionalDouble("exit"),l("break_even")!=0L,getString(getColumnIndexOrThrow("close_reason")))
+        private fun Cursor.readPaper() = PaperPosition(s("id"),s("asset"),Side.valueOf(s("side")),l("opened"),d("entry"),d("qty"),d("fee_rate"),l("hits").toInt(),d("remaining"),d("realized"),d("fees"),PaperStatus.valueOf(s("status")),optionalLong("ended"),optionalDouble("exit"),l("break_even")!=0L,getString(getColumnIndexOrThrow("close_reason")),l("leverage").toInt())
         override fun paperPosition(id: String) = db.rawQuery("SELECT * FROM paper_position WHERE id=?",arrayOf(id)).use { if(it.moveToFirst()) it.readPaper() else null }
         override fun savePaperPosition(p: PaperPosition) {
-            val v=ContentValues().apply { put("id",p.id); put("asset",p.asset); put("side",p.side.name); put("opened",p.openedAt); put("entry",p.entry); put("qty",p.quantity); put("fee_rate",p.feeRate); put("hits",p.hits); put("remaining",p.remaining); put("realized",p.realized); put("fees",p.fees); put("status",p.status.name); put("ended",p.endedAt); put("exit",p.exit); put("break_even",if(p.breakEven)1 else 0); put("close_reason",p.closeReason) }
-            if(db.update("paper_position",v,"id=?",arrayOf(p.id))==0) db.insertOrThrow("paper_position",null,v)
+            val v=ContentValues().apply { put("id",p.id); put("asset",p.asset); put("side",p.side.name); put("opened",p.openedAt); put("entry",p.entry); put("qty",p.quantity); put("fee_rate",p.feeRate); put("hits",p.hits); put("remaining",p.remaining); put("realized",p.realized); put("fees",p.fees); put("status",p.status.name); put("ended",p.endedAt); put("exit",p.exit); put("break_even",if(p.breakEven)1 else 0); put("close_reason",p.closeReason); put("leverage",p.leverage) }
+            if(db.update("paper_position",v,"id=?",arrayOf(p.id))==0) { v.put("account_id",accountId()); db.insertOrThrow("paper_position",null,v) }
         }
-        override fun paperAccount(): PaperAccount = db.rawQuery("SELECT COALESCE(SUM(realized),0), COALESCE(SUM(entry*remaining),0), COALESCE(SUM(CASE WHEN status='OPEN' THEN 1 ELSE 0 END),0), COALESCE(SUM(CASE WHEN status='UNVERIFIED' THEN 1 ELSE 0 END),0), COALESCE(SUM(CASE WHEN status='CLOSED' THEN 1 ELSE 0 END),0), COALESCE(SUM(fees),0) FROM paper_position",null).use { it.moveToFirst(); PaperAccount(1000.0+it.getDouble(0),it.getDouble(1),it.getInt(2),it.getInt(3),it.getInt(4),it.getDouble(5)) }
-        override fun paperAssetBusy(asset: String) = db.rawQuery("SELECT 1 FROM paper_position WHERE asset=? AND status!='CLOSED' LIMIT 1",arrayOf(asset)).use { it.moveToFirst() }
-        override fun paperPositions(limit: Int) = db.rawQuery("SELECT * FROM paper_position ORDER BY CASE WHEN status='CLOSED' THEN 1 ELSE 0 END,opened DESC LIMIT ?",arrayOf(limit.toString())).use { c -> buildList { while(c.moveToNext()) add(c.readPaper()) } }
+        private fun accountId():Long = db.rawQuery("SELECT MAX(id) FROM virtual_account",null).use { it.moveToFirst(); it.getLong(0) }
+        private fun initial(id:Long):Double = db.rawQuery("SELECT initial FROM virtual_account WHERE id=?",arrayOf(id.toString())).use { check(it.moveToFirst()); it.getDouble(0) }
+        private fun deposits(id:Long):Double = db.rawQuery("SELECT COALESCE(SUM(amount),0) FROM virtual_deposit WHERE account_id=?",arrayOf(id.toString())).use { it.moveToFirst(); it.getDouble(0) }
+        override fun paperAccount(): PaperAccount {
+            val id=accountId(); val initial=initial(id); val deposits=deposits(id)
+            return db.rawQuery("SELECT COALESCE(SUM(realized),0), COALESCE(SUM(entry*remaining/leverage),0), COALESCE(SUM(CASE WHEN status='OPEN' THEN 1 ELSE 0 END),0), COALESCE(SUM(CASE WHEN status='UNVERIFIED' THEN 1 ELSE 0 END),0), COALESCE(SUM(CASE WHEN status='CLOSED' THEN 1 ELSE 0 END),0), COALESCE(SUM(fees),0) FROM paper_position WHERE account_id=?",arrayOf(id.toString())).use { it.moveToFirst(); PaperAccount(initial+deposits+it.getDouble(0),it.getDouble(1),it.getInt(2),it.getInt(3),it.getInt(4),it.getDouble(5),initial,deposits,id) }
+        }
+        override fun addVirtualFunds(amount:Double) {
+            require(validVirtualAmount(amount))
+            db.insertOrThrow("virtual_deposit",null,ContentValues().apply { put("account_id",accountId()); put("amount",amount); put("created",System.currentTimeMillis()) })
+        }
+        override fun newVirtualAccount(amount:Double) {
+            require(validVirtualAmount(amount)); val a=paperAccount(); require(a.open==0 && a.uncertain==0)
+            db.insertOrThrow("virtual_account",null,ContentValues().apply { put("initial",amount); put("created",System.currentTimeMillis()) })
+        }
+        override fun archivedAccounts():List<ArchivedAccount> {
+            val current=accountId()
+            return db.rawQuery("SELECT id,initial FROM virtual_account WHERE id<? ORDER BY id DESC LIMIT 50",arrayOf(current.toString())).use { c -> buildList {
+                while(c.moveToNext()) {
+                    val id=c.getLong(0); val start=c.getDouble(1); val dep=deposits(id)
+                    db.rawQuery("SELECT COALESCE(SUM(realized),0),COUNT(*) FROM paper_position WHERE account_id=? AND status='CLOSED'",arrayOf(id.toString())).use { p -> p.moveToFirst(); add(ArchivedAccount(id,start,dep,p.getDouble(0),p.getInt(1))) }
+                }
+            } }
+        }
+        override fun paperAssetBusy(asset: String) = db.rawQuery("SELECT 1 FROM paper_position WHERE account_id=? AND asset=? AND status!='CLOSED' LIMIT 1",arrayOf(accountId().toString(),asset)).use { it.moveToFirst() }
+        override fun paperPositions(limit: Int) = db.rawQuery("SELECT * FROM paper_position WHERE account_id=? ORDER BY CASE WHEN status='CLOSED' THEN 1 ELSE 0 END,opened DESC LIMIT ?",arrayOf(accountId().toString(),limit.toString())).use { c -> buildList { while(c.moveToNext()) add(c.readPaper()) } }
         override fun paperEnabled() = db.rawQuery("SELECT enabled FROM paper_config WHERE id=1",null).use { !it.moveToFirst() || it.getInt(0)!=0 }
         override fun setPaperEnabled(enabled: Boolean) { check(db.insertWithOnConflict("paper_config",null,ContentValues().apply { put("id",1); put("enabled",if(enabled) 1 else 0) },SQLiteDatabase.CONFLICT_REPLACE)!=-1L) }
-        override fun riskPolicy(): RiskPolicy = db.rawQuery("SELECT * FROM risk_policy WHERE id=1",null).use { c -> if(!c.moveToFirst()) RiskPolicy() else RiskPolicy(c.d("notional"),c.d("risk_pct"),c.d("daily_loss"),c.l("max_positions").toInt(),c.l("break_even")!=0L) }
-        override fun saveRiskPolicy(value: RiskPolicy) { check(db.insertWithOnConflict("risk_policy",null,ContentValues().apply { put("id",1); put("notional",value.maxNotional); put("risk_pct",value.riskPercent); put("daily_loss",value.dailyLoss); put("max_positions",value.maxPositions); put("break_even",if(value.breakEven)1 else 0) },SQLiteDatabase.CONFLICT_REPLACE)!=-1L) }
-        override fun closedNetSince(time: Long): Double = db.rawQuery("SELECT COALESCE(SUM(realized),0) FROM paper_position WHERE status='CLOSED' AND ended>=?",arrayOf(time.toString())).use { it.moveToFirst(); it.getDouble(0) }
-        override fun uncertainPositions(asset: String): List<PaperPosition> = db.rawQuery("SELECT * FROM paper_position WHERE asset=? AND status='UNVERIFIED'",arrayOf(asset)).use { c -> buildList { while(c.moveToNext()) add(c.readPaper()) } }
+        override fun riskPolicy(): RiskPolicy = db.rawQuery("SELECT * FROM risk_policy WHERE id=1",null).use { c -> if(!c.moveToFirst()) RiskPolicy() else RiskPolicy(c.d("notional"),c.d("risk_pct"),c.d("daily_loss"),c.l("max_positions").toInt(),c.l("break_even")!=0L,c.l("leverage").toInt()) }
+        override fun saveRiskPolicy(value: RiskPolicy) { check(db.insertWithOnConflict("risk_policy",null,ContentValues().apply { put("id",1); put("notional",value.maxNotional); put("risk_pct",value.riskPercent); put("daily_loss",value.dailyLoss); put("max_positions",value.maxPositions); put("break_even",if(value.breakEven)1 else 0); put("leverage",value.leverage) },SQLiteDatabase.CONFLICT_REPLACE)!=-1L) }
+        override fun closedNetSince(time: Long): Double = db.rawQuery("SELECT COALESCE(SUM(realized),0) FROM paper_position WHERE account_id=? AND status='CLOSED' AND ended>=?",arrayOf(accountId().toString(),time.toString())).use { it.moveToFirst(); it.getDouble(0) }
+        override fun uncertainPositions(asset: String): List<PaperPosition> = db.rawQuery("SELECT * FROM paper_position WHERE account_id=? AND asset=? AND status='UNVERIFIED'",arrayOf(accountId().toString(),asset)).use { c -> buildList { while(c.moveToNext()) add(c.readPaper()) } }
         override fun statistics(): StatisticsSnapshot {
-            val builder=ClosedStatsBuilder()
-            db.rawQuery("SELECT f.setup,f.version,p.ended,p.realized,p.fees FROM paper_position p JOIN forecast f ON f.id=p.id WHERE p.status='CLOSED' AND p.ended IS NOT NULL ORDER BY p.ended,p.id",null).use { c ->
+            val id=accountId(); val builder=ClosedStatsBuilder(initial(id))
+            db.rawQuery("SELECT f.setup,f.version,p.ended,p.realized,p.fees FROM paper_position p JOIN forecast f ON f.id=p.id WHERE p.account_id=? AND p.status='CLOSED' AND p.ended IS NOT NULL ORDER BY p.ended,p.id",arrayOf(id.toString())).use { c ->
                 while(c.moveToNext()) builder.add(ClosedResult(MethodKey(Setup.valueOf(c.s("setup")),c.s("version")),c.l("ended"),c.d("realized"),c.d("fees")))
             }
             val working=linkedMapOf<MethodKey,ResultStats>(); val shadow=linkedMapOf<MethodKey,ResultStats>()
@@ -137,9 +175,9 @@ class SqlLedger(context: Context) : SQLiteOpenHelper(context.applicationContext,
                     map[key]=(map[key]?:ResultStats()).add(c.d("net_r"))
                 }
             }
-            return StatisticsSnapshot(builder.build(),ForecastMethodStats(working,shadow))
+            return StatisticsSnapshot(builder.build().copy(deposits=deposits(id)),ForecastMethodStats(working,shadow))
         }
-        override fun closedPaperPage(limit:Int,offset:Int):List<PaperPosition> = db.rawQuery("SELECT * FROM paper_position WHERE status='CLOSED' ORDER BY ended DESC,id DESC LIMIT ? OFFSET ?",arrayOf(limit.toString(),offset.toString())).use { c -> buildList { while(c.moveToNext()) add(c.readPaper()) } }
+        override fun closedPaperPage(limit:Int,offset:Int):List<PaperPosition> = db.rawQuery("SELECT * FROM paper_position WHERE account_id=? AND status='CLOSED' ORDER BY ended DESC,id DESC LIMIT ? OFFSET ?",arrayOf(accountId().toString(),limit.toString(),offset.toString())).use { c -> buildList { while(c.moveToNext()) add(c.readPaper()) } }
         private fun count(sql: String): Int = db.rawQuery(sql,null).use { it.moveToFirst(); it.getInt(0) }
         override fun summary() = LedgerSummary(count("SELECT COUNT(*) FROM forecast WHERE route='WORKING'"),count("SELECT COUNT(*) FROM forecast WHERE route='SHADOW'"),count("SELECT COUNT(*) FROM outcome"))
     }
