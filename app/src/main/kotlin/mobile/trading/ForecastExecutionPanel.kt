@@ -58,29 +58,6 @@ import org.json.JSONObject
         val slAt=s.optLong("slCheckedAt",0)
         val slFresh=slAt>0&&now-slAt in 0..30_000
         Text("SL: "+when{slFresh&&s.optString("slStatus")=="NEW"->"подтверждён Binance";s.optString("slStatus").isNotEmpty()->"последний статус "+s.optString("slStatus")+" · требуется сверка";else->"не подтверждён"},style=MaterialTheme.typography.bodySmall,color=if(slFresh&&s.optString("slStatus")=="NEW")Positive else Amber)
-        val plan=s.optJSONArray("plan")
-        val targets=s.optJSONObject("targetResults")
-        Text("Цели DEMO · только биржевые исполнения",style=MaterialTheme.typography.labelMedium)
-        for(goal in 0..2){
-            val i=TargetObservation.planIndex(goal,plan?.length()?:0)
-            val item=i?.let{targets?.optJSONObject(it.toString())}
-            val at=item?.optLong("checkedAt",0)?:0
-            val recent=at>0&&now-at in 0..30_000
-            val status=item?.optString("status").orEmpty()
-            val label="TP"+(goal+1)
-            val message=when{
-                plan==null->"план не подтверждён"
-                i==null->"не выставлялся"
-                status=="FILLED"->"исполнен Binance"
-                status=="PARTIALLY_FILLED"->"частично исполнен · "+item?.optString("filled").orEmpty()
-                status.isEmpty()->"не подтверждён"
-                status=="NEW"&&recent->"размещён"
-                recent->status
-                else->status+" · требуется сверка"
-            }
-            Text(label+": "+message,style=MaterialTheme.typography.bodySmall,color=if(status=="FILLED"||recent&&status=="NEW")Positive else if(i==null&&plan!=null)MaterialTheme.colorScheme.onSurfaceVariant else Amber)
-        }
-        if(plan?.length()==1)Text("Объём не позволил разделить позицию: весь объём запланирован на TP3. Касания TP1/TP2 не закрывают часть позиции.",style=MaterialTheme.typography.bodySmall,color=Amber)
         val stage=s.optInt("trailStage",if(s.optString("beState")=="ACTIVE")1 else 0)
         val reached=s.optInt("trailReached",0)
         Text("Ступенчатый SL: "+when(stage){2->"TP1 · "+s.optString("activeStopPrice");1->"безубыток · "+s.optString("activeStopPrice",s.optString("bePrice"));else->"исходный SL"},style=MaterialTheme.typography.bodySmall,color=if(stage>0&&slFresh&&s.optString("slStatus")=="NEW")Positive else Amber)
@@ -90,6 +67,7 @@ import org.json.JSONObject
         s.optString("trailMessage").takeIf{it.isNotBlank()}?.let{Text(it,color=Amber,style=MaterialTheme.typography.bodySmall)}
         s.optString("lastError").takeIf{it.isNotBlank()}?.let{Text(it,color=Negative,style=MaterialTheme.typography.bodySmall)}
     }
+    if(s!=null)DemoGoalEvidence(s,now)
     if(settled&&net!=null)Text("Чистый результат DEMO: "+net.stripTrailingZeros().toPlainString()+" USDT",color=if(net.signum()>0)Positive else if(net.signum()<0)Negative else MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.titleMedium)
     else if(phase=="DONE"&&filled?.signum()==1)Text("DEMO: окончательная сверка · "+(settlement?.optString("reason")?.ifBlank{"ожидается"}?:"ожидается"),color=Amber,style=MaterialTheme.typography.bodySmall)
     if(p!=null||s!=null)TextButton(onClick={expanded=!expanded}){Text(if(expanded)"Скрыть исполнение" else "Подробнее об исполнении")}
@@ -127,3 +105,45 @@ import org.json.JSONObject
     }
 }
 @Composable private fun TextPlaceholder(label:String,value:String){Text(label+": "+value,style=MaterialTheme.typography.bodySmall)}
+
+@Composable internal fun DemoGoalEvidence(s:JSONObject,now:Long){
+    val plan=s.optJSONArray("plan")
+    val rows=s.optJSONObject("targetResults")
+    val asset=s.optString("symbol").removeSuffix("USDT")
+    Text("Цели DEMO · исполнение Binance",style=MaterialTheme.typography.titleSmall)
+    for(goal in 0..2){
+        val index=TargetObservation.planIndex(goal,plan?.length()?:0)
+        val row=index?.let{rows?.optJSONObject(it.toString())}
+        val planned=index?.let{plan?.optJSONObject(it)}
+        val checked=row?.optLong("checkedAt",0)?:0
+        val expected=row?.optString("origQty")?.takeIf{it.isNotBlank()}?:planned?.optString("q")
+        val done=row?.optString("filled")
+        val evidence=if(plan==null)TargetObservation.OrderEvidence.UNKNOWN else TargetObservation.orderEvidence(index!=null,row?.optString("orderId"),row?.optString("status"),expected,done,checked>0&&now-checked in 0..30_000)
+        val message=when(evidence){
+            TargetObservation.OrderEvidence.NOT_PLACED->"Не выставлялся"
+            TargetObservation.OrderEvidence.UNKNOWN->"Нет подтверждения"
+            TargetObservation.OrderEvidence.OPEN->"Открыт · не исполнен"
+            TargetObservation.OrderEvidence.PARTIAL->"Частично исполнен"
+            TargetObservation.OrderEvidence.FILLED->"Исполнен ✓"
+            TargetObservation.OrderEvidence.TERMINAL->"Завершён · "+row?.optString("status").orEmpty()
+            TargetObservation.OrderEvidence.STALE->"Снимок устарел · "+row?.optString("status").orEmpty()
+            TargetObservation.OrderEvidence.INCONSISTENT->"Расхождение данных · сверка"
+        }
+        val ink=when(evidence){
+            TargetObservation.OrderEvidence.FILLED->Positive
+            TargetObservation.OrderEvidence.OPEN->MaterialTheme.colorScheme.onSurface
+            TargetObservation.OrderEvidence.NOT_PLACED->MaterialTheme.colorScheme.onSurfaceVariant
+            else->Amber
+        }
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+            Text("TP"+(goal+1),style=MaterialTheme.typography.bodyMedium)
+            Text(message,color=ink,style=MaterialTheme.typography.bodySmall)
+        }
+        if(index!=null){
+            val price=row?.optString("price")?.takeIf{it.isNotBlank()}?:planned?.optString("p")
+            Text("Уровень "+(price?:"—")+" · исполнено "+(done?.takeIf{it.isNotBlank()}?:"—")+" / "+(expected?:"—")+" "+asset,style=MaterialTheme.typography.labelSmall)
+        }
+    }
+    if(plan?.length()==1)Text("Только TP3 выставлен. TP1/TP2 — ступени защиты, не закрытие объёма.",style=MaterialTheme.typography.labelSmall,color=Amber)
+    Text("Касание цены и перенос SL не являются исполнением ордера.",style=MaterialTheme.typography.labelSmall)
+}

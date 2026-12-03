@@ -18,11 +18,12 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 private object CandleHistory {
-    private val http=OkHttpClient.Builder().connectTimeout(10,TimeUnit.SECONDS).callTimeout(15,TimeUnit.SECONDS).followRedirects(false).build()
-    suspend fun load(c:Candidate):List<Candle> = withContext(Dispatchers.IO){
+    private val http=OkHttpClient.Builder().connectTimeout(10,TimeUnit.SECONDS).callTimeout(15,TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build()
+    suspend fun load(c:Candidate,demo:Boolean=false):List<Candle> = withContext(Dispatchers.IO){
         require(c.key.asset.matches(Regex("[A-Z0-9]{1,20}USDT"))&&c.key.timeframeMs==60_000L)
         val start=(c.time-70*60_000L).coerceAtLeast(0)
-        val url="https://fapi.binance.com/fapi/v1/klines?symbol="+c.key.asset+"&interval=1m&startTime="+start+"&limit=180"
+        val host=if(demo)AccountEnvironment.DEMO.host else AccountEnvironment.LIVE.host
+        val url=host+"/fapi/v1/klines?symbol="+c.key.asset+"&interval=1m&startTime="+start+"&limit=180"
         http.newCall(Request.Builder().url(url).build()).execute().use{r->
             check(r.isSuccessful){"Binance HTTP "+r.code}
             val data=JSONArray(checkNotNull(r.body).string())
@@ -38,6 +39,12 @@ private object CandleHistory {
     val c=f.candidate
     val demo=execution?.demo
     val demoActive=demo?.optString("phase")?.let{it!="DONE"}==true
+    var publicChart by rememberSaveable(c.id){mutableStateOf(false)}
+    val showDemo=demo!=null&&!publicChart
+    if(demo!=null){
+        TextButton(onClick={publicChart=!publicChart}){Text(if(showDemo)"Показать исходный прогноз" else "Показать график Binance DEMO")}
+        if(showDemo){key(c.id,"demo"){DemoCandleView(f,checkNotNull(demo),demoActive,initiallyExpanded)};return}
+    }
     val demoClosed=execution?.settlement?.takeIf{it.optString("status")=="VERIFIED"}?.optLong("closed")?.takeIf{it>0}
     val visibleEnd=if(demoActive)null else demoClosed?:f.endedAt
     var expanded by rememberSaveable(c.id){mutableStateOf(initiallyExpanded)}
@@ -72,10 +79,10 @@ private object CandleHistory {
             Text("M1 · "+format.format(java.util.Date(view.first().closeTime))+" — "+format.format(java.util.Date(view.last().closeTime)),style=MaterialTheme.typography.labelSmall)
             Text(if(anchor!=null)"SL рассчитан от свечи "+format.format(java.util.Date(anchor)) else "Исходная свеча SL не подтверждена",style=MaterialTheme.typography.labelSmall,color=if(anchor==null)Amber else MaterialTheme.colorScheme.onSurfaceVariant)
             f.enteredAt?.let{Text("Свеча входа: "+format.format(java.util.Date(it)),style=MaterialTheme.typography.labelSmall)}
-            if(demoActive)Text("DEMO ещё сопровождается · график публичного рынка, не биржевые исполнения.",style=MaterialTheme.typography.labelSmall)
+            if(demo!=null)Text("Исходный прогноз · публичный рынок Binance Futures, не график DEMO.",style=MaterialTheme.typography.labelSmall)
             if((visibleEnd==null&&System.currentTimeMillis()>last)||(visibleEnd!=null&&visibleEnd>last))Text("Показано начало прогноза (до 90 минут после сигнальной свечи).",style=MaterialTheme.typography.labelSmall)
             val touches=TargetObservation.observed(c.key.side,c.targets,f.enteredAt,bars,visibleEnd?:System.currentTimeMillis(),c.key.timeframeMs)
-            Text("Касания целей по закрытым M1: "+(if(touches.isEmpty())"не обнаружены в доступных свечах" else touches.sorted().joinToString{ "TP"+(it+1) })+". Не подтверждает исполнение DEMO.",style=MaterialTheme.typography.bodySmall)
+            Text("Касания целей публичного рынка по закрытым M1: "+(if(touches.isEmpty())"не обнаружены в доступных свечах" else touches.sorted().joinToString{ "TP"+(it+1) })+". Не подтверждает исполнение DEMO.",style=MaterialTheme.typography.bodySmall)
         }else if(!loading)Text("Свечи недоступны — только сохранённые уровни.",color=Amber,style=MaterialTheme.typography.bodySmall)
         if(loading)LinearProgressIndicator(Modifier.fillMaxWidth())
         error?.let{Text(it,color=Amber,style=MaterialTheme.typography.bodySmall);TextButton(onClick={retry++}){Text("Повторить")}}
@@ -124,4 +131,66 @@ private object CandleHistory {
         }}
         if(!demoActive&&visibleEnd==f.endedAt)f.endedAt?.let{t->if(t in first..last&&f.exit!=null)drawCircle(if(f.status==ForecastStatus.STOP)Negative else Positive,4.dp.toPx(),Offset(x(t),y(checkNotNull(f.exit))))}
     }
+}
+
+@Composable private fun DemoCandleView(f:TrackedForecast,demo:org.json.JSONObject,active:Boolean,initiallyExpanded:Boolean){
+    val c=f.candidate
+    var expanded by rememberSaveable{mutableStateOf(initiallyExpanded)}
+    var bars by remember{mutableStateOf<List<Candle>>(emptyList())}
+    var error by remember{mutableStateOf<String?>(null)}
+    var retry by remember{mutableIntStateOf(0)}
+    LaunchedEffect(expanded,active,retry){
+        if(!expanded)return@LaunchedEffect
+        do{
+            try{bars=CandleHistory.load(c,true);error=null}
+            catch(ex:CancellationException){throw ex}
+            catch(ex:Exception){error=ex.message?:"Свечи DEMO недоступны"}
+            if(active)delay(30_000)
+        }while(active&&currentCoroutineContext().isActive)
+    }
+    val entry=demo.optString("avgPrice").toDoubleOrNull()?.takeIf{it.isFinite()&&it>0}
+    val entered=demo.optLong("entryExchangeTime",0).takeIf{it>0}
+    val plan=demo.optJSONArray("plan")
+    val targets=demo.optJSONObject("targetResults")
+    val prices=if(plan==null)emptyList()else (0 until plan.length()).mapNotNull{i->
+        val actual=targets?.optJSONObject(i.toString())?.optString("price")?.toDoubleOrNull()?.takeIf{it.isFinite()&&it>0}
+        actual?:plan.optJSONObject(i)?.optString("p")?.toDoubleOrNull()?.takeIf{it.isFinite()&&it>0}
+    }
+    val now=System.currentTimeMillis()
+    val stop=demo.optString("activeStopPrice").toDoubleOrNull()?.takeIf{it.isFinite()&&it>0&&active&&demo.optString("slStatus")=="NEW"&&now-demo.optLong("slCheckedAt",0) in 0..30_000}
+    val from=entered?.minus(15*60_000L)?:c.time-15*60_000L
+    val view=bars.filter{it.closeTime>=from}.takeLast(100)
+    Text("Binance DEMO · M1",style=MaterialTheme.typography.titleSmall)
+    TextButton(onClick={expanded=!expanded}){Text(if(expanded)"Скрыть график DEMO" else "Открыть график DEMO")}
+    if(expanded){
+        if(view.isNotEmpty()){
+            val all=view.flatMap{listOf(it.high,it.low)}+prices+listOfNotNull(entry,stop)
+            val lo=all.min();val hi=all.max();val span=(hi-lo).coerceAtLeast(hi*.00001)
+            val entryInk=MaterialTheme.colorScheme.primary
+            val grid=MaterialTheme.colorScheme.outline.copy(alpha=.2f)
+            Canvas(Modifier.fillMaxWidth().height(240.dp)){
+                val start=view.first().closeTime-59_999L;val end=view.last().closeTime+1
+                val dur=(end-start).coerceAtLeast(60_000)
+                fun x(t:Long)=((t-start).toDouble()/dur).toFloat().coerceIn(0f,1f)*size.width
+                fun y(v:Double)=8.dp.toPx()+(size.height-16.dp.toPx())*(1-((v-lo)/span).toFloat())
+                for(i in 1..4)drawLine(grid,Offset(0f,size.height*i/5),Offset(size.width,size.height*i/5))
+                val w=(size.width*60000f/dur*.6f).coerceAtLeast(.6f)
+                view.forEach{b->
+                    val px=x(b.closeTime-30_000);val ink=if(b.close>=b.open)Positive else Negative
+                    drawLine(ink,Offset(px,y(b.high)),Offset(px,y(b.low)),strokeWidth=1.dp.toPx())
+                    drawRect(ink,Offset(px-w/2,minOf(y(b.open),y(b.close))),Size(w,abs(y(b.open)-y(b.close)).coerceAtLeast(1.dp.toPx())))
+                }
+                val levelStart=entered?.let{ x(it) }?:0f
+                prices.forEach{drawLine(Positive.copy(alpha=.7f),Offset(levelStart,y(it)),Offset(size.width,y(it)),strokeWidth=1.dp.toPx())}
+                entry?.let{drawLine(entryInk,Offset(levelStart,y(it)),Offset(size.width,y(it)),strokeWidth=1.5.dp.toPx());if(entered!=null&&entered in start..end)drawCircle(Color.White,3.dp.toPx(),Offset(levelStart,y(it)))}
+                stop?.let{drawLine(Negative,Offset(levelStart,y(it)),Offset(size.width,y(it)),strokeWidth=1.5.dp.toPx())}
+            }
+            val fmt=java.text.SimpleDateFormat("dd.MM HH:mm",java.util.Locale.getDefault())
+            Text("Свечи DEMO: "+fmt.format(java.util.Date(view.first().closeTime))+" — "+fmt.format(java.util.Date(view.last().closeTime)),style=MaterialTheme.typography.labelSmall)
+        }else if(error==null)LinearProgressIndicator(Modifier.fillMaxWidth())
+        error?.let{Text("DEMO: "+it,color=Amber,style=MaterialTheme.typography.bodySmall);TextButton(onClick={retry++}){Text("Повторить")}}
+    }
+    Text("Фактическая цена входа: "+(entry?.let{price(it)}?:"не подтверждена"),style=MaterialTheme.typography.bodySmall)
+    Text("Действующий SL: "+(stop?.let{price(it)}?:"нет свежего подтверждения"),style=MaterialTheme.typography.bodySmall,color=if(stop==null)Amber else Negative)
+    Text("Линии TP — уровни ордеров/плана DEMO, не отметки исполнения. Статусы проверяются отдельно. Публичные свечи не подмешиваются.",style=MaterialTheme.typography.labelSmall)
 }

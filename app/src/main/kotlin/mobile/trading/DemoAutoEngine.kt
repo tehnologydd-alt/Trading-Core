@@ -324,7 +324,7 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
     private fun rememberTarget(s:JSONObject,i:Int,j:JSONObject){
         check(j.getString("clientOrderId")==id(s,"t"+i)&&j.getString("symbol")==s.getString("symbol"))
         val rows=s.optJSONObject("targetResults")?:JSONObject()
-        rows.put(i.toString(),JSONObject().put("orderId",j.getString("orderId")).put("status",j.getString("status")).put("filled",j.optString("executedQty","")).put("checkedAt",System.currentTimeMillis()))
+        rows.put(i.toString(),JSONObject().put("orderId",j.getString("orderId")).put("status",j.getString("status")).put("filled",j.optString("executedQty","")).put("origQty",j.optString("origQty","")).put("price",j.optString("price","")).put("checkedAt",System.currentTimeMillis()))
         s.put("targetResults",rows);store.save(s)
     }
     // One logical SL. The sequential replacement is durable; no second closing stop is submitted before cancellation is confirmed.
@@ -630,6 +630,10 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
                         api.cancel("/fapi/v1/algoOrder","clientAlgoId="+it.getString("clientAlgoId"))
                     }
                     check(api.normal().none{it.getString("clientOrderId").startsWith(prefix)}&&api.algo().none{it.getString("clientAlgoId").startsWith(prefix)}){"Проверка отмены защитных ордеров"}
+                    // Record final exchange order states after cancellation, never infer a fill from absence.
+                    for(i in 0 until (s.optJSONArray("plan")?.length()?:0)){
+                        try{rememberTarget(s,i,api.order(symbol,id(s,"t"+i)))}catch(ex:CancellationException){throw ex}catch(_:Exception){/* retain last evidence with timestamp */}
+                    }
                     check(positions(api,s).signum()==0){"DEMO: позиция изменилась при очистке; требуется проверка"}
                     s.put("flatConfirmedAt",System.currentTimeMillis());s.remove("lastError");phase(s,"DONE");store.message("DEMO "+symbol+" · цикл завершён, сверка журнала")
                     return
