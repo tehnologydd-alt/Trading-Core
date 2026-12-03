@@ -20,21 +20,33 @@ import java.util.Date
     var snapshot by remember{mutableStateOf<DemoSnapshot?>(null)}
     var error by remember{mutableStateOf<String?>(null)}
     var busy by remember{mutableStateOf(false)}
+    var autoRefresh by remember{mutableStateOf(true)}
+    var refreshRequest by remember{mutableIntStateOf(0)}
+    var stale by remember{mutableStateOf(false)}
     val scope=rememberCoroutineScope()
-    fun refresh(){
-        if(busy)return
-        busy=true;error=null;snapshot=null
-        scope.launch{
-            try{val pair=withContext(Dispatchers.IO){vault.read()};try{snapshot=client.snapshot(pair.first,pair.second)}finally{pair.second.fill(0)}}
-            catch(e:CancellationException){throw e}
-            catch(e:Exception){error=if(e is IllegalStateException)e.message?:"Ошибка DEMO" else "Ошибка DEMO: "+e.javaClass.simpleName}
-            finally{busy=false}
-        }
+    // One sequential refresh loop, cancelled when DEMO leaves composition.
+    LaunchedEffect(configured,autoRefresh,refreshRequest){
+        if(!configured)return@LaunchedEffect
+        var retry=5000L
+        do{
+            busy=true
+            try{
+                val pair=withContext(Dispatchers.IO){vault.read()}
+                try{snapshot=client.snapshot(pair.first,pair.second)}finally{pair.second.fill(0)}
+                error=null;stale=false;retry=5000L
+            }catch(e:CancellationException){throw e}
+            catch(e:Exception){
+                stale=true
+                error=if(e is IllegalStateException)e.message?:"Ошибка DEMO" else "Ошибка DEMO: "+e.javaClass.simpleName
+                retry=(retry*2).coerceAtMost(60_000L)
+            }finally{busy=false}
+            if(autoRefresh)delay(retry)
+        }while(autoRefresh && isActive)
     }
     SectionHeading("Binance DEMO","USDⓈ-M Futures · чтение тестового счёта")
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            StatusPill(if(busy)"Подключение" else if(snapshot!=null)"Снимок получен" else if(configured)"Ключ сохранён" else "Не подключён",if(snapshot!=null)Positive else Amber)
+            StatusPill(if(stale)"Данные устарели" else if(snapshot!=null)"Снимок получен" else if(busy)"Подключение" else if(configured)"Ключ сохранён" else "Не подключён",if(snapshot!=null&&!stale)Positive else Amber)
             Text("Вводите только HMAC API-ключи тестового счёта Binance. Хранение на телефоне с Android Keystore. Ключи не включаются в архив Trading Core.")
             if(!configured){
                 OutlinedTextField(api,{api=it},label={Text("DEMO API key")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth(),enabled=!busy)
@@ -46,7 +58,7 @@ import java.util.Date
                         try{
                             val data=client.snapshot(key,bytes)
                             withContext(Dispatchers.IO){vault.save(key,token)}
-                            configured=true;snapshot=data;api="";secret=""
+                            snapshot=data;stale=false;api="";secret="";configured=true
                         }catch(e:CancellationException){throw e}
                         catch(e:Exception){error=if(e is IllegalStateException)e.message?:"Ошибка DEMO" else "Ошибка DEMO: "+e.javaClass.simpleName}
                         finally{bytes.fill(0);busy=false}
@@ -54,15 +66,16 @@ import java.util.Date
                 }){Text("Проверить и подключить")}
             }else{
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                    Button(onClick={refresh()},enabled=!busy){Text("Обновить")}
+                    Button(onClick={refreshRequest++},enabled=!busy){Text("Обновить")}
                     OutlinedButton(onClick={busy=true;scope.launch{
-                        try{withContext(Dispatchers.IO){vault.clear()};configured=false;snapshot=null;error=null}
+                        try{withContext(Dispatchers.IO){vault.clear()};configured=false;snapshot=null;error=null;stale=false}
                         catch(e:CancellationException){throw e}
                         catch(e:Exception){error="Не удалось удалить ключ"}
                         finally{busy=false}
                     }},enabled=!busy){Text("Отключить")}
                 }
             }
+            if(configured){Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("Автообновление · 5 сек",modifier=Modifier.weight(1f));Switch(checked=autoRefresh,onCheckedChange={autoRefresh=it},enabled=!busy)}}
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
             error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
         }
@@ -73,7 +86,7 @@ import java.util.Date
                 Text("DEMO · баланс USDT",style=MaterialTheme.typography.titleMedium)
                 Text(s.wallet,style=MaterialTheme.typography.headlineMedium)
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){MetricTile("Доступно",s.available,Modifier.weight(1f));MetricTile("Плавающий P&L",s.pnl,Modifier.weight(1f))}
-                Text("Снимок: "+Date(s.received).toString(),style=MaterialTheme.typography.bodySmall)
+                Text((if(stale)"Последние сохранённые данные: " else "Последний снимок: ")+Date(s.received).toString(),style=MaterialTheme.typography.bodySmall,color=if(stale)Amber else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         SectionHeading("Позиции · ${s.positions.size}","Все активы тестового счёта")
@@ -92,7 +105,7 @@ import java.util.Date
         else if(s.conditionalOrders.isEmpty())Text("Нет открытых условных ордеров")
         else s.conditionalOrders.forEach{DemoOrderCard(it)}
     }
-    Text("Отдельный снимок DEMO; не смешивается с виртуальной статистикой. Отправка, изменение и отмена биржевых ордеров пока отключены. Virtual продолжает работать независимо.",style=MaterialTheme.typography.bodySmall)
+    Text("DEMO обновляется последовательно каждые 5 секунд после успешного запроса, при ошибках — с паузой до 60 секунд. Автообновление работает на открытом экране DEMO. Данные не смешиваются с виртуальной статистикой. Отправка, изменение и отмена биржевых ордеров пока отключены. Virtual продолжает работать независимо.",style=MaterialTheme.typography.bodySmall)
 }
 @Composable private fun DemoOrderCard(o:DemoOrder){
     Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){

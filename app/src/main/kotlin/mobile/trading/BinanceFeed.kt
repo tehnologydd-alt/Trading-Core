@@ -23,10 +23,11 @@ class BinanceFeed(private val tracker: ForecastTracker) {
         var delayMs=1000L; var reconnects=0; var lastError:String?=null
         try { while(isActive) {
             mutable.value=mutable.value.copy(message="Подключение",symbol=symbol,price=null,flow=null,tradeAge=null,depthAge=null,reconnects=reconnects,lastError=lastError)
+            val connectedAt=SystemClock.elapsedRealtime()
             try { tracker.gap(System.currentTimeMillis(),symbol); session(symbol,reconnects,lastError); delayMs=1000 }
-            catch(e: TimeoutCancellationException) { reconnects++; lastError="TIMEOUT"; mutable.value=mutable.value.copy(message="Тайм-аут потока",price=null,flow=null,reconnects=reconnects,lastError=lastError); delay(delayMs); delayMs=(delayMs*2).coerceAtMost(30_000) }
+            catch(e: TimeoutCancellationException) { if(SystemClock.elapsedRealtime()-connectedAt>=60_000)delayMs=1000; reconnects++; lastError="TIMEOUT"; mutable.value=mutable.value.copy(message="Тайм-аут потока",price=null,flow=null,reconnects=reconnects,lastError=lastError); delay(delayMs); delayMs=(delayMs*2).coerceAtMost(30_000) }
             catch(e: CancellationException) { throw e }
-            catch(e: Exception) { reconnects++; lastError=e.message?.take(100)?:e.javaClass.simpleName; mutable.value=mutable.value.copy(message="Переподключение",price=null,flow=null,reconnects=reconnects,lastError=lastError); delay(delayMs); delayMs=(delayMs*2).coerceAtMost(30_000) }
+            catch(e: Exception) { if(SystemClock.elapsedRealtime()-connectedAt>=60_000)delayMs=1000; reconnects++; lastError=e.message?.take(100)?:e.javaClass.simpleName; mutable.value=mutable.value.copy(message="Переподключение",price=null,flow=null,reconnects=reconnects,lastError=lastError); delay(delayMs); delayMs=(delayMs*2).coerceAtMost(30_000) }
         } } finally { mutable.value=FeedStatus(symbol=symbol); tracker.gap(System.currentTimeMillis(),symbol) }
     }
     private suspend fun session(symbol: String,reconnects:Int,lastError:String?):Unit = coroutineScope {
