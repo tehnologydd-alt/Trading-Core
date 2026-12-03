@@ -27,7 +27,8 @@ internal class DemoIntentJournal(context:Context){
 /** All writes are hardwired to test environment. No automatic resend. */
 internal class DemoOrderClient(context:Context,private val journal:DemoIntentJournal){
     private val vault=DemoVault(context.applicationContext,AccountEnvironment.DEMO)
-    companion object { private val operationLock=Any() }
+    private val auto=DemoAutoStore(context.applicationContext)
+    private val operationLock=DemoExecutionLock
     private val http=OkHttpClient.Builder().connectTimeout(10,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS).callTimeout(20,TimeUnit.SECONDS).retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false).build()
     private fun fingerprint(api:String)=MessageDigest.getInstance("SHA-256").digest(api.toByteArray()).joinToString(""){"%02x".format(it.toInt() and 255)}
     private fun request(method:String,path:String,query:String="",api:String?=null):String{
@@ -67,6 +68,7 @@ internal class DemoOrderClient(context:Context,private val journal:DemoIntentJou
     suspend fun submit(d:DemoLimitDraft):DemoIntent=withContext(Dispatchers.IO){ synchronized(operationLock){
         val (api,key)=vault.read()
         try{
+            check(!auto.enabled()&&!auto.active()){"Сначала выключите авто DEMO и завершите цикл"}
             val old=journal.read()
             check(old==null || DemoOrderProtocol.terminal(old.status)){"Сначала проверьте предыдущий ордер"}
             readRules(d.symbol).validate(d)

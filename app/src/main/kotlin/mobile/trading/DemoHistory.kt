@@ -23,6 +23,19 @@ internal class DemoHistoryDb(context:Context):SQLiteOpenHelper(context.applicati
         db.execSQL("CREATE TABLE funding (account TEXT NOT NULL,symbol TEXT NOT NULL,id TEXT NOT NULL,time INTEGER NOT NULL,amount TEXT NOT NULL,asset TEXT NOT NULL,PRIMARY KEY(account,id))")
     }
     override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int)=error("Unsupported migration")
+    @Synchronized fun cached(account:String,symbols:List<String>,from:Long):DemoJournalSnapshot{
+        require(symbols.isNotEmpty()&&symbols.size<=10)
+        val placeholders=symbols.joinToString(","){"?"}
+        val args=(listOf(account,from.toString())+symbols).toTypedArray()
+        val db=readableDatabase
+        val fills=db.rawQuery("SELECT symbol,id,order_id,time,side,price,qty,fee,fee_asset,pnl,maker FROM fills WHERE account=? AND time>=? AND symbol IN ("+placeholders+") ORDER BY time DESC LIMIT 10000",args).use{c->buildList{
+            while(c.moveToNext())add(DemoFill(c.getString(0),c.getString(1),c.getString(2),c.getLong(3),c.getString(4),c.getString(5),c.getString(6),c.getString(7),c.getString(8),c.getString(9),c.getInt(10)!=0))
+        }}
+        val funding=db.rawQuery("SELECT symbol,id,time,amount,asset FROM funding WHERE account=? AND time>=? AND symbol IN ("+placeholders+") ORDER BY time DESC LIMIT 10000",args).use{c->buildList{
+            while(c.moveToNext())add(DemoFunding(c.getString(0),c.getString(1),c.getLong(2),c.getString(3),c.getString(4)))
+        }}
+        return DemoJournalSnapshot(fills,funding,symbols.joinToString(", "),true,0)
+    }
     @Synchronized fun store(account:String,fills:List<DemoFill>,funding:List<DemoFunding>){
         val db=writableDatabase;db.beginTransaction()
         try{
@@ -48,6 +61,13 @@ internal class DemoHistoryClient(context:Context){
             check(r.isSuccessful){"DEMO HTTP "+r.code+" · Binance "+runCatching{JSONObject(raw).optInt("code")}.getOrDefault(0)}
             raw
         }}catch(e:java.io.IOException){error("Сеть DEMO: "+e.javaClass.simpleName)}
+    }
+    suspend fun cached(assets:List<String>):DemoJournalSnapshot=withContext(Dispatchers.IO){
+        val (api,key)=vault.read()
+        try{
+            val account=MessageDigest.getInstance("SHA-256").digest(api.toByteArray()).joinToString(""){"%02x".format(it.toInt() and 255)}
+            db.cached(account,assets.distinct(),System.currentTimeMillis()-24*60*60_000L)
+        }finally{key.fill(0)}
     }
     suspend fun load(assets:List<String>):DemoJournalSnapshot=withContext(Dispatchers.IO){
         val symbols=assets.distinct()

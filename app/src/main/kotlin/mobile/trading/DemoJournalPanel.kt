@@ -12,6 +12,7 @@ import java.math.BigDecimal
 @Composable internal fun DemoJournalPanel(assets:List<String>){
     val context=LocalContext.current.applicationContext
     val client=remember{DemoHistoryClient(context)}
+    DisposableEffect(client){onDispose{client.close()}}
     var expanded by remember{mutableStateOf(false)}
     var request by remember{mutableIntStateOf(0)}
     var result by remember{mutableStateOf<DemoJournalSnapshot?>(null)}
@@ -21,7 +22,7 @@ import java.math.BigDecimal
     LaunchedEffect(expanded,request,assets){
         if(!expanded)return@LaunchedEffect
         busy=true;error=null
-        try{result=client.load(assets)}
+        try{result=client.cached(assets);result=client.load(assets)}
         catch(e:CancellationException){throw e}
         catch(e:Exception){error=e.message?:"Журнал DEMO недоступен"}
         finally{busy=false}
@@ -38,8 +39,8 @@ import java.math.BigDecimal
             error?.let{Text(it,color=Amber)}
             result?.let{s->
                 Text("Активы: "+s.coverage,style=MaterialTheme.typography.labelSmall)
-                Text("Синхронизация: "+java.util.Date(s.syncedAt),style=MaterialTheme.typography.labelSmall)
-                if(s.truncated)Text("Достигнут лимит API: история неполная, итоги ниже только по полученным записям.",color=Amber)
+                Text(if(s.syncedAt==0L)"Локальный кэш · полнота не подтверждена" else "Синхронизация: "+java.util.Date(s.syncedAt),style=MaterialTheme.typography.labelSmall)
+                if(s.truncated)Text("Полнота не подтверждена: итоги только по полученным записям.",color=Amber)
                 fun sum(values:List<String>)=values.fold(BigDecimal.ZERO){a,b->a+b.toBigDecimal()}.stripTrailingZeros().toPlainString()
                 val fees=s.fills.groupBy{it.commissionAsset}
                 val funding=s.funding.groupBy{it.asset}

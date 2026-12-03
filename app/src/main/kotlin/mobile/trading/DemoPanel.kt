@@ -72,9 +72,9 @@ import core.AccountEnvironment
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     Button(onClick={refreshRequest++},enabled=!busy){Text("Обновить")}
                     OutlinedButton(onClick={busy=true;scope.launch{
-                        try{withContext(Dispatchers.IO){vault.clear()};configured=false;snapshot=null;error=null;stale=false}
+                        try{withContext(Dispatchers.IO){synchronized(DemoExecutionLock){if(!live){val a=DemoAutoStore(context);check(!a.enabled()&&!a.active()){"Сначала завершите авто DEMO"}};vault.clear()}};configured=false;snapshot=null;error=null;stale=false}
                         catch(e:CancellationException){throw e}
-                        catch(e:Exception){error="Не удалось удалить ключ"}
+                        catch(e:Exception){error=e.message?:"Не удалось удалить ключ"}
                         finally{busy=false}
                     }},enabled=!busy){Text("Отключить")}
                 }
@@ -85,7 +85,8 @@ import core.AccountEnvironment
         }
     }
     if(!live && configured) {
-        DemoExecutionPanel(favorites,onUpdated={refreshRequest++})
+        val automatic=DemoAutoPanel()
+        if(!automatic)DemoExecutionPanel(favorites,onUpdated={refreshRequest++})
         val assets=(favorites+snapshot?.positions.orEmpty().map{it.symbol}+snapshot?.orders.orEmpty().map{it.symbol}).distinct().take(10)
         DemoJournalPanel(assets)
     }
@@ -114,7 +115,7 @@ import core.AccountEnvironment
         else if(s.conditionalOrders.isEmpty())Text("Нет открытых условных ордеров")
         else s.conditionalOrders.forEach{DemoOrderCard(it)}
     }
-    Text("$mode обновляется последовательно каждые 5 секунд после успешного запроса, при ошибках — с паузой до 60 секунд. Автообновление работает на открытом экране $mode. Данные не смешиваются с виртуальной статистикой. ${if(live)"Отправка ордеров LIVE отключена." else "DEMO: ручной лимитный ордер, сверка статуса и отмена. Автовход и TP/SL пока отключены."} Virtual продолжает работать независимо.",style=MaterialTheme.typography.bodySmall)
+    Text("$mode обновляется последовательно каждые 5 секунд после успешного запроса, при ошибках — с паузой до 60 секунд. Автообновление работает на открытом экране $mode. Данные не смешиваются с виртуальной статистикой. ${if(live)"Отправка ордеров LIVE отключена." else "DEMO: автоматический тестовый контур или ручная проверка при выключенной автоматике."} Virtual продолжает работать независимо.",style=MaterialTheme.typography.bodySmall)
 }
 @Composable private fun DemoOrderCard(o:DemoOrder){
     Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){

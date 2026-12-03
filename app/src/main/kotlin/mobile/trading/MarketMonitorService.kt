@@ -72,6 +72,8 @@ class MarketMonitorService:Service(){
                         coroutineScope{
                             launch{runtime.portfolio.run()}
                             launch{dispatchEvents()}
+                            launch{DemoAutoEngine(runtime).run()}
+                            launch{syncDemoHistory()}
                         }
                     }catch(e:CancellationException){throw e}
                     catch(e:Exception){reason="Наблюдение остановлено: "+(e.message?:e.javaClass.simpleName);runtime.setWanted(false);stopSelf()}
@@ -83,6 +85,18 @@ class MarketMonitorService:Service(){
             }
         }
         return START_STICKY
+    }
+    private suspend fun syncDemoHistory(){
+        val vault=DemoVault(runtime.context)
+        val store=DemoAutoStore(runtime.context)
+        while(currentCoroutineContext().isActive){
+            if(vault.exists()){
+                val symbols=(runtime.portfolio.favorites.value+listOfNotNull(store.state()?.optString("symbol"),DemoIntentJournal(runtime.context).read()?.symbol)).filter{it.matches(Regex("[A-Z0-9]{1,20}USDT"))}.distinct().take(10)
+                val client=DemoHistoryClient(runtime.context)
+                try{client.load(symbols)}catch(e:CancellationException){throw e}catch(_:Exception){}finally{client.close()}
+            }
+            delay(60_000)
+        }
     }
     private suspend fun dispatchEvents(){
         while(currentCoroutineContext().isActive){
