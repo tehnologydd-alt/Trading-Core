@@ -15,6 +15,7 @@ object DemoProtocol {
     const val POSITIONS="/fapi/v3/positionRisk"
     const val ORDERS="/fapi/v1/openOrders"
     const val ALGO_ORDERS="/fapi/v1/openAlgoOrders"
+    const val SYMBOL_CONFIG="/fapi/v1/symbolConfig"
     fun hmac(secret:ByteArray, query:String):String {
         require(secret.isNotEmpty())
         val mac=Mac.getInstance("HmacSHA256")
@@ -23,7 +24,7 @@ object DemoProtocol {
     }
     fun signedUrl(path:String,time:Long,secret:ByteArray):String = signedReadUrl(AccountEnvironment.DEMO,path,time,secret)
     fun signedReadUrl(environment:AccountEnvironment,path:String,time:Long,secret:ByteArray):String {
-        require(path in setOf(ACCOUNT,POSITIONS,ORDERS,ALGO_ORDERS))
+        require(path in setOf(ACCOUNT,POSITIONS,ORDERS,ALGO_ORDERS,SYMBOL_CONFIG))
         require(time>0)
         val query="timestamp=$time&recvWindow=5000"
         return "${environment.host}$path?$query&signature=${hmac(secret,query)}"

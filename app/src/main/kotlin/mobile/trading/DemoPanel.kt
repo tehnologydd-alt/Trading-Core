@@ -51,7 +51,7 @@ import core.AccountEnvironment
             if(autoRefresh)delay(retry)
         }while(autoRefresh && isActive)
     }
-    SectionHeading("Binance $mode",if(live)"USDⓈ-M Futures · реальный счёт · только чтение" else "USDⓈ-M Futures · ручное тестовое исполнение")
+    SectionHeading("Binance $mode",if(live)"USDⓈ-M Futures · реальный счёт · только чтение" else "USDⓈ-M Futures · тестовое исполнение")
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             StatusPill(if(stale)"Данные устарели" else if(snapshot!=null)"Снимок получен" else if(busy)"Подключение" else if(configured)"Ключ сохранён" else "Не подключён",if(snapshot!=null&&!stale)Positive else Amber)
@@ -108,20 +108,9 @@ import core.AccountEnvironment
         }
         SectionHeading("Позиции · ${s.positions.size}",if(live)"Все активы реального счёта" else "Все активы тестового счёта")
         if(s.positions.isEmpty())Text(if(stale||System.currentTimeMillis()-s.received>30_000) "Последний снимок без позиций · требуется обновление" else "Открытых позиций нет")
-        s.positions.forEach{p->Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-            Text("${p.symbol} · ${p.side}",style=MaterialTheme.typography.titleMedium)
-            if(!live){
-                val owner=observedOwner(p,s,cycles,accountFingerprint)
-                Text(if(owner!=null)"Связанный DEMO-цикл · "+owner.optString("phase") else "Позиция Binance · связь с циклом не подтверждена",color=if(owner!=null)Positive else Amber,style=MaterialTheme.typography.labelMedium)
-                val opposite=if(p.side=="LONG")"SELL" else "BUY"
-                val sl=s.conditionalOrders?.filter{it.symbol==p.symbol&&it.side==opposite&&it.positionSide==p.positionSide&&it.type=="STOP_MARKET"&&(it.closePosition||it.reduceOnly)}
-                Text(if(sl==null)"SL: не удалось проверить" else if(sl.isEmpty())"SL: не подтверждён" else "SL на бирже: "+sl.joinToString{it.price},color=if(!sl.isNullOrEmpty())Positive else Amber,style=MaterialTheme.typography.bodySmall)
-                if(owner==null)Text("Наблюдение по данным Binance; исходные ордера не изменяются. Новые автоматические входы блокируются до сверки.",style=MaterialTheme.typography.bodySmall,color=Amber)
-            }
-            Text("Объём ${p.amount} · вход ${p.entry}")
-            Text("Mark ${p.mark} · P&L ${p.pnl} USDT")
-            Text("Ликвидация ${p.liquidation}")
-        }}}
+        s.positions.forEach{p->key(p.symbol,p.positionSide){
+            ExchangePositionCard(p,s,mode,if(live)null else observedOwner(p,s,cycles,accountFingerprint),stale||System.currentTimeMillis()-s.received>30_000)
+        }}
         SectionHeading("Обычные ордера · ${s.orders.size}","Данные Binance $mode")
         if(s.orders.isEmpty())Text("Нет открытых ордеров")
         s.orders.forEach{DemoOrderCard(it)}

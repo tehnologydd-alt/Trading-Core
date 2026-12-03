@@ -15,6 +15,7 @@ fun main(){
     check(live.startsWith("https://fapi.binance.com/fapi/v3/account?"))
     check(AccountEnvironment.LIVE.hostname!=AccountEnvironment.DEMO.hostname)
     for(env in AccountEnvironment.entries){
+        check(DemoProtocol.signedReadUrl(env,DemoProtocol.SYMBOL_CONFIG,1,secret).startsWith(env.host+"/fapi/v1/symbolConfig?"))
         check(runCatching{DemoProtocol.signedReadUrl(env,"/fapi/v1/order",1,secret)}.isFailure)
         check(runCatching{DemoProtocol.signedReadUrl(env,"https://example.com",1,secret)}.isFailure)
     }
