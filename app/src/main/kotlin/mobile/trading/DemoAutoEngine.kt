@@ -339,7 +339,7 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
         s.put("trailStage",if(legacy in setOf("ACTIVE","CONFIRMED","NOT_NEEDED"))1 else 0)
         if(legacy=="CONFIRMED")s.put("retireStop","s")
         if(legacy=="PENDING")s.put("trailPending","b").put("trailPendingStage",1).put("trailPendingPrice",s.optString("bePrice"))
-        if(legacy=="REJECTED")s.put("trailRejected",1)
+        if(legacy=="REJECTED")s.put("trailRejected",1).put("trailRejected1",true)
         store.save(s)
     }
     private fun advanceTrail(api:DemoAutoApi,s:JSONObject){
@@ -362,7 +362,7 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
                     s.remove("trailPending");s.remove("trailMessage")
                     stopResult(s,j,pending)
                 }
-                "REJECTED","CANCELED","EXPIRED"->{s.put("trailRejected",s.getInt("trailPendingStage")).put("trailMessage","Новый SL не принят; исходный сохранён");s.remove("trailPending");store.save(s)}
+                "REJECTED","CANCELED","EXPIRED"->{s.put("trailRejected",s.getInt("trailPendingStage")).put("trailRejected"+s.getInt("trailPendingStage"),true).put("trailMessage","Новый SL не принят; исходный сохранён");s.remove("trailPending");store.save(s)}
                 else->{s.put("trailMessage","Новый SL требует сверки");store.save(s)}
             }
             return
@@ -416,33 +416,42 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
         }
         s.put("trailReached",reached);store.save(s)
         val stage=s.optInt("trailStage",0)
-        if(reached<=stage||reached<=s.optInt("trailRejected",0))return
+        if(reached<=stage)return
         // Old cycles can lack the fee/tick metadata; refresh read-only configuration.
         val avg=s.optString("avgPrice").toBigDecimalOrNull()?.takeIf{it.signum()>0}
             ?:s.optString("positionEntry").toBigDecimalOrNull()?.takeIf{it.signum()>0}?:return
         val tick=s.optString("tick").toBigDecimalOrNull()?:api.rules(symbol).tick
         val fee=s.optString("feeRate").toBigDecimalOrNull()?:api.fee(symbol)
-        val target=DemoAutoMath.trailingPrice(long,reached,avg,fee,tick,first)
         val active=api.conditional(id(s,activeStop(s)))
         check(active.getString("algoStatus")=="NEW"&&active.getString("symbol")==symbol)
         val oldPrice=active.getString("triggerPrice").toBigDecimal()
-        if(!DemoAutoMath.improves(long,target,oldPrice)){
-            s.put("trailStage",reached).put("activeStopPrice",plain(oldPrice)).put("trailMessage","Действующий SL не хуже");store.save(s);return
-        }
         val fresh=api.contractQuote(symbol).second
-        if(!DemoAutoMath.placeable(long,fresh,target)){
-            s.put("trailMessage","Уровень достигнут, цена уже за новым SL; действующий стоп сохранён");store.save(s);return
+        // If TP2 has been touched but TP1 cannot be placed as a stop anymore,
+        // still install BE if possible. Never loosen the confirmed stop.
+        var selectedStage=0
+        var selectedPrice:BigDecimal?=null
+        for(candidate in reached downTo (stage+1)){
+            val price=DemoAutoMath.trailingPrice(long,candidate,avg,fee,tick,first)
+            if(!DemoAutoMath.improves(long,price,oldPrice)){
+                s.put("trailStage",candidate).put("activeStopPrice",plain(oldPrice)).put("trailMessage","Действующий SL не хуже");store.save(s);return
+            }
+            if(s.optBoolean("trailRejected"+candidate,false)||s.optInt("trailRejected",0)==candidate)continue
+            if(DemoAutoMath.placeable(long,fresh,price)){selectedStage=candidate;selectedPrice=price;break}
         }
-        val suffix=if(reached==2)"c" else "b"
+        val target=selectedPrice
+        if(target==null){
+            s.put("trailMessage","Перенос пока недоступен: цена за новым уровнем или биржа отклонила SL. Действующая защита сохранена.");store.save(s);return
+        }
+        val suffix=if(selectedStage==2)"c" else "b"
         check(suffix!=activeStop(s))
-        s.put("trailPending",suffix).put("trailPendingStage",reached).put("trailPendingPrice",plain(target));store.save(s)
+        s.put("trailPending",suffix).put("trailPendingStage",selectedStage).put("trailPendingPrice",plain(target));store.save(s)
         try{
             val j=api.post("/fapi/v1/algoOrder","algoType=CONDITIONAL&symbol="+symbol+"&side="+side+"&positionSide=BOTH&type=STOP_MARKET&triggerPrice="+plain(target)+"&workingType=CONTRACT_PRICE&closePosition=true&clientAlgoId="+id(s,suffix))
             check(j.getString("clientAlgoId")==id(s,suffix))
             // Next tick must confirm via GET before switching or retiring the prior stop.
         }catch(ex:AutoApiError){
             if(ex.status in 400..499&&ex.code !in setOf(-1006,-1007,-1008,-2010)){
-                s.put("trailRejected",reached).put("trailMessage","Биржа отклонила новый SL: "+ex.message);s.remove("trailPending");store.save(s)
+                s.put("trailRejected",selectedStage).put("trailRejected"+selectedStage,true).put("trailMessage","Биржа отклонила новый SL: "+ex.message);s.remove("trailPending");store.save(s)
             }else throw ex
         }
     }
@@ -501,6 +510,7 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
                     if(positions(api,s).signum()==0){phase(s,"CLEANUP");return@repeat}
                     val suffix=activeStop(s)
                     val stop=api.conditional(id(s,suffix));stopResult(s,stop,suffix)
+                    if(stop.getString("algoStatus")=="NEW"){stop.optString("triggerPrice").takeIf{it.toBigDecimalOrNull()?.signum()==1}?.let{s.put("activeStopPrice",it);store.save(s)}}
                     if(stop.getString("algoStatus")!="NEW"){phase(s,"EMERGENCY");return@repeat}
                     val open=api.normal().filter{it.getString("symbol")==symbol}.associateBy{it.getString("clientOrderId")}
                     val count=s.getJSONArray("plan").length()
