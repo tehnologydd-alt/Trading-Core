@@ -5,7 +5,8 @@ data class DemoTarget(val price:BigDecimal,val qty:BigDecimal)
 object DemoAutoMath {
     fun round(value:BigDecimal,step:BigDecimal,up:Boolean):BigDecimal{
         require(value.signum()>0&&step.signum()>0)
-        return value.divide(step,0,if(up)RoundingMode.CEILING else RoundingMode.FLOOR).multiply(step).stripTrailingZeros()
+        val v=value.divide(step,0,if(up)RoundingMode.CEILING else RoundingMode.FLOOR).multiply(step).stripTrailingZeros()
+        return if(v.scale()<0)v.setScale(0)else v
     }
     fun targets(qty:BigDecimal,prices:List<BigDecimal>,step:BigDecimal,minQty:BigDecimal,minNotional:BigDecimal):List<DemoTarget>{
         require(prices.size==3&&qty.signum()>0&&step.signum()>0&&qty.remainder(step).signum()==0)

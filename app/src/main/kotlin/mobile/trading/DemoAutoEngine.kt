@@ -25,13 +25,18 @@ internal class DemoAutoStore(context:Context){
     fun active()=state()?.optString("phase")?.let{it!="DONE"}==true
     fun status()=p.getString("status","Автовход выключен")!!
     fun message(s:String){p.edit().putString("status",s).apply()}
-    fun enable(v:Boolean){synchronized(DemoExecutionLock){check(p.edit().putBoolean("enabled",v).apply { if(v)putLong("armed",System.currentTimeMillis()) }.commit())}}
+    fun enable(v:Boolean){
+        if(!v){check(p.edit().putBoolean("enabled",false).commit());return}
+        synchronized(DemoExecutionLock){check(p.edit().putBoolean("enabled",true).putLong("armed",System.currentTimeMillis()).commit())}
+    }
     fun save(s:JSONObject){check(p.edit().putString("cycle",s.toString()).commit()){"Не удалось сохранить состояние DEMO"}}
     fun begin(s:JSONObject,at:Long){check(p.edit().putString("cycle",s.toString()).putLong("attempt",at).commit()){"Не удалось сохранить намерение DEMO"}}
 }
 private class AutoApiError(val code:Int,val status:Int):IllegalStateException("DEMO HTTP "+status+" · Binance "+code)
 private class DemoAutoApi(private val api:String,private val key:ByteArray){
-    private val http=OkHttpClient.Builder().connectTimeout(8,TimeUnit.SECONDS).callTimeout(12,TimeUnit.SECONDS).retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false).build()
+    companion object {
+        private val http=OkHttpClient.Builder().connectTimeout(8,TimeUnit.SECONDS).callTimeout(12,TimeUnit.SECONDS).retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false).build()
+    }
     private fun raw(method:String,path:String,q:String="",signed:Boolean=true):String{
         val allowed=setOf("/fapi/v1/time","/fapi/v1/exchangeInfo","/fapi/v1/positionSide/dual","/fapi/v3/account","/fapi/v3/positionRisk","/fapi/v1/openOrders","/fapi/v1/openAlgoOrders","/fapi/v1/order","/fapi/v1/algoOrder")
         require(path in allowed)
@@ -114,7 +119,7 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
                 follow(api,current)
                 return
             }
-            if(!store.enabled())return
+            if(!store.enabled()||!runtime.wantsMonitoring())return
             val previous=manual.read()
             check(previous==null||DemoOrderProtocol.terminal(previous.status)){"Сначала завершите ручной DEMO-ордер"}
             val now=System.currentTimeMillis()
@@ -152,6 +157,11 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
                 .put("symbol",c.key.asset).put("side",draft.side).put("entry",plain(entry)).put("stop",plain(stop)).put("qty",plain(qty))
                 .put("targets",JSONArray(targets.map{plain(it)})).put("step",plain(rules.step)).put("minQty",plain(rules.minQty)).put("minNotional",plain(rules.minNotional))
                 .put("account",fingerprint(apiKey)).put("index",0)
+            // Preflight can take time: recheck the same forecast immediately before recording/sending.
+            if(!store.enabled()||!runtime.wantsMonitoring())return
+            val still=runtime.ledger.trackingTransaction{tracked(c.id)}
+            val fresh=runtime.portfolio.status.value[c.key.asset]
+            if(still?.status!=ForecastStatus.ACTIVE||still.hits!=0||System.currentTimeMillis()-f.enteredAt!! !in -2000..30_000||fresh?.flow==null||freshQuote(fresh.price,fresh.tradeAge,fresh.sampledElapsedMs,android.os.SystemClock.elapsedRealtime())==null){store.message("DEMO: прогноз устарел до отправки");return}
             store.begin(s,f.enteredAt!!)
             store.message("DEMO: отправка IOC · "+c.key.asset)
             val order=api.post("/fapi/v1/order","symbol="+draft.symbol+"&side="+draft.side+"&positionSide=BOTH&type=LIMIT&timeInForce=IOC&quantity="+plain(qty)+"&price="+plain(entry)+"&newClientOrderId="+id(s,"e")+"&newOrderRespType=RESULT")
@@ -178,7 +188,7 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
                 "ENTRY_PENDING"->{entryResult(s,api.order(symbol,id(s,"e")));if(s.getString("phase")=="ENTRY_PENDING")return}
                 "NEED_STOP"->{
                     val qty=positions(api,s)
-                    if(qty.signum()==0){phase(s,"CLEANUP");return@repeat}
+                    if(qty.signum()==0){store.message("DEMO: вход исполнен, ожидается подтверждение позиции Binance");return}
                     phase(s,"SL_PENDING")
                     try{
                         val j=api.post("/fapi/v1/algoOrder","algoType=CONDITIONAL&symbol="+symbol+"&side="+side+"&positionSide=BOTH&type=STOP_MARKET&triggerPrice="+s.getString("stop")+"&workingType=CONTRACT_PRICE&closePosition=true&clientAlgoId="+id(s,"s"))
@@ -222,7 +232,16 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
                     if(positions(api,s).signum()==0){phase(s,"CLEANUP");return@repeat}
                     val stop=api.conditional(id(s,"s"))
                     if(stop.getString("algoStatus")!="NEW"){phase(s,"EMERGENCY");return@repeat}
-                    store.message("DEMO "+symbol+" · позиция под SL, цели размещены")
+                    val open=api.normal().filter{it.getString("symbol")==symbol}.map{it.getString("clientOrderId")}.toSet()
+                    val count=s.getJSONArray("plan").length()
+                    for(i in 0 until count){
+                        val target=id(s,"t"+i)
+                        if(target !in open){
+                            val o=api.order(symbol,target)
+                            if(o.getString("status")!="FILLED"){phase(s,"EMERGENCY");return@repeat}
+                        }
+                    }
+                    store.message("DEMO "+symbol+" · SL и цели сверены")
                     return
                 }
                 "EMERGENCY"->{
@@ -247,6 +266,7 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
                         api.cancel("/fapi/v1/algoOrder","clientAlgoId="+it.getString("clientAlgoId"))
                     }
                     check(api.normal().none{it.getString("clientOrderId").startsWith(prefix)}&&api.algo().none{it.getString("clientAlgoId").startsWith(prefix)}){"Проверка отмены защитных ордеров"}
+                    check(positions(api,s).signum()==0){"DEMO: позиция изменилась при очистке; требуется проверка"}
                     phase(s,"DONE");store.message("DEMO "+symbol+" · цикл завершён, сверка журнала")
                     return
                 }
