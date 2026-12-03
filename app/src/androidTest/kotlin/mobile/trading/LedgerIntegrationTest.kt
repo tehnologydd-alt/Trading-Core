@@ -11,6 +11,39 @@ import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class LedgerIntegrationTest {
+    @Test fun virtualGateUsesOnlyFinancialSettlementsAndIsolatedShadow(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val name="integration-virtual-gate.db";val file=context.getDatabasePath(name)
+        SQLiteDatabase.deleteDatabase(file)
+        val ledger=SqlLedger(context,name)
+        try{
+            val coordinator=ForecastCoordinator(ledger);val manager=FilterManager(ledger)
+            val k=SignalKey("BTCUSDT",60000,Setup.BREAKOUT,Phase.RANGE,Side.LONG)
+            fun candidate(n:Int)=Candidate("book:gate-"+n,k,n*100L,100.0,90.0,listOf(110.0,120.0,130.0))
+            fun close(c:Candidate,net:Double,reason:String="STOP")=PaperPosition(c.id,k.asset,k.side,c.time+1,100.0,1.0,0.0005,remaining=0.0,realized=net,status=PaperStatus.CLOSED,endedAt=c.time+2,exit=90.0,closeReason=reason)
+            manager.configure(FilterPolicy(FilterConfig(minBlockMs=0)))
+            for(n in 1..3){val c=candidate(n);assertEquals(OutcomeMode.WORKING,coordinator.register(c).route);coordinator.settle(c.id,c.time+2,-1.0)}
+            assertEquals(Gate.ACTIVE,coordinator.state(k).gate)
+            for(n in 4..6){
+                val c=candidate(n);coordinator.register(c)
+                ledger.trackingTransaction{val tx=this as VirtualEvidenceTransaction;tx.savePaperPosition(close(c,-1.0));tx.savePaperPosition(close(c,-1.0))}
+            }
+            assertEquals(Gate.BLOCKED,coordinator.state(k).gate)
+            assertEquals(3,manager.rows().single().total)
+            val balance=PaperManager(ledger).snapshot().first.balance
+            for(n in 7..9){
+                val c=candidate(n);assertEquals(OutcomeMode.SHADOW,coordinator.register(c).route)
+                ledger.trackingTransaction{(this as VirtualEvidenceTransaction).saveShadowPosition(close(c,1.0,"TARGETS"))}
+            }
+            assertEquals(balance,PaperManager(ledger).snapshot().first.balance,0.000001)
+            assertEquals(Gate.ACTIVE,coordinator.state(k).gate)
+            val bad=candidate(10);coordinator.register(bad)
+            ledger.trackingTransaction{(this as VirtualEvidenceTransaction).savePaperPosition(close(bad,-1.0,"BOOK_RECOVERY_GAP_RECOVERY"))}
+            assertEquals(6,manager.rows().single().total)
+            manager.reset(k);assertEquals(Gate.ACTIVE,coordinator.state(k).gate)
+            assertEquals(6,manager.rows().single().total)
+        }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
+    }
     @Test fun demoRiskMigrationAndIndependence(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val name="integration-demo-risk"
@@ -54,7 +87,7 @@ class LedgerIntegrationTest {
             assertFalse(ledger.pendingEvents().any{it.seq==first.seq})
             ledger.snapshotTo(copy)
             SQLiteDatabase.openDatabase(copy.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{db->
-                assertEquals(7,db.version)
+                assertEquals(8,db.version)
                 db.rawQuery("SELECT COUNT(*) FROM virtual_deposit",null).use{c->assertTrue(c.moveToFirst());assertEquals(1,c.getInt(0))}
             }
             ledger.close();ledger=SqlLedger(context,dbName)
@@ -101,6 +134,8 @@ class LedgerIntegrationTest {
                 val names=db.rawQuery("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'event_%'",null).use{c->buildList{while(c.moveToNext())add(c.getString(0))}}
                 names.forEach{db.execSQL("DROP TRIGGER "+it)}
                 db.execSQL("DROP TABLE monitor_event")
+                db.execSQL("DROP TABLE virtual_filter_result")
+                db.execSQL("DROP TABLE shadow_position")
                 db.version=6
             }
             ledger=SqlLedger(context,name)

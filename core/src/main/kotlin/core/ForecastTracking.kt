@@ -77,6 +77,9 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
         if(simulatePaper)ledger.trackingTransaction{
             (this as? PaperTransaction)?.let{tx->tx.paperPositions(100).filter{BookExecution.usesBook(it.id)&&it.status==PaperStatus.OPEN&&(asset==null||it.asset==asset)}.forEach{p->tx.savePaperPosition(p.copy(status=PaperStatus.UNVERIFIED,endedAt=maxOf(now,p.openedAt),closeReason="GAP_RECOVERY"))}}
         }
+        if(simulatePaper)ledger.trackingTransaction{
+            (this as? VirtualEvidenceTransaction)?.let{tx->tx.shadowPositions().filter{it.status==PaperStatus.OPEN&&(asset==null||it.asset==asset)}.forEach{p->tx.saveShadowPosition(p.copy(status=PaperStatus.UNVERIFIED,endedAt=maxOf(now,p.openedAt),closeReason="GAP_RECOVERY"))}}
+        }
         if(asset==null) active.clear() else active.entries.removeAll { it.value.candidate.key.asset==asset }
     }
     @Synchronized fun publish(c: Candidate, now: Long): TrackedForecast? {
@@ -108,7 +111,12 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
                 saveTracked(f)
                 if(simulatePaper)(this as? PaperTransaction)?.let { tx->
                     val opening=active[f.candidate.id]?.status==ForecastStatus.WAITING
-                    if(BookExecution.usesBook(f.candidate.id)){if(opening&&book!=null)paper.openFromBook(tx,f,book,now)}else paper.transition(tx,f,opening)
+                    if(BookExecution.usesBook(f.candidate.id)){
+                        if(opening&&book!=null){
+                            if(f.stored.route==OutcomeMode.SHADOW&&tx is VirtualEvidenceTransaction)VirtualEvidence.openShadow(tx,f,book,now,paper)
+                            else paper.openFromBook(tx,f,book,now)
+                        }
+                    }else paper.transition(tx,f,opening)
                 }
                 if(f.netR!=null) coordinator.settleIn(this,f.candidate.id,checkNotNull(f.endedAt),f.netR)
             }
@@ -123,6 +131,11 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
                 val c=forecast(p.id)?.candidate?:return@forEach
                 val next=BookExecution.advance(p,c,book,now)
                 if(next!=p)tx.savePaperPosition(next)
+            }
+            if(tx is VirtualEvidenceTransaction)tx.shadowPositions().filter{it.asset==asset}.forEach{p->
+                val c=forecast(p.id)?.candidate?:return@forEach
+                val next=BookExecution.advance(p,c,book,now)
+                if(next!=p)tx.saveShadowPosition(next)
             }
         }
     }

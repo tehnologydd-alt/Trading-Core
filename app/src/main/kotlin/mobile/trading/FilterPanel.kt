@@ -38,7 +38,8 @@ import kotlinx.coroutines.withContext
             finally { busy=false }
         }
     }
-    Text("Фильтр эффективности",style=MaterialTheme.typography.titleLarge)
+    Text("Фильтр эффективности · VIRTUAL",style=MaterialTheme.typography.titleLarge)
+    Text("Источник: закрытые сделки модели стакана, чистый результат после модельных комиссий. DEMO и расчётные исходы прогнозов не участвуют. Контроль скрытых методик не влияет на баланс.",style=MaterialTheme.typography.bodySmall)
     error?.let { Text(it,color=MaterialTheme.colorScheme.error) }
     val p=draft
     if(p!=null) {
@@ -71,7 +72,7 @@ import kotlinx.coroutines.withContext
             Text("${k.asset} · ${k.timeframeMs/60000}m · ${k.side}",style=MaterialTheme.typography.titleMedium)
             Text("${k.setup} / ${k.phase} · ${k.version}")
             Text("$reason · ${if(r.route==OutcomeMode.SHADOW) "скрытый контроль" else "рабочий поток"}")
-            Text("Результатов: ${r.total} · серия R: ${"%.2f".format(s.working.sumOf { it.netR })} · контроль R: ${"%.2f".format(s.shadow.sumOf { it.netR })}")
+            Text("Сверенных модельных сделок: ${r.total} · серия R: ${"%.2f".format(s.working.sumOf { it.netR })} · контроль R: ${"%.2f".format(s.shadow.sumOf { it.netR })}")
             s.blockedAt?.let { Text("Минимум до: ${java.util.Date(it+r.policy.config.minBlockMs)}") }
             OutlinedButton(onClick={action { manager.disable(k,!r.control.disabled) }},enabled=!busy) { Text(if(r.control.disabled) "Включить методику" else "Отключить методику") }
             var confirm by remember(k) { mutableStateOf(false) }

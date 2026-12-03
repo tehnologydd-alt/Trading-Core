@@ -25,5 +25,12 @@ fun main(){
     check(BookExecution.advance(short,shortC,b(207,89.0,1.0,90.0),207).hits==1)
     val multi=BookExecution.advance(p,c,b(208,130.0,1.0),208)
     check(multi.hits==1&&multi.remaining==2.0)
+    val stored=StoredForecast(c,OutcomeMode.WORKING)
+    val evidence=VirtualEvidence.result(exit,stored)
+    check(evidence!=null&&evidence.netR>0&&evidence.mode==OutcomeMode.WORKING)
+    check(VirtualEvidence.result(recovery,stored)==null)
+    check(VirtualEvidence.result(p,stored)==null)
+    check(VirtualEvidence.result(exit,stored.copy(route=OutcomeMode.SHADOW))?.mode==OutcomeMode.SHADOW)
+    check(VirtualEvidence.result(exit.copy(id="legacy"),StoredForecast(c.copy(id="legacy"),OutcomeMode.WORKING))==null)
     println("PASS: book VWAP, visible depth, directional TP, stale quote, staged stop and recovery")
 }

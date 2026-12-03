@@ -15,6 +15,8 @@ interface LedgerTransaction {
     fun outcome(id: String): Outcome?
     fun insertOutcome(key: SignalKey, value: Outcome)
     fun outcomes(key: SignalKey): List<Outcome>
+    val separateGateEvidence:Boolean get()=false
+    fun gateOutcomes(key:SignalKey):List<Outcome> = outcomes(key)
     fun summary(): LedgerSummary
 }
 interface ForecastLedger { fun <T> transaction(block: LedgerTransaction.() -> T): T }
@@ -24,7 +26,7 @@ interface ForecastLedger { fun <T> transaction(block: LedgerTransaction.() -> T)
  */
 class ForecastCoordinator(private val ledger: ForecastLedger, private val filter: SignalFilter = SignalFilter()) {
     private fun LedgerTransaction.currentFilter(): SignalFilter = (this as? FilterPolicyTransaction)?.filterPolicy()?.let { SignalFilter(it.config) } ?: filter
-    internal fun LedgerTransaction.restore(key: SignalKey): GateState = replayGate(outcomes(key).drop((this as? FilterPolicyTransaction)?.filterControl(key)?.resetCount ?: 0), currentFilter())
+    internal fun LedgerTransaction.restore(key: SignalKey): GateState = replayGate(gateOutcomes(key).drop((this as? FilterPolicyTransaction)?.filterControl(key)?.resetCount ?: 0), currentFilter())
     fun state(key: SignalKey): GateState = ledger.transaction { restore(key) }
     fun register(candidate: Candidate): StoredForecast = ledger.transaction { registerIn(this, candidate) }
     internal fun registerIn(tx: LedgerTransaction, candidate: Candidate,applyFilter:Boolean=true): StoredForecast = with(tx) {
@@ -45,7 +47,8 @@ class ForecastCoordinator(private val ledger: ForecastLedger, private val filter
         val result = Outcome(id, time, netR, stored.route)
         val state = restore(stored.candidate.key)
         outcome(id)?.let { require(it == result) { "Conflicting duplicate settlement" }; return@with state }
-        val updated = currentFilter().record(state, result)
+        // Forecast observations remain a separate journal; only virtual settlements affect the app gate.
+        val updated = if(separateGateEvidence)state else currentFilter().record(state, result)
         insertOutcome(stored.candidate.key, result)
         updated.copy(processedIds = emptySet())
     }

@@ -23,7 +23,7 @@ class FilterManager(private val ledger: ForecastLedger) {
     fun rows() = ledger.transaction {
         val tx=controls(); val policy=tx.filterPolicy()
         tx.filterKeys().map { key ->
-            val all=outcomes(key); val control=tx.filterControl(key)
+            val all=gateOutcomes(key); val control=tx.filterControl(key)
             FilterRow(key, replayGate(all.drop(control.resetCount),SignalFilter(policy.config)),control,policy,all.size)
         }
     }
@@ -31,7 +31,7 @@ class FilterManager(private val ledger: ForecastLedger) {
         val tx=controls(); tx.saveFilterControl(key,tx.filterControl(key).copy(disabled=value))
     }
     fun reset(key: SignalKey) = ledger.transaction {
-        val tx=controls(); tx.saveFilterControl(key,tx.filterControl(key).copy(resetCount=outcomes(key).size))
+        val tx=controls(); tx.saveFilterControl(key,tx.filterControl(key).copy(resetCount=gateOutcomes(key).size))
     }
 }
 internal fun replayGate(outcomes: List<Outcome>, filter: SignalFilter) = outcomes.fold(GateState()) { state, result ->
