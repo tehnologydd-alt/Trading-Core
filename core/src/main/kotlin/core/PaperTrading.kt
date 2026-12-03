@@ -32,8 +32,10 @@ interface RiskTransaction : PaperTransaction {
 }
 class PaperEngine(private val notional: Double = 100.0, private val feeRate: Double = 0.0005) {
     init { require(notional.isFinite() && notional>0 && feeRate.isFinite() && feeRate in 0.0..0.01) }
+    fun openFromBook(tx:PaperTransaction,f:TrackedForecast,book:BookSnapshot,now:Long)=BookExecution.open(tx,f,book,now,feeRate,notional)
     fun transition(tx: PaperTransaction, f: TrackedForecast, allowOpen: Boolean = false) {
         val c=f.candidate
+        if(BookExecution.usesBook(c.id))return
         val old=tx.paperPosition(c.id)
         if(old==null) {
             if(!allowOpen || f.stored.route!=OutcomeMode.WORKING || f.status!=ForecastStatus.ACTIVE || !tx.paperEnabled()) return
@@ -68,14 +70,14 @@ class PaperEngine(private val notional: Double = 100.0, private val feeRate: Dou
     // Stops protect simulated positions independently of the immutable forecast methodology.
     fun onPrice(tx: PaperTransaction, f: TrackedForecast, t: MarketTrade) {
         val p=tx.paperPosition(f.candidate.id)?:return
-        if(p.status!=PaperStatus.OPEN || t.time<=p.openedAt) return
+        if(BookExecution.usesBook(p.id)||p.status!=PaperStatus.OPEN || t.time<=p.openedAt) return
         if(p.leverage>1 && liquidationReached(p.entry,p.leverage,p.side,p.feeRate,t.price)) { closeRemaining(tx,p,t,"MODEL_LIQUIDATION"); return }
         if(p.hits<1) return
         val stop=virtualProtectiveStop(p,f.candidate)
         if(ProtectionPolicy.stopReached(p.side==Side.LONG,t.price,stop))closeRemaining(tx,p,t,if(p.hits>=2)"TRAIL_TP1" else "BREAK_EVEN")
     }
     fun recover(tx: RiskTransaction, asset: String, t: MarketTrade) {
-        tx.uncertainPositions(asset).forEach { p -> if(t.time>=(p.endedAt?:p.openedAt)) closeRemaining(tx,p,t,"GAP_RECOVERY") }
+        tx.uncertainPositions(asset).filterNot{BookExecution.usesBook(it.id)}.forEach { p -> if(t.time>=(p.endedAt?:p.openedAt)) closeRemaining(tx,p,t,"GAP_RECOVERY") }
     }
     private fun closeRemaining(tx: PaperTransaction,p:PaperPosition,t:MarketTrade,reason:String) {
         val sign=if(p.side==Side.LONG) 1 else -1

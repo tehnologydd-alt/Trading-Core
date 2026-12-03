@@ -1,0 +1,87 @@
+package core
+
+import kotlin.math.abs
+
+/** Local execution model. A displayed top-20 snapshot is not a reservation or actual fill.
+ * Limit targets use conservative prices; market exits use visible depth VWAP. */
+object BookExecution {
+    const val PREFIX="book:"
+    fun usesBook(id:String)=id.startsWith(PREFIX)
+    data class Fill(val qty:Double,val average:Double)
+    fun fresh(book:BookSnapshot,now:Long)=now-book.time in 0..1000
+    fun sweep(levels:List<Level>,quantity:Double,limit:Double?=null,buy:Boolean):Fill?{
+        if(!quantity.isFinite()||quantity<=0)return null
+        var left=quantity;var cost=0.0
+        for(l in levels){
+            if(limit!=null&&(if(buy)l.price>limit else l.price<limit))break
+            val take=minOf(left,l.quantity)
+            left-=take;cost+=take*l.price
+            if(left<=quantity*1e-10)return Fill(quantity,cost/(quantity-left))
+        }
+        return null // never invent liquidity beyond observed depth
+    }
+    fun exitQuote(p:PaperPosition,book:BookSnapshot):Double?=
+        sweep(if(p.side==Side.LONG)book.bids else book.asks,p.remaining,buy=p.side==Side.SHORT)?.average
+    fun open(tx:PaperTransaction,f:TrackedForecast,book:BookSnapshot,now:Long,fee:Double,defaultNotional:Double){
+        val c=f.candidate
+        if(!fresh(book,now)||f.status!=ForecastStatus.ACTIVE||f.stored.route!=OutcomeMode.WORKING||!tx.paperEnabled()||tx.paperPosition(c.id)!=null)return
+        val time=f.enteredAt?:return
+        if(book.time>time||time-book.time>1000)return
+        val long=c.key.side==Side.LONG
+        val level=(if(long)book.asks else book.bids).firstOrNull()?:return
+        val entry=level.price
+        // IOC limit: no purchase above or sale below the forecast entry.
+        if(if(long)entry>c.referencePrice||entry<=c.invalidation else entry<c.referencePrice||entry>=c.invalidation)return
+        val account=tx.paperAccount()
+        if(account.uncertain>0||tx.paperAssetBusy(c.key.asset))return
+        val rt=tx as? RiskTransaction;val policy=rt?.riskPolicy()
+        val leverage=policy?.leverage?:1
+        val risk=abs(entry-c.invalidation)+fee*(entry+c.invalidation)
+        val priorNet=rt?.closedNetSince(time/86_400_000*86_400_000)?:0.0
+        if(policy!=null&&(account.open>=policy.maxPositions||priorNet<=-policy.dailyLoss))return
+        val wanted=if(policy==null)defaultNotional/entry else minOf(policy.maxNotional*leverage/entry,account.balance*policy.riskPercent/100/risk,account.available/(entry*(1.0/leverage+fee)))
+        // Conservative partial IOC at the best level only; unfilled remainder is canceled.
+        val qty=minOf(wanted,level.quantity)
+        if(!qty.isFinite()||qty<=0||account.available+1e-9<qty*entry*(1.0/leverage+fee))return
+        tx.savePaperPosition(PaperPosition(c.id,c.key.asset,c.key.side,time,entry,qty,fee,breakEven=true,leverage=leverage))
+    }
+    fun advance(p:PaperPosition,c:Candidate,book:BookSnapshot,now:Long):PaperPosition{
+        if(p.status==PaperStatus.CLOSED||!fresh(book,now)||book.time<=p.openedAt||book.time<(p.endedAt?:0L))return p
+        val long=p.side==Side.LONG
+        val levels=if(long)book.bids else book.asks
+        val quote=levels.firstOrNull()?.price?:return p
+        val stop=virtualProtectiveStop(p,c)
+        val liquidation=p.leverage>1&&liquidationReached(p.entry,p.leverage,p.side,p.feeRate,quote)
+        val pending=p.status==PaperStatus.UNVERIFIED
+        val stopCrossed=ProtectionPolicy.stopReached(long,quote,stop)
+        if(pending||liquidation||stopCrossed){
+            val reason=if(pending)p.closeReason?:"GAP_RECOVERY" else if(liquidation)"MODEL_LIQUIDATION" else if(p.hits>=2)"TRAIL_TP1" else if(p.hits==1)"BREAK_EVEN" else "STOP"
+            val f=sweep(levels,p.remaining,buy=!long)
+            if(f==null)return if(pending)p else p.copy(status=PaperStatus.UNVERIFIED,endedAt=book.time,closeReason=reason)
+            val fee=f.average*f.qty*p.feeRate
+            val pnl=(if(long)1 else -1)*(f.average-p.entry)*f.qty-fee
+            return p.copy(status=PaperStatus.CLOSED,remaining=0.0,realized=p.realized+pnl,fees=p.fees+fee,endedAt=book.time,exit=f.average,closeReason=if(pending)"BOOK_RECOVERY_"+reason else reason)
+        }
+        // Fill whole target tranches only when the displayed book supports that amount at the limit.
+        // Consume liquidity within this snapshot across multiple targets; no reuse.
+        var next=p
+        var depth=levels.toList()
+        for(i in p.hits until 3){
+            val target=c.targets[i]
+            if(if(long)quote<target else quote>target)break
+            val qty=if(i==2)next.remaining else minOf(next.remaining,p.quantity/3)
+            if(qty<=0||sweep(depth,qty,target,buy=!long)==null)break
+            var used=qty
+            depth=depth.mapNotNull{l->
+                val take=if(used>0)minOf(used,l.quantity)else 0.0
+                used-=take
+                (l.quantity-take).takeIf{it>0}?.let{Level(l.price,it)}
+            }
+            val fee=qty*target*p.feeRate
+            val pnl=(if(long)1 else -1)*(target-p.entry)*qty-fee
+            next=next.copy(hits=i+1,remaining=if(i==2)0.0 else (next.remaining-qty).coerceAtLeast(0.0),realized=next.realized+pnl,fees=next.fees+fee,
+                status=if(i==2)PaperStatus.CLOSED else PaperStatus.OPEN,endedAt=if(i==2)book.time else null,exit=if(i==2)target else null,closeReason=if(i==2)"TARGETS" else null)
+        }
+        return next
+    }
+}

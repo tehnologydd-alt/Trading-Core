@@ -17,6 +17,7 @@ class TopBook(private val depth:Int=20){
         require((s.bids+s.asks).all{it.quantity>0}&&s.bids.zipWithNext().all{(a,b)->a.price>b.price}&&s.asks.zipWithNext().all{(a,b)->a.price<b.price}&&s.bids.first().price<s.asks.first().price){"DEPTH_INVALID"}
         latest=s
     }
+    fun snapshot(now:Long):BookSnapshot?=latest?.takeIf{BookExecution.fresh(it,now)}
     fun totals(now:Long):Pair<Double,Double>?{
         val s=latest?:return null
         if(now-s.time !in 0..5000)return null

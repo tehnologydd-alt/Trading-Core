@@ -171,7 +171,7 @@ private fun moneyText(value:Double):String=String.format(java.util.Locale.US,"%.
             if(v!=null){
                 Text("Плавающий P&L: ${moneyText(v.floatingGross)} USDT",color=if(v.floatingGross>=0)Positive else Negative,style=MaterialTheme.typography.titleMedium)
                 Text("Чистый результат при закрытии: ${moneyText(v.estimatedTotalNet)} USDT",color=if(v.estimatedTotalNet>=0)Positive else Negative,style=MaterialTheme.typography.bodyMedium)
-                Text("Оценка по последней сделке, с учётом комиссий; не биржевой mark price.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if(BookExecution.usesBook(p.id))"Оценка закрытия по видимой глубине BID/ASK, с модельными комиссиями." else "Старая модель: оценка по последней сделке, с учётом комиссий.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }else Text("Плавающий P&L недоступен: нет актуальной котировки или позиция не проверена.",style=MaterialTheme.typography.bodySmall,color=Amber)
             Text("Реализованный P&L: ${moneyText(p.realized)} USDT",color=if(p.realized>=0)Positive else Negative,style=MaterialTheme.typography.bodyMedium)
             Text("Уплаченные комиссии: ${moneyText(p.fees)} USDT",style=MaterialTheme.typography.bodySmall)

@@ -36,6 +36,7 @@ private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжен
         val t=s.trading; val m=t.totals
         Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
             Text("Закрытые виртуальные сделки",style=MaterialTheme.typography.titleMedium)
+            Text("История включает прежнюю модель и новую модель стакана; результаты не пересчитаны.",style=MaterialTheme.typography.labelSmall)
             Text("${if(m.net>0) "+" else ""}${fmt(m.net)} USDT",color=if(m.net<0) Negative else Positive,style=MaterialTheme.typography.headlineMedium)
             Text("Чистый результат · ${m.count} сделок",style=MaterialTheme.typography.labelMedium)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) { MetricTile("Win rate",m.winRate?.let { fmt(it)+"%" }?:"—",Modifier.weight(1f)); MetricTile("Profit factor",m.profitFactor?.let(::fmt)?:"—",Modifier.weight(1f)) }
@@ -61,6 +62,7 @@ private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжен
         if(records.isEmpty()) Text("Нет записей на странице")
         records.forEach { p -> Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
             Text("${p.asset} · ${p.side} · ${p.closeReason?:"CLOSED"}")
+            Text(if(BookExecution.usesBook(p.id))"Модель стакана" else "Прежняя модель",style=MaterialTheme.typography.labelSmall)
             Text("Вход ${fmt(p.entry)} · выход ${p.exit?.let(::fmt)?:"—"} · TP ${p.hits}/3 · ${p.leverage}×")
             Text("Чистый результат ${fmt(p.realized)} USDT · комиссии ${fmt(p.fees)} USDT")
             p.endedAt?.let { Text(java.text.SimpleDateFormat("dd.MM.yyyy HH:mm:ss",Locale.getDefault()).format(java.util.Date(it))) }

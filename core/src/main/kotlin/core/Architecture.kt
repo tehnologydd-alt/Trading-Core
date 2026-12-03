@@ -27,10 +27,11 @@ class ForecastCoordinator(private val ledger: ForecastLedger, private val filter
     internal fun LedgerTransaction.restore(key: SignalKey): GateState = replayGate(outcomes(key).drop((this as? FilterPolicyTransaction)?.filterControl(key)?.resetCount ?: 0), currentFilter())
     fun state(key: SignalKey): GateState = ledger.transaction { restore(key) }
     fun register(candidate: Candidate): StoredForecast = ledger.transaction { registerIn(this, candidate) }
-    internal fun registerIn(tx: LedgerTransaction, candidate: Candidate): StoredForecast = with(tx) {
+    internal fun registerIn(tx: LedgerTransaction, candidate: Candidate,applyFilter:Boolean=true): StoredForecast = with(tx) {
         forecast(candidate.id)?.let { require(it.candidate == candidate) { "Conflicting forecast ID" }; return@with it }
         val controls = this as? FilterPolicyTransaction
         val route = when {
+            !applyFilter -> OutcomeMode.WORKING
             controls?.filterControl(candidate.key)?.disabled == true -> OutcomeMode.SHADOW
             controls?.filterPolicy()?.enabled == false -> OutcomeMode.WORKING
             else -> currentFilter().route(restore(candidate.key))

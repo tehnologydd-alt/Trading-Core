@@ -26,7 +26,7 @@ internal class TradingRuntime private constructor(val context:Context) {
     val tracker=ForecastTracker(ledger)
     val portfolio=MarketPortfolio(context,tracker)
     val demoLedger=SqlLedger(context,"demo_forecast.db")
-    val demoTracker=ForecastTracker(demoLedger,simulatePaper=false)
+    val demoTracker=ForecastTracker(demoLedger,simulatePaper=false,applyFilter=false)
     val demoPortfolio=MarketPortfolio(context,demoTracker,core.AccountEnvironment.DEMO,portfolio.favorites.value)
     val demoObserver=DemoAccountObserver(context)
     val liveObserver=DemoAccountObserver(context,core.AccountEnvironment.LIVE)
