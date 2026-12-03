@@ -64,6 +64,8 @@ private enum class Screen(val title: String) {
     val scope=rememberCoroutineScope()
     var records by remember { mutableStateOf<List<TrackedForecast>>(emptyList()) }
     var positionForecasts by remember { mutableStateOf<Map<String,TrackedForecast>>(emptyMap()) }
+    var execution by remember { mutableStateOf<Map<String,ForecastExecution>>(emptyMap()) }
+    var executionNow by remember { mutableStateOf(System.currentTimeMillis()) }
     var quoteClock by remember { mutableStateOf(android.os.SystemClock.elapsedRealtime()) }
     LaunchedEffect(Unit){while(true){quoteClock=android.os.SystemClock.elapsedRealtime();kotlinx.coroutines.delay(1000)}}
     LaunchedEffect(refresh) {
@@ -72,9 +74,11 @@ private enum class Screen(val title: String) {
                 val snapshot=withContext(Dispatchers.IO) {
                     val a=paper.snapshot()
                     val linked=runtime.ledger.trackingTransaction { a.second.filter{it.status!=PaperStatus.CLOSED}.mapNotNull{p->tracked(p.id)?.let{p.id to it}}.toMap() }
-                    Triple(coordinator.summary(),tracker.list(),a) to linked
+                    val list=tracker.list()
+                    val info=loadForecastExecutions(runtime.context,runtime.ledger,(list.map{it.candidate.id}+listOfNotNull(target.value)).toSet())
+                    Triple(Triple(coordinator.summary(),list,a),linked,info)
                 }
-                summary=snapshot.first.first; records=snapshot.first.second; account=snapshot.first.third; positionForecasts=snapshot.second; error=null
+                summary=snapshot.first.first; records=snapshot.first.second; account=snapshot.first.third; positionForecasts=snapshot.second; execution=snapshot.third; executionNow=System.currentTimeMillis(); error=null
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) { error = "Не удалось прочитать локальную базу: ${e.javaClass.simpleName}" }
             kotlinx.coroutines.delay(2000)
@@ -92,7 +96,7 @@ private enum class Screen(val title: String) {
         AlertDialog(onDismissRequest={target.value=null},title={Text("Прогноз из уведомления")},text={
             Column(Modifier.heightIn(max=480.dp).verticalScroll(ScrollState(0))){
                 val f=record
-                if(f!=null)ForecastCard(f,markets[f.candidate.key.asset]?.candles.orEmpty()) else Text(if(loaded)"Запись не найдена" else "Загрузка")
+                if(f!=null)ForecastCard(f,markets[f.candidate.key.asset]?.candles.orEmpty(),execution=execution[f.candidate.id],executionNow=executionNow) else Text(if(loaded)"Запись не найдена" else "Загрузка")
             }
         },confirmButton={TextButton(onClick={target.value=null}){Text("Закрыть")}})
     }
@@ -114,7 +118,7 @@ private enum class Screen(val title: String) {
                 when(settingsTab) {
                     0 -> FilterPanel(filters)
                     1 -> RiskPanel(paper)
-                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — чтение счёта, ручное исполнение предстоит."); InfoCard("Trading Core","Версия 0.15.2 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
+                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — чтение счёта, ручное исполнение предстоит."); InfoCard("Trading Core","Версия 0.15.3 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
                 }
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
@@ -144,7 +148,7 @@ private enum class Screen(val title: String) {
                     }
                     val visible=open.filter { forecastTab==0 || (forecastTab==1 && it.status==ForecastStatus.WAITING) || (forecastTab==2 && it.status==ForecastStatus.ACTIVE) }
                     if(visible.isEmpty()) InfoCard("Нет прогнозов","Система ожидает подходящие рыночные условия.")
-                    visible.forEach { f -> key(f.candidate.id){ForecastCard(f,markets[f.candidate.key.asset]?.candles.orEmpty())} }
+                    visible.forEach { f -> key(f.candidate.id){ForecastCard(f,markets[f.candidate.key.asset]?.candles.orEmpty(),execution=execution[f.candidate.id],executionNow=executionNow)} }
                     Text("Заблокированные сигналы не публикуются.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Screen.TRADING -> {
@@ -182,7 +186,7 @@ private enum class Screen(val title: String) {
                     if(showStats) StatisticsPanel(stats) else {
                         val closed=records.filterNot { it.open }
                         if(closed.isEmpty()) InfoCard("История", "Нет завершённых рабочих прогнозов.")
-                        closed.forEach { f -> key(f.candidate.id){ForecastCard(f,emptyList(),initiallyExpanded=false)} }
+                        closed.forEach { f -> key(f.candidate.id){ForecastCard(f,emptyList(),initiallyExpanded=false,execution=execution[f.candidate.id],executionNow=executionNow)} }
                     }
                 }
             }
@@ -195,11 +199,11 @@ private enum class Screen(val title: String) {
 
 internal fun price(value: Double): String = java.text.DecimalFormat("0.#####",java.text.DecimalFormatSymbols(java.util.Locale.US)).format(value)
 private fun stamp(value: Long): String = java.text.SimpleDateFormat("dd.MM HH:mm:ss",java.util.Locale.getDefault()).format(java.util.Date(value))
-@Composable private fun ForecastCard(f: TrackedForecast,liveBars:List<Candle> = emptyList(),initiallyExpanded:Boolean=true) {
+@Composable private fun ForecastCard(f: TrackedForecast,liveBars:List<Candle> = emptyList(),initiallyExpanded:Boolean=true,execution:ForecastExecution?=null,executionNow:Long=0) {
     val c=f.candidate
     val status=when(f.status) {
         ForecastStatus.WAITING -> "Ожидает входа"
-        ForecastStatus.ACTIVE -> "Активен"
+        ForecastStatus.ACTIVE -> "Вход прогноза подтверждён"
         ForecastStatus.TARGETS -> "Все цели"
         ForecastStatus.STOP -> if(f.hits>0) "Частично / стоп" else "Стоп"
         ForecastStatus.EXPIRED -> "Истёк срок входа"
@@ -217,6 +221,7 @@ private fun stamp(value: Long): String = java.text.SimpleDateFormat("dd.MM HH:mm
                 StatusPill(status,color)
                 Text(stamp(f.publishedAt),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            ForecastExecutionPanel(execution,executionNow)
             ForecastCandlePanel(f,liveBars,initiallyExpanded)
             TargetProgress(f.hits)
             f.entry?.let { Text("Наблюдаемый вход: ${price(it)}",style=MaterialTheme.typography.bodySmall) }

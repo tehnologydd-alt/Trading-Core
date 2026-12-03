@@ -36,6 +36,14 @@ internal class DemoHistoryDb(context:Context):SQLiteOpenHelper(context.applicati
         }}
         return DemoJournalSnapshot(fills,funding,symbols.joinToString(", "),true,0)
     }
+    @Synchronized fun fillsForOrders(account:String,symbol:String,orders:Set<String>):List<DemoFill>{
+        if(orders.isEmpty())return emptyList()
+        require(orders.size<=10)
+        val args=(listOf(account,symbol)+orders).toTypedArray()
+        return readableDatabase.rawQuery("SELECT symbol,id,order_id,time,side,price,qty,fee,fee_asset,pnl,maker FROM fills WHERE account=? AND symbol=? AND order_id IN ("+orders.joinToString(","){"?"}+") ORDER BY time DESC",args).use{c->buildList{
+            while(c.moveToNext())add(DemoFill(c.getString(0),c.getString(1),c.getString(2),c.getLong(3),c.getString(4),c.getString(5),c.getString(6),c.getString(7),c.getString(8),c.getString(9),c.getInt(10)!=0))
+        }}
+    }
     @Synchronized fun store(account:String,fills:List<DemoFill>,funding:List<DemoFunding>){
         val db=writableDatabase;db.beginTransaction()
         try{

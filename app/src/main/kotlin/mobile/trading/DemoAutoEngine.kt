@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit
 
 // All automatic and manual DEMO writes use this one process lock.
 internal object DemoExecutionLock
-internal class DemoAutoStore(context:Context){
+internal class DemoAutoStore(private val context:Context){
     private val p=context.getSharedPreferences("demo_auto_v1",Context.MODE_PRIVATE)
     fun enabled()=p.getBoolean("enabled",false)
     fun armedAt()=p.getLong("armed",0)
@@ -30,7 +30,11 @@ internal class DemoAutoStore(context:Context){
         synchronized(DemoExecutionLock){check(p.edit().putBoolean("enabled",true).putLong("armed",System.currentTimeMillis()).commit())}
     }
     fun save(s:JSONObject){check(p.edit().putString("cycle",s.toString()).commit()){"Не удалось сохранить состояние DEMO"}}
-    fun begin(s:JSONObject,at:Long){check(p.edit().putString("cycle",s.toString()).putLong("attempt",at).commit()){"Не удалось сохранить намерение DEMO"}}
+    fun begin(s:JSONObject,at:Long){
+        // Archive the previous cycle before replacing the durable current intent.
+        state()?.let{old->check(old.getString("phase")=="DONE");DemoExecutionArchive(context).use{it.save(old)}}
+        check(p.edit().putString("cycle",s.toString()).putLong("attempt",at).commit()){"Не удалось сохранить намерение DEMO"}
+    }
 }
 private class AutoApiError(val code:Int,val status:Int):IllegalStateException("DEMO HTTP "+status+" · Binance "+code)
 private class DemoAutoApi(private val api:String,private val key:ByteArray){
@@ -96,6 +100,11 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
         check(amount.signum()==0||amount.signum()==if(s.getString("side")=="BUY")1 else -1){"Направление позиции изменено"}
         val filled=s.optString("filled","0").toBigDecimal()
         if(filled.signum()>0)check(amount.abs()<=filled){"Объём позиции изменён извне"}
+        s.put("remaining",plain(amount.abs())).put("positionCheckedAt",System.currentTimeMillis())
+        val row=p.singleOrNull()
+        if(row!=null){s.put("positionPnl",row.optString("unRealizedProfit",""));s.put("positionEntry",row.optString("entryPrice",""));s.put("actualLeverage",row.optString("leverage",""))}
+        else{s.remove("positionPnl");s.remove("positionEntry")}
+        store.save(s)
         return amount.abs()
     }
     suspend fun run(){
@@ -103,7 +112,14 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
             try{
                 withContext(Dispatchers.IO){synchronized(DemoExecutionLock){tick()}}
             }catch(e:CancellationException){throw e}
-            catch(e:Exception){store.message("DEMO: "+(if(e is IllegalStateException)e.message?.take(180) else e.javaClass.simpleName))}
+            catch(e:Exception){
+                val message="DEMO: "+(if(e is IllegalStateException)e.message?.take(180) else e.javaClass.simpleName)
+                store.message(message)
+                // Error belongs only to the active durable cycle, not unrelated forecasts.
+                withContext(Dispatchers.IO){synchronized(DemoExecutionLock){
+                    store.state()?.takeIf{it.optString("phase")!="DONE"}?.let{it.put("lastError",message).put("errorAt",System.currentTimeMillis());store.save(it)}
+                }}
+            }
             delay(5000)
         }
     }
@@ -171,11 +187,25 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
     }
     private fun entryResult(s:JSONObject,j:JSONObject){
         check(j.getString("clientOrderId")==id(s,"e")&&j.getString("symbol")==s.getString("symbol"))
-        if(!DemoOrderProtocol.terminal(j.getString("status")))return
+        s.put("entryStatus",j.getString("status")).put("entryOrderId",j.getString("orderId")).put("avgPrice",j.optString("avgPrice","")).put("entryCheckedAt",System.currentTimeMillis())
+        s.remove("lastError")
         val fill=j.getString("executedQty").toBigDecimal()
         check(fill.signum()>=0&&fill<=s.getString("qty").toBigDecimal())
-        s.put("filled",plain(fill))
+        s.put("filled",plain(fill));store.save(s)
+        if(!DemoOrderProtocol.terminal(j.getString("status")))return
         if(fill.signum()==0){phase(s,"DONE");store.message("DEMO: IOC не исполнен")}else phase(s,"NEED_STOP")
+    }
+    private fun stopResult(s:JSONObject,j:JSONObject){
+        check(j.getString("clientAlgoId")==id(s,"s"))
+        s.put("slStatus",j.getString("algoStatus")).put("slCheckedAt",System.currentTimeMillis()).put("slAlgoId",j.optString("algoId",""))
+        j.optString("actualOrderId","").takeIf{it.isNotBlank()&&it!="0"}?.let{s.put("slOrderId",it)}
+        store.save(s)
+    }
+    private fun rememberTarget(s:JSONObject,i:Int,j:JSONObject){
+        check(j.getString("clientOrderId")==id(s,"t"+i)&&j.getString("symbol")==s.getString("symbol"))
+        val rows=s.optJSONObject("targetResults")?:JSONObject()
+        rows.put(i.toString(),JSONObject().put("orderId",j.getString("orderId")).put("status",j.getString("status")).put("filled",j.optString("executedQty","")).put("checkedAt",System.currentTimeMillis()))
+        s.put("targetResults",rows);store.save(s)
     }
     private fun follow(api:DemoAutoApi,s:JSONObject){
         val symbol=s.getString("symbol");val side=opposite(s.getString("side"))
@@ -192,14 +222,14 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
                     phase(s,"SL_PENDING")
                     try{
                         val j=api.post("/fapi/v1/algoOrder","algoType=CONDITIONAL&symbol="+symbol+"&side="+side+"&positionSide=BOTH&type=STOP_MARKET&triggerPrice="+s.getString("stop")+"&workingType=CONTRACT_PRICE&closePosition=true&clientAlgoId="+id(s,"s"))
-                        check(j.getString("clientAlgoId")==id(s,"s"))
+                        stopResult(s,j)
                         if(j.getString("algoStatus")=="NEW")phase(s,"NEED_TARGET")
                     }catch(e:AutoApiError){if(e.status in 400..499 && e.code !in setOf(-1006,-1007,-1008))phase(s,"EMERGENCY") else throw e}
                 }
                 "SL_PENDING"->{
                     if(positions(api,s).signum()==0){phase(s,"CLEANUP");return@repeat}
                     try{
-                        val j=api.conditional(id(s,"s"))
+                        val j=api.conditional(id(s,"s"));stopResult(s,j)
                         if(j.getString("algoStatus")=="NEW")phase(s,"NEED_TARGET") else phase(s,"EMERGENCY")
                     }catch(e:AutoApiError){if(e.code in setOf(-2011,-2013))phase(s,"EMERGENCY") else throw e}
                 }
@@ -230,17 +260,17 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
                 }
                 "MONITOR"->{
                     if(positions(api,s).signum()==0){phase(s,"CLEANUP");return@repeat}
-                    val stop=api.conditional(id(s,"s"))
+                    val stop=api.conditional(id(s,"s"));stopResult(s,stop)
                     if(stop.getString("algoStatus")!="NEW"){phase(s,"EMERGENCY");return@repeat}
-                    val open=api.normal().filter{it.getString("symbol")==symbol}.map{it.getString("clientOrderId")}.toSet()
+                    val open=api.normal().filter{it.getString("symbol")==symbol}.associateBy{it.getString("clientOrderId")}
                     val count=s.getJSONArray("plan").length()
                     for(i in 0 until count){
                         val target=id(s,"t"+i)
-                        if(target !in open){
-                            val o=api.order(symbol,target)
-                            if(o.getString("status")!="FILLED"){phase(s,"EMERGENCY");return@repeat}
-                        }
+                        val o=open[target]?:api.order(symbol,target)
+                        rememberTarget(s,i,o)
+                        if(target !in open&&o.getString("status")!="FILLED"){phase(s,"EMERGENCY");return@repeat}
                     }
+                    s.remove("lastError");store.save(s)
                     store.message("DEMO "+symbol+" · SL и цели сверены")
                     return
                 }
@@ -248,11 +278,12 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
                     val qty=positions(api,s)
                     if(qty.signum()==0){phase(s,"CLEANUP");return@repeat}
                     phase(s,"EXIT_PENDING")
-                    api.post("/fapi/v1/order","symbol="+symbol+"&side="+side+"&positionSide=BOTH&type=MARKET&reduceOnly=true&quantity="+plain(qty)+"&newClientOrderId="+id(s,"x")+"&newOrderRespType=RESULT")
+                    val j=api.post("/fapi/v1/order","symbol="+symbol+"&side="+side+"&positionSide=BOTH&type=MARKET&reduceOnly=true&quantity="+plain(qty)+"&newClientOrderId="+id(s,"x")+"&newOrderRespType=RESULT")
+                    check(j.getString("clientOrderId")==id(s,"x"));s.put("exitOrderId",j.getString("orderId"));store.save(s)
                 }
                 "EXIT_PENDING"->{
                     if(positions(api,s).signum()==0){phase(s,"CLEANUP");return@repeat}
-                    val j=api.order(symbol,id(s,"x"))
+                    val j=api.order(symbol,id(s,"x"));s.put("exitOrderId",j.getString("orderId"));store.save(s)
                     check(!DemoOrderProtocol.terminal(j.getString("status"))){"DEMO: остаток после защитного выхода, нужна ручная проверка"}
                     return
                 }
@@ -267,7 +298,7 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
                     }
                     check(api.normal().none{it.getString("clientOrderId").startsWith(prefix)}&&api.algo().none{it.getString("clientAlgoId").startsWith(prefix)}){"Проверка отмены защитных ордеров"}
                     check(positions(api,s).signum()==0){"DEMO: позиция изменилась при очистке; требуется проверка"}
-                    phase(s,"DONE");store.message("DEMO "+symbol+" · цикл завершён, сверка журнала")
+                    s.put("flatConfirmedAt",System.currentTimeMillis());s.remove("lastError");phase(s,"DONE");store.message("DEMO "+symbol+" · цикл завершён, сверка журнала")
                     return
                 }
                 else->error("Неизвестная стадия DEMO")
@@ -276,7 +307,7 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
     }
     private fun targetResult(s:JSONObject,j:JSONObject){
         val i=s.getInt("index")
-        check(j.getString("clientOrderId")==id(s,"t"+i)&&j.getString("symbol")==s.getString("symbol"))
+        rememberTarget(s,i,j)
         if(j.getString("status") in setOf("NEW","PARTIALLY_FILLED","FILLED")){s.put("index",i+1);phase(s,"NEED_TARGET")}else phase(s,"EMERGENCY")
     }
 }
