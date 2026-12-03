@@ -34,36 +34,45 @@ private object CandleHistory {
         }
     }
 }
-@Composable internal fun ForecastCandlePanel(f:TrackedForecast,liveBars:List<Candle>,initiallyExpanded:Boolean){
+@Composable internal fun ForecastCandlePanel(f:TrackedForecast,liveBars:List<Candle>,initiallyExpanded:Boolean,execution:ForecastExecution?=null){
     val c=f.candidate
+    val demo=execution?.demo
+    val demoActive=demo?.optString("phase")?.let{it!="DONE"}==true
+    val demoClosed=execution?.settlement?.takeIf{it.optString("status")=="VERIFIED"}?.optLong("closed")?.takeIf{it>0}
+    val visibleEnd=if(demoActive)null else demoClosed?:f.endedAt
     var expanded by rememberSaveable(c.id){mutableStateOf(initiallyExpanded)}
     var retry by remember{mutableIntStateOf(0)}
     var history by remember(c.id){mutableStateOf<List<Candle>>(emptyList())}
     var error by remember(c.id){mutableStateOf<String?>(null)}
     var loading by remember(c.id){mutableStateOf(false)}
-    LaunchedEffect(c.id,expanded,retry){
-        if(expanded&&history.isEmpty()){
-            loading=true;error=null
+    LaunchedEffect(c.id,expanded,retry,demoActive){
+        if(!expanded)return@LaunchedEffect
+        do{
+            loading=history.isEmpty();error=null
             try{history=CandleHistory.load(c)}
             catch(e:CancellationException){throw e}
             catch(e:Exception){error=e.message?:"Не удалось загрузить свечи"}
             finally{loading=false}
-        }
+            if(demoActive)delay(60_000)
+        }while(demoActive&&currentCoroutineContext().isActive)
     }
     val bars=(history+liveBars).distinctBy{it.closeTime}.sortedBy{it.closeTime}
     val anchor=remember(c,bars){MarketCore().stopAnchor(c,bars)}
     val first=(minOf(c.time,anchor?:c.time)-8*60_000L)
-    val last=(f.endedAt?: (c.time+90*60_000L)).coerceAtMost(c.time+90*60_000L)+2*60_000L
+    val last=(visibleEnd?: (c.time+90*60_000L)).coerceAtMost(c.time+90*60_000L)+2*60_000L
     val view=bars.filter{it.closeTime in first..last}
     TextButton(onClick={expanded=!expanded}){Text(if(expanded)"Скрыть свечной график" else "Открыть свечной график")}
     if(expanded){
         if(view.isNotEmpty()){
-            ForecastCandleCanvas(f,view,anchor)
+            ForecastCandleCanvas(f,view,anchor,visibleEnd,demoActive)
             val format=java.text.SimpleDateFormat("dd.MM HH:mm",java.util.Locale.getDefault())
             Text("M1 · "+format.format(java.util.Date(view.first().closeTime))+" — "+format.format(java.util.Date(view.last().closeTime)),style=MaterialTheme.typography.labelSmall)
             Text(if(anchor!=null)"SL рассчитан от свечи "+format.format(java.util.Date(anchor)) else "Исходная свеча SL не подтверждена",style=MaterialTheme.typography.labelSmall,color=if(anchor==null)Amber else MaterialTheme.colorScheme.onSurfaceVariant)
             f.enteredAt?.let{Text("Свеча входа: "+format.format(java.util.Date(it)),style=MaterialTheme.typography.labelSmall)}
-            if(f.endedAt==null&&bars.lastOrNull()?.closeTime?.let{it>last}==true)Text("Показано начало прогноза (до 90 минут после сигнальной свечи).",style=MaterialTheme.typography.labelSmall)
+            if(demoActive)Text("DEMO ещё сопровождается · график публичного рынка, не биржевые исполнения.",style=MaterialTheme.typography.labelSmall)
+            if((visibleEnd==null&&System.currentTimeMillis()>last)||(visibleEnd!=null&&visibleEnd>last))Text("Показано начало прогноза (до 90 минут после сигнальной свечи).",style=MaterialTheme.typography.labelSmall)
+            val touches=TargetObservation.observed(c.key.side,c.targets,f.enteredAt,bars,visibleEnd?:System.currentTimeMillis(),c.key.timeframeMs)
+            Text("Касания целей по закрытым M1: "+(if(touches.isEmpty())"не обнаружены в доступных свечах" else touches.sorted().joinToString{ "TP"+(it+1) })+". Не подтверждает исполнение DEMO.",style=MaterialTheme.typography.bodySmall)
         }else if(!loading)Text("Свечи недоступны — только сохранённые уровни.",color=Amber,style=MaterialTheme.typography.bodySmall)
         if(loading)LinearProgressIndicator(Modifier.fillMaxWidth())
         error?.let{Text(it,color=Amber,style=MaterialTheme.typography.bodySmall);TextButton(onClick={retry++}){Text("Повторить")}}
@@ -71,7 +80,7 @@ private object CandleHistory {
     val levels=listOf("SL" to c.invalidation,"Плановый вход" to c.referencePrice)+c.targets.mapIndexed{i,p->"TP"+(i+1) to p}
     levels.forEach{(label,p)->Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(label,color=if(label=="SL")Negative else if(label.startsWith("TP"))Positive else MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.labelMedium);Text(price(p)+" USDT",style=MaterialTheme.typography.labelMedium)}}
 }
-@Composable private fun ForecastCandleCanvas(f:TrackedForecast,bars:List<Candle>,anchor:Long?){
+@Composable private fun ForecastCandleCanvas(f:TrackedForecast,bars:List<Candle>,anchor:Long?,visibleEnd:Long?,demoActive:Boolean){
     val c=f.candidate
     val entryColor=MaterialTheme.colorScheme.primary
     val grid=MaterialTheme.colorScheme.outline.copy(alpha=.2f)
@@ -84,7 +93,7 @@ private object CandleHistory {
         fun x(t:Long)=((t-first).toDouble()/duration).toFloat().coerceIn(0f,1f)*size.width
         fun y(p:Double)=margin+(size.height-2*margin)*(1-((p-low)/span).toFloat())
         val start=x(f.enteredAt?:c.time)
-        val end=x(f.endedAt?:last)
+        val end=x(visibleEnd?:last)
         val entry=y(c.referencePrice);val stop=y(c.invalidation);val tp=y(c.targets.last())
         if(end>start){
             drawRect(Positive.copy(alpha=.10f),Offset(start,minOf(entry,tp)),Size(end-start,abs(entry-tp)))
@@ -109,6 +118,6 @@ private object CandleHistory {
         f.enteredAt?.let{t->if(t in first..last&&f.entry!=null){
             val px=x(t);drawLine(entryColor.copy(alpha=.6f),Offset(px,0f),Offset(px,size.height));drawCircle(Color.White,3.dp.toPx(),Offset(px,y(checkNotNull(f.entry))))
         }}
-        f.endedAt?.let{t->if(t in first..last&&f.exit!=null)drawCircle(if(f.status==ForecastStatus.STOP)Negative else Positive,4.dp.toPx(),Offset(x(t),y(checkNotNull(f.exit))))}
+        if(!demoActive&&visibleEnd==f.endedAt)f.endedAt?.let{t->if(t in first..last&&f.exit!=null)drawCircle(if(f.status==ForecastStatus.STOP)Negative else Positive,4.dp.toPx(),Offset(x(t),y(checkNotNull(f.exit))))}
     }
 }

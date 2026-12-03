@@ -120,7 +120,7 @@ private enum class Screen(val title: String) {
                 when(settingsTab) {
                     0 -> FilterPanel(filters)
                     1 -> RiskPanel(paper)
-                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — чтение счёта, ручное исполнение предстоит."); InfoCard("Trading Core","Версия 0.16.3 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
+                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — чтение счёта, ручное исполнение предстоит."); InfoCard("Trading Core","Версия 0.16.4 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
                 }
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
@@ -224,10 +224,11 @@ private fun stamp(value: Long): String = java.text.SimpleDateFormat("dd.MM HH:mm
                 Text(stamp(f.publishedAt),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
             ForecastExecutionPanel(execution,executionNow)
-            ForecastCandlePanel(f,liveBars,initiallyExpanded)
+            ForecastCandlePanel(f,liveBars,initiallyExpanded,execution)
+            Text("Цели локального прогноза · не исполнение DEMO",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             TargetProgress(f.hits)
             f.entry?.let { Text("Наблюдаемый вход: ${price(it)}",style=MaterialTheme.typography.bodySmall) }
-            f.endedAt?.let { Text("Завершён: ${stamp(it)}",style=MaterialTheme.typography.bodySmall) }
+            f.endedAt?.let { Text("Локальный прогноз завершён: ${stamp(it)}",style=MaterialTheme.typography.bodySmall) }
             f.exit?.let { Text("Последний выход: ${price(it)}",style=MaterialTheme.typography.bodySmall) }
             f.netR?.let { Text("Расчётный результат: ${price(it)} R",color=if(it>=0) Positive else Negative,style=MaterialTheme.typography.titleMedium); Text("Прогноз, не биржевая сделка",style=MaterialTheme.typography.labelSmall) }
         }

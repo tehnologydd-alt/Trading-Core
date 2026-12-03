@@ -58,15 +58,31 @@ import org.json.JSONObject
         Text("SL: "+when{slFresh&&s.optString("slStatus")=="NEW"->"подтверждён Binance";s.optString("slStatus").isNotEmpty()->"последний статус "+s.optString("slStatus")+" · требуется сверка";else->"не подтверждён"},style=MaterialTheme.typography.bodySmall,color=if(slFresh&&s.optString("slStatus")=="NEW")Positive else Amber)
         val plan=s.optJSONArray("plan")
         val targets=s.optJSONObject("targetResults")
-        if(plan!=null){for(i in 0 until plan.length()){
-            val item=targets?.optJSONObject(i.toString())
+        Text("Цели DEMO · только биржевые исполнения",style=MaterialTheme.typography.labelMedium)
+        for(goal in 0..2){
+            val i=TargetObservation.planIndex(goal,plan?.length()?:0)
+            val item=i?.let{targets?.optJSONObject(it.toString())}
             val at=item?.optLong("checkedAt",0)?:0
             val recent=at>0&&now-at in 0..30_000
             val status=item?.optString("status").orEmpty()
-            val label=if(plan.length()==1)"TP3" else "TP"+(i+1)
-            Text(label+": "+when{status=="FILLED"->"исполнен";status.isEmpty()->"не подтверждён";recent->status;else->status+" · устарело"},style=MaterialTheme.typography.bodySmall,color=if(status=="FILLED"||recent&&status=="NEW")Positive else Amber)
-        }}else Text("TP: не подтверждены",style=MaterialTheme.typography.bodySmall,color=Amber)
-        if(s.optBoolean("breakEven",false))Text("Безубыток: "+when(s.optString("beState")){"ACTIVE"->"новый SL подтверждён · "+s.optString("bePrice");"CONFIRMED"->"новый SL подтверждён, проверка отмены старого";"REJECTED"->"не принят, исходный SL сохранён";"PENDING"->"ожидание подтверждения, исходный SL сохранён";"NOT_NEEDED"->"исходный SL не хуже";else->"после исполнения TP1"},style=MaterialTheme.typography.bodySmall,color=if(s.optString("beState")=="ACTIVE")Positive else Amber)
+            val label="TP"+(goal+1)
+            val message=when{
+                plan==null->"план не подтверждён"
+                i==null->"не выставлялся"
+                status=="FILLED"->"исполнен Binance"
+                status=="PARTIALLY_FILLED"->"частично исполнен · "+item?.optString("filled").orEmpty()
+                status.isEmpty()->"не подтверждён"
+                status=="NEW"&&recent->"размещён"
+                recent->status
+                else->status+" · требуется сверка"
+            }
+            Text(label+": "+message,style=MaterialTheme.typography.bodySmall,color=if(status=="FILLED"||recent&&status=="NEW")Positive else if(i==null&&plan!=null)MaterialTheme.colorScheme.onSurfaceVariant else Amber)
+        }
+        if(plan?.length()==1)Text("Объём не позволил разделить позицию: весь объём запланирован на TP3. Касания TP1/TP2 не закрывают часть позиции.",style=MaterialTheme.typography.bodySmall,color=Amber)
+        if(s.optBoolean("breakEven",false))Text("Безубыток: "+when{
+            plan?.length()==1->"не предусмотрен: TP1 не выставлен"
+            else->when(s.optString("beState")){"ACTIVE"->"новый SL подтверждён · "+s.optString("bePrice");"CONFIRMED"->"новый SL подтверждён, проверка отмены старого";"REJECTED"->"не принят, исходный SL сохранён";"PENDING"->"ожидание подтверждения, исходный SL сохранён";"NOT_NEEDED"->"исходный SL не хуже";else->"после фактического исполнения TP1"}
+        },style=MaterialTheme.typography.bodySmall,color=if(s.optString("beState")=="ACTIVE"&&plan?.length()!=1)Positive else Amber)
         s.optString("lastError").takeIf{it.isNotBlank()}?.let{Text(it,color=Negative,style=MaterialTheme.typography.bodySmall)}
     }
     if(settled&&net!=null)Text("Чистый результат DEMO: "+net.stripTrailingZeros().toPlainString()+" USDT",color=if(net.signum()>0)Positive else if(net.signum()<0)Negative else MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.titleMedium)
