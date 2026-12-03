@@ -26,5 +26,10 @@ fun main(){
     check(DemoAutoMath.improves(false,d("52247.4"),d("53327.4")))
     check(!DemoAutoMath.placeable(false,d("52300"),d("52247.4")))
     check(DemoAutoMath.placeable(false,d("52000"),d("52247.4")))
+    check(DemoAutoMath.replacementPrice(false,d("51611.5"),d("52247.4"),d("53327.4"))==d("52247.4"))
+    check(DemoAutoMath.replacementPrice(false,d("52500"),d("52247.4"),d("53327.4"))==d("53327.4"))
+    check(DemoAutoMath.replacementPrice(false,d("53400"),d("52247.4"),d("53327.4"))==null)
+    check(DemoAutoMath.replacementPrice(true,d("120"),d("110"),d("90"))==d("110"))
+    check(DemoAutoMath.replacementPrice(true,d("105"),d("110"),d("90"))==d("90"))
     println("PASS DEMO rounding, targets, portfolio daily risk, fee-adjusted stop and sizing")
 }

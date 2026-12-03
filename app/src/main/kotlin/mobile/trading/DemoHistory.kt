@@ -38,7 +38,7 @@ internal class DemoHistoryDb(context:Context):SQLiteOpenHelper(context.applicati
     }
     @Synchronized fun fillsForOrders(account:String,symbol:String,orders:Set<String>):List<DemoFill>{
         if(orders.isEmpty())return emptyList()
-        require(orders.size<=10)
+        require(orders.size<=16)
         val args=(listOf(account,symbol)+orders).toTypedArray()
         return readableDatabase.rawQuery("SELECT symbol,id,order_id,time,side,price,qty,fee,fee_asset,pnl,maker FROM fills WHERE account=? AND symbol=? AND order_id IN ("+orders.joinToString(","){"?"}+") ORDER BY time DESC",args).use{c->buildList{
             while(c.moveToNext())add(DemoFill(c.getString(0),c.getString(1),c.getString(2),c.getLong(3),c.getString(4),c.getString(5),c.getString(6),c.getString(7),c.getString(8),c.getString(9),c.getInt(10)!=0))
@@ -143,15 +143,15 @@ internal class DemoHistoryClient(context:Context){
             check(entryId.matches(Regex("[0-9]+"))&&entryId!="0"&&executed!=null&&executed.signum()>0){"Вход не подтверждён"}
             if(entry!=null)check(DemoOrderProtocol.terminal(entry.getString("status"))){"Вход ещё не завершён"}
             val exitIds=mutableSetOf<String>()
-            for(k in listOf("exitOrderId","slOrderId","beOrderId","trailOrderId"))cycle.optString(k).takeIf{it.matches(Regex("[0-9]+"))&&it!="0"}?.let{exitIds.add(it)}
+            for(k in listOf("exitOrderId","slOrderId","beOrderId","trailOrderId","stopOrder_r1","stopOrder_r2","stopOrder_f1","stopOrder_f2"))cycle.optString(k).takeIf{it.matches(Regex("[0-9]+"))&&it!="0"}?.let{exitIds.add(it)}
             val targets=cycle.optJSONObject("targetResults")
             targets?.keys()?.forEach{k->targets.optJSONObject(k)?.optString("orderId")?.takeIf{it.matches(Regex("[0-9]+"))&&it!="0"}?.let{exitIds.add(it)}}
             // Restore IDs of final fills that happened while the application was stopped.
             for(suffix in listOf("t0","t1","t2","x")){
                 order(suffix)?.let{if(it.getString("executedQty").toBigDecimal().signum()>0)exitIds.add(it.getString("orderId"))}
             }
-            for(suffix in listOf("s","b","c"))actualStop(suffix)?.let{exitIds.add(it)}
-            check(exitIds.isNotEmpty()&&exitIds.size<=8&&entryId !in exitIds){"Выходы не связаны с прогнозом"}
+            for(suffix in listOf("s","b","c","r1","r2","f1","f2"))actualStop(suffix)?.let{exitIds.add(it)}
+            check(exitIds.isNotEmpty()&&exitIds.size<=12&&entryId !in exitIds){"Выходы не связаны с прогнозом"}
             fun trades(args:String):List<DemoFill>{
                 val rows=JSONArray(signed("/fapi/v1/userTrades","symbol="+symbol+"&"+args+"&limit=1000"))
                 check(rows.length()<1000){"История исполнений достигла лимита API"}

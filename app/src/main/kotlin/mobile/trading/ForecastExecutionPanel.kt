@@ -84,6 +84,7 @@ import org.json.JSONObject
         Text("Ступенчатый SL: "+when(stage){2->"TP1 · "+s.optString("activeStopPrice");1->"безубыток · "+s.optString("activeStopPrice",s.optString("bePrice"));else->"исходный SL"},style=MaterialTheme.typography.bodySmall,color=if(stage>0&&slFresh&&s.optString("slStatus")=="NEW")Positive else Amber)
         Text("Достигнутая ступень DEMO: "+if(reached>0)"TP"+reached else "ожидание TP1",style=MaterialTheme.typography.labelSmall)
         if(s.optString("trailPending").isNotBlank())Text("Новый SL ожидает подтверждения Binance",color=Amber,style=MaterialTheme.typography.bodySmall)
+        if(s.optString("moveState").isNotBlank())Text("Перенос SL: "+s.optString("moveState")+" · защита требует подтверждения",color=Negative,style=MaterialTheme.typography.bodySmall)
         s.optString("trailMessage").takeIf{it.isNotBlank()}?.let{Text(it,color=Amber,style=MaterialTheme.typography.bodySmall)}
         s.optString("lastError").takeIf{it.isNotBlank()}?.let{Text(it,color=Negative,style=MaterialTheme.typography.bodySmall)}
     }

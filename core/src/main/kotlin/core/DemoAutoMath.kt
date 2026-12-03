@@ -3,6 +3,14 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 data class DemoTarget(val price:BigDecimal,val qty:BigDecimal)
 object DemoAutoMath {
+    fun replacementPrice(long:Boolean,quote:BigDecimal,desired:BigDecimal,previous:BigDecimal):BigDecimal?{
+        require(quote.signum()>0&&desired.signum()>0&&previous.signum()>0)
+        return when{
+            improves(long,desired,previous)&&placeable(long,quote,desired)->desired
+            placeable(long,quote,previous)->previous
+            else->null
+        }
+    }
     fun touchedStage(long:Boolean,price:BigDecimal,first:BigDecimal,second:BigDecimal):Int {
         require(price.signum()>0&&first.signum()>0&&second.signum()>0)
         require(if(long)second>first else second<first)

@@ -45,6 +45,6 @@ internal fun observedOwner(p:DemoPosition,snapshot:DemoSnapshot,cycles:List<org.
     val s=matches.singleOrNull()?:return null
     val base=s.optString("base")
     if(base.isBlank())return null
-    val ids=setOf(base+"-s",base+"-b",base+"-c",base+"-t0",base+"-t1",base+"-t2")
+    val ids=setOf(base+"-s",base+"-b",base+"-c",base+"-r1",base+"-r2",base+"-f1",base+"-f2",base+"-t0",base+"-t1",base+"-t2")
     return s.takeIf{(snapshot.orders+snapshot.conditionalOrders.orEmpty()).any{o->o.symbol==p.symbol&&o.clientId in ids}}
 }
