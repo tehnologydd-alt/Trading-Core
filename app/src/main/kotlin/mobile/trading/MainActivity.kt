@@ -28,16 +28,17 @@ class MainActivity : ComponentActivity() {
         ledger = SqlLedger(applicationContext)
         val coordinator = ForecastCoordinator(ledger)
         val tracker = ForecastTracker(ledger)
+        val filters = FilterManager(ledger)
         val feed = BinanceFeed(tracker)
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { feed.run("BTCUSDT") } }
-        setContent { MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF83B9FF), background = Color(0xFF10151F), surface = Color(0xFF1A2230))) { TradingShell(coordinator, feed, tracker) } }
+        setContent { MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF83B9FF), background = Color(0xFF10151F), surface = Color(0xFF1A2230))) { TradingShell(coordinator, feed, tracker, filters) } }
     }
     override fun onDestroy() { val job = lifecycleScope.coroutineContext[kotlinx.coroutines.Job]; job?.invokeOnCompletion { ledger.close() }; super.onDestroy() }
 }
 private enum class Screen(val title: String, val symbol: String) {
     OVERVIEW("Обзор", "▦"), FORECASTS("Прогнозы", "◎"), TRADING("Торговля", "↕"), HISTORY("История", "≡")
 }
-@Composable private fun TradingShell(coordinator: ForecastCoordinator, feed: BinanceFeed, tracker: ForecastTracker) {
+@Composable private fun TradingShell(coordinator: ForecastCoordinator, feed: BinanceFeed, tracker: ForecastTracker, filters: FilterManager) {
     val market by feed.status.collectAsState()
     var tab by rememberSaveable { mutableStateOf(Screen.OVERVIEW.name) }
     var settings by rememberSaveable { mutableStateOf(false) }
@@ -68,9 +69,9 @@ private enum class Screen(val title: String, val symbol: String) {
             }
             if (error != null) { InfoCard("Хранилище", error!!); OutlinedButton(onClick = { refresh++ }) { Text("Повторить") } }
             if (settings) {
-                InfoCard("Фильтр эффективности", "2 убытка — наблюдение; 3 подряд либо 4 из 5 при отрицательном результате — блокировка. Минимум 24 часа; восстановление после 3 положительных контрольных результатов подряд и положительной контрольной серии. Настройки пока фиксированы.")
+                FilterPanel(filters)
                 InfoCard("Режимы", "Виртуальный — основа проекта. Демо и Live недоступны. Подключений и торговых ключей нет.")
-                InfoCard("О программе", "Версия 0.4.0 · Android 8+ · Математическое ядро без ИИ и самообучения.")
+                InfoCard("О программе", "Версия 0.5.0 · Android 8+ · Математическое ядро без ИИ и самообучения.")
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
                     InfoCard("Binance Futures · ${market.symbol}", market.message)

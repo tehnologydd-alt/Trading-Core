@@ -18,3 +18,8 @@ PASS: three targets and net cost calculation
 PASS: partial exits, stop, cancel and expiry
 PASS: short and incomplete stream protection
 PASS: persistent lifecycle, deduplication, blocked route and gap exclusion
+PASS: durable policy routing and reason
+PASS: automatic recovery across coordinator restart
+PASS: manual isolation, reset without history deletion
+PASS: global bypass, manual override, immutable existing route
+PASS: four-of-five rule with net loss

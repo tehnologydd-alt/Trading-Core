@@ -7,20 +7,25 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import core.*
 
-class SqlLedger(context: Context) : SQLiteOpenHelper(context.applicationContext, "trading.db", null, 2), TrackingLedger {
+class SqlLedger(context: Context) : SQLiteOpenHelper(context.applicationContext, "trading.db", null, 3), TrackingLedger {
     override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE forecast (id TEXT PRIMARY KEY NOT NULL, asset TEXT NOT NULL, tf INTEGER NOT NULL, setup TEXT NOT NULL, phase TEXT NOT NULL, side TEXT NOT NULL, version TEXT NOT NULL, created INTEGER NOT NULL, entry REAL NOT NULL, stop REAL NOT NULL, tp1 REAL NOT NULL, tp2 REAL NOT NULL, tp3 REAL NOT NULL, route TEXT NOT NULL)")
         db.execSQL("CREATE TABLE outcome (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL REFERENCES forecast(id), closed INTEGER NOT NULL, net_r REAL NOT NULL, mode TEXT NOT NULL)")
         db.execSQL("CREATE INDEX forecast_key ON forecast(asset,tf,setup,phase,side,version)")
         createTracking(db)
+        createFilter(db)
     }
     private fun createTracking(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE tracking (id TEXT PRIMARY KEY NOT NULL REFERENCES forecast(id), published INTEGER NOT NULL, status TEXT NOT NULL, entered INTEGER, actual_entry REAL, hits INTEGER NOT NULL, ended INTEGER, exit REAL, net_r REAL)")
         db.execSQL("CREATE INDEX tracking_status ON tracking(status)")
     }
+    private fun createFilter(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE filter_policy (id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL, watch INTEGER NOT NULL, losses INTEGER NOT NULL, block_ms INTEGER NOT NULL, wins INTEGER NOT NULL, restore INTEGER NOT NULL)")
+        db.execSQL("CREATE TABLE filter_control (key TEXT PRIMARY KEY NOT NULL, reset_count INTEGER NOT NULL, disabled INTEGER NOT NULL)")
+    }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        require(oldVersion == 1 && newVersion == 2); createTracking(db)
+        require(oldVersion in 1..2 && newVersion == 3); if(oldVersion == 1) createTracking(db); createFilter(db)
     }
     @Synchronized override fun <T> transaction(block: LedgerTransaction.() -> T): T {
         val db = writableDatabase
@@ -32,7 +37,7 @@ class SqlLedger(context: Context) : SQLiteOpenHelper(context.applicationContext,
         val db=writableDatabase; db.beginTransaction()
         try { val value=Tx(db).block(); db.setTransactionSuccessful(); return value } finally { db.endTransaction() }
     }
-    private class Tx(private val db: SQLiteDatabase) : TrackingTransaction {
+    private class Tx(private val db: SQLiteDatabase) : TrackingTransaction, FilterPolicyTransaction {
         private fun Cursor.s(name: String) = getString(getColumnIndexOrThrow(name))
         private fun Cursor.l(name: String) = getLong(getColumnIndexOrThrow(name))
         private fun Cursor.d(name: String) = getDouble(getColumnIndexOrThrow(name))
@@ -70,6 +75,27 @@ class SqlLedger(context: Context) : SQLiteOpenHelper(context.applicationContext,
                 put("entered",f.enteredAt); put("actual_entry",f.entry); put("ended",f.endedAt); put("exit",f.exit); put("net_r",f.netR)
             }
             if(db.update("tracking",v,"id=?",arrayOf(f.candidate.id))==0) db.insertOrThrow("tracking",null,v)
+        }
+        private fun keyString(k: SignalKey) = org.json.JSONArray(listOf(k.asset,k.timeframeMs,k.setup.name,k.phase.name,k.side.name,k.version)).toString()
+        override fun filterPolicy(): FilterPolicy = db.rawQuery("SELECT * FROM filter_policy WHERE id=1",null).use { c ->
+            if (!c.moveToFirst()) FilterPolicy() else FilterPolicy(FilterConfig(c.l("watch").toInt(),c.l("losses").toInt(),c.l("block_ms"),c.l("wins").toInt(),c.l("restore")!=0L),c.l("enabled")!=0L)
+        }
+        override fun saveFilterPolicy(value: FilterPolicy) {
+            val c=value.config
+            check(db.insertWithOnConflict("filter_policy",null,ContentValues().apply {
+                put("id",1); put("enabled",if(value.enabled) 1 else 0); put("watch",c.watchLosses); put("losses",c.blockLosses); put("block_ms",c.minBlockMs); put("wins",c.restoreWins); put("restore",if(c.autoRestore) 1 else 0)
+            },SQLiteDatabase.CONFLICT_REPLACE)!=-1L)
+        }
+        override fun filterControl(key: SignalKey): FilterControl = db.rawQuery("SELECT * FROM filter_control WHERE key=?",arrayOf(keyString(key))).use { c ->
+            if(!c.moveToFirst()) FilterControl() else FilterControl(c.l("reset_count").toInt(),c.l("disabled")!=0L)
+        }
+        override fun saveFilterControl(key: SignalKey,value: FilterControl) {
+            check(db.insertWithOnConflict("filter_control",null,ContentValues().apply {
+                put("key",keyString(key)); put("reset_count",value.resetCount); put("disabled",if(value.disabled) 1 else 0)
+            },SQLiteDatabase.CONFLICT_REPLACE)!=-1L)
+        }
+        override fun filterKeys(): List<SignalKey> = db.rawQuery("SELECT DISTINCT asset,tf,setup,phase,side,version FROM forecast ORDER BY asset,tf,setup,phase,side,version",null).use { c ->
+            buildList { while(c.moveToNext()) add(SignalKey(c.s("asset"),c.l("tf"),Setup.valueOf(c.s("setup")),Phase.valueOf(c.s("phase")),Side.valueOf(c.s("side")),c.s("version"))) }
         }
         private fun count(sql: String): Int = db.rawQuery(sql,null).use { it.moveToFirst(); it.getInt(0) }
         override fun summary() = LedgerSummary(count("SELECT COUNT(*) FROM forecast WHERE route='WORKING'"),count("SELECT COUNT(*) FROM forecast WHERE route='SHADOW'"),count("SELECT COUNT(*) FROM outcome"))
