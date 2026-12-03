@@ -23,3 +23,7 @@ PASS: automatic recovery across coordinator restart
 PASS: manual isolation, reset without history deletion
 PASS: global bypass, manual override, immutable existing route
 PASS: four-of-five rule with net loss
+PASS: virtual entry, fee, deduplication, shadow and overlap exclusion
+PASS: partial targets, exact remaining amount and duplicate settlement
+PASS: short partial exit and observed stop
+PASS: disabled entries, no retroactive fill and gap locks account

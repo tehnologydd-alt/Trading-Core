@@ -53,11 +53,11 @@ interface TrackingLedger : ForecastLedger {
     fun <T> trackingTransaction(block: TrackingTransaction.() -> T): T
 }
 /** Single feed writer; transition and eligible outcome committed together. No SQL on unchanged ticks. */
-class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle: ForecastLifecycle = ForecastLifecycle(), filter: SignalFilter = SignalFilter()) {
+class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle: ForecastLifecycle = ForecastLifecycle(), filter: SignalFilter = SignalFilter(), private val paper: PaperEngine = PaperEngine()) {
     private val coordinator=ForecastCoordinator(ledger,filter)
     private val active=linkedMapOf<String,TrackedForecast>()
     @Synchronized fun gap(now: Long) {
-        ledger.trackingTransaction { openTracked().forEach { saveTracked(lifecycle.gap(it,now)) } }
+        ledger.trackingTransaction { openTracked().forEach { val next=lifecycle.gap(it,now); saveTracked(next); (this as? PaperTransaction)?.let { tx -> paper.transition(tx,next) } } }
         active.clear()
     }
     @Synchronized fun publish(c: Candidate, now: Long): TrackedForecast? {
@@ -76,6 +76,7 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
         ledger.trackingTransaction {
             changed.forEach { f ->
                 saveTracked(f)
+                (this as? PaperTransaction)?.let { paper.transition(it,f,active[f.candidate.id]?.status==ForecastStatus.WAITING) }
                 if(f.netR!=null) coordinator.settleIn(this,f.candidate.id,checkNotNull(f.endedAt),f.netR)
             }
         }

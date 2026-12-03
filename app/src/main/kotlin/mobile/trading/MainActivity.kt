@@ -31,26 +31,28 @@ class MainActivity : ComponentActivity() {
         val filters = FilterManager(ledger)
         val feed = BinanceFeed(tracker)
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { feed.run("BTCUSDT") } }
-        setContent { MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF83B9FF), background = Color(0xFF10151F), surface = Color(0xFF1A2230))) { TradingShell(coordinator, feed, tracker, filters) } }
+        setContent { MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF83B9FF), background = Color(0xFF10151F), surface = Color(0xFF1A2230))) { TradingShell(coordinator, feed, tracker, filters, PaperManager(ledger)) } }
     }
     override fun onDestroy() { val job = lifecycleScope.coroutineContext[kotlinx.coroutines.Job]; job?.invokeOnCompletion { ledger.close() }; super.onDestroy() }
 }
 private enum class Screen(val title: String, val symbol: String) {
     OVERVIEW("Обзор", "▦"), FORECASTS("Прогнозы", "◎"), TRADING("Торговля", "↕"), HISTORY("История", "≡")
 }
-@Composable private fun TradingShell(coordinator: ForecastCoordinator, feed: BinanceFeed, tracker: ForecastTracker, filters: FilterManager) {
+@Composable private fun TradingShell(coordinator: ForecastCoordinator, feed: BinanceFeed, tracker: ForecastTracker, filters: FilterManager, paper: PaperManager) {
     val market by feed.status.collectAsState()
     var tab by rememberSaveable { mutableStateOf(Screen.OVERVIEW.name) }
     var settings by rememberSaveable { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
     var summary by remember { mutableStateOf<LedgerSummary?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var account by remember { mutableStateOf<Triple<PaperAccount,List<PaperPosition>,Boolean>?>(null) }
+    val scope=rememberCoroutineScope()
     var records by remember { mutableStateOf<List<TrackedForecast>>(emptyList()) }
     LaunchedEffect(refresh) {
         while(true) {
             try {
-                val snapshot=withContext(Dispatchers.IO) { coordinator.summary() to tracker.list() }
-                summary=snapshot.first; records=snapshot.second; error=null
+                val snapshot=withContext(Dispatchers.IO) { Triple(coordinator.summary(),tracker.list(),paper.snapshot()) }
+                summary=snapshot.first; records=snapshot.second; account=snapshot.third; error=null
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) { error = "Не удалось прочитать локальную базу: ${e.javaClass.simpleName}" }
             kotlinx.coroutines.delay(2000)
@@ -70,8 +72,8 @@ private enum class Screen(val title: String, val symbol: String) {
             if (error != null) { InfoCard("Хранилище", error!!); OutlinedButton(onClick = { refresh++ }) { Text("Повторить") } }
             if (settings) {
                 FilterPanel(filters)
-                InfoCard("Режимы", "Виртуальный — основа проекта. Демо и Live недоступны. Подключений и торговых ключей нет.")
-                InfoCard("О программе", "Версия 0.5.0 · Android 8+ · Математическое ядро без ИИ и самообучения.")
+                InfoCard("Режимы", "Виртуальный — локальная симуляция. Демо и Live недоступны. Подключений и торговых ключей нет.")
+                InfoCard("О программе", "Версия 0.6.0 · Android 8+ · Математическое ядро без ИИ и самообучения.")
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
                     InfoCard("Binance Futures · ${market.symbol}", market.message)
@@ -90,8 +92,18 @@ private enum class Screen(val title: String, val symbol: String) {
                     InfoCard("Фильтрация", "Контрольные сигналы не публикуются в рабочем потоке.")
                 }
                 Screen.TRADING -> {
-                    InfoCard("Виртуальная торговля", "Исполнение ещё не реализовано. Сделки не отправляются.")
-                    TradingMode.entries.forEach { mode -> InfoCard(mode.name, if(ModePolicy.available(mode)) "Запланированный локальный режим" else "Недоступен") }
+                    InfoCard("Виртуальная торговля", "Модельный счёт USDT; биржевые ордера не отправляются.")
+                    account?.let { (a,positions,enabled) ->
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+                            Text("Открывать виртуальные позиции")
+                            Switch(checked=enabled,onCheckedChange={ value -> scope.launch { try { withContext(Dispatchers.IO) { paper.setEnabled(value) }; refresh++ } catch(e:kotlinx.coroutines.CancellationException) { throw e } catch(e:Exception) { error=e.message ?: "Ошибка сохранения" } } })
+                        }
+                        InfoCard("Баланс USDT", "${price(a.balance)} · доступно ${price(a.available)} · резерв ${price(a.reserved)}")
+                        InfoCard("Позиции", "Открыто ${a.open} · завершено ${a.closed} · непроверено ${a.uncertain} · комиссии ${price(a.fees)}")
+                        if(a.uncertain>0) InfoCard("Разрыв данных", "Новые виртуальные входы заблокированы. Остаток зарезервирован; автоматическое разрешение разрыва ещё не реализовано.")
+                        positions.forEach { p -> InfoCard("${p.asset} · ${p.side} · ${p.status}", "Вход ${price(p.entry)} · остаток ${price(p.remaining)} · TP ${p.hits}/3 · реализовано ${price(p.realized)} USDT") }
+                    }
+                    InfoCard("DEMO / LIVE", "Недоступны; ключи и отправка ордеров не реализованы.")
                 }
                 Screen.HISTORY -> {
                     val closed=records.filterNot { it.open }
