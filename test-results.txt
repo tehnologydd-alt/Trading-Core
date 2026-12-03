@@ -1,0 +1,15 @@
+PASS watch, block, separate key, duplicate
+PASS four losses in five and positive sum exception
+PASS cooldown and shadow recovery
+PASS old live positions do not restore gate; manual reset
+PASS range breakout, flow direction, stale flow, candle gap
+PASS insufficient data and flat flow
+PASS normalized book and executed trades; empty flow rejected
+7 test groups passed
+PASS: blocking and journal routing
+PASS: reconstruction and forecast deduplication
+PASS: settlement deduplication and conflicting result rejection
+PASS: independent signal key
+PASS: shadow recovery and working route
+PASS: invalid settlement and execution mode guard
+PASS live market: snapshot, bridge, delta, deletion, gap, stale data, trade window, aggressor, sequence

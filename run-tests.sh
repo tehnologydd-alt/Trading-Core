@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+jar=$(mktemp --suffix=.jar)
+trap 'rm -f "$jar"' EXIT
+kotlinc core/src/main/kotlin/core/*.kt core/src/test/kotlin/core/*.kt -include-runtime -d "$jar"
+java -cp "$jar" core.CoreTestKt
+java -cp "$jar" core.ArchitectureTestKt
+java -cp "$jar" core.LiveMarketTestKt

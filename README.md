@@ -1,0 +1,30 @@
+# Trading Core Android — этап 2, версия 0.2.0
+
+Отдельный проект, APEX и ORBIT не изменены. Математические формулы из этапа 1 сохранены (`STAGE1.md`). Нет ИИ, самообучения, исследовательской лаборатории, искусственных прогнозов или сетевого подключения.
+
+## Состав
+- `core`: Kotlin/JVM, исходное математическое ядро, фильтр, интерфейс транзакционного журнала, координатор регистрации и закрытия прогнозов.
+- `app`: Kotlin/Jetpack Compose, 4 экрана и настройки, SQLiteOpenHelper с транзакциями, внешним ключом и уникальными идентификаторами. Состояние фильтра восстанавливается из журнала закрытий; маршрут фиксируется при регистрации прогноза. Состояния не подменяются при повторном закрытии. База не содержит фиктивных записей.
+- `.github/workflows/android.yml`: сборка debug APK и lint, публикация artifact. Workflow подготовлен, но не запускался.
+
+## Проверка
+`bash run-tests.sh` запускает 7 исходных и 6 новых групп тестов через Kotlin CLI и JDK. Результат в `test-results.txt`. Новые тесты используют in-memory реализацию журнала, включая создание нового координатора с тем же журналом; это не тест реального SQLite или перезапуска Android. Проверка Android UI, manifest, SQLite на устройстве и сборка APK остаются открытыми.
+
+## Сборка на ПК
+Установить JDK 17, Android SDK Platform 35, Android Build Tools и Gradle 8.9. Открыть корень проекта в Android Studio; при необходимости указать SDK через local.properties. Из корня выполнить `gradle :app:assembleDebug :app:lintDebug`. APK при успешной сборке: `app/build/outputs/apk/debug/app-debug.apk`. Gradle wrapper не включен; можно создать командой `gradle wrapper --gradle-version 8.9` в установленном Gradle. Для CI скопировать весь проект, включая скрытую папку `.github`, в отдельный репозиторий. Исходники не загружены в GitHub, APK не создан.
+
+Версии: AGP 8.7.2, Gradle 8.9, Kotlin 2.1.21, Compose BOM 2024.10.01, minSdk 26, target/compile SDK 35. Зафиксированы для воспроизводимости, не заявлены как новейшие. Ссылки: https://developer.android.com/build/releases/agp-8-7-0-release-notes и https://kotlinlang.org/docs/gradle-configure-project.html.
+
+## Ограничения и следующие задачи
+- Нет Android SDK/Gradle в проверочной среде. Android-код написан, но не скомпилирован. Не считать эту версию готовым приложением.
+- UI — функциональный каркас навигации и чтения агрегированных счетчиков, не окончательный дизайн. Настройки фильтра отображаются, но пока не редактируются. Ручной сброс фильтра из этапа 1 еще не интегрирован в SQLite. Пороговые настройки фиксированы.
+- Журнал использует воспроизведение всех результатов по ключу; перед масштабированием нужен атомарный checkpoint с сохранением уникальности исходных событий. События закрытия по ключу должны поступать по времени; поздние события требуют обработки в будущем адаптере исполнения. Идентичность прогноза и результата проверяется; идентификатор следует расширить для нескольких бирж при интеграции.
+- Нет подключения к бирже, реальных данных, генерации рабочего потока, контроля TP/SL и виртуального исполнения. Демо/Live не реализованы; ключи не хранятся. Нет фонового сервиса или резервного копирования.
+- Следующий этап: Binance USD-M futures public REST/WS, локальная синхронизация стакана, агрессивные сделки, закрытые свечи, контроль свежести и разрывов, ограничение памяти. Подключить реальные данные к математическому ядру без изменения формул.
+
+## v0.3.0 — live public feed (stage 3)
+- Binance USD-M only, BTCUSDT / M1 initially, foreground only. Separate public depth and market aggregate trade/kline routes. No private endpoints or API keys.
+- REST snapshot buffered against diff depth; U/u bridge and pu continuity; invalid/crossed book or stream failure reconnects. Top 20 levels on each side, notional-weighted; 30-second rolling aggressive trade window, 5-second freshness and 2-second cross-stream skew.
+- REST candle history and closed WebSocket candles; candidates are evaluated but not yet published/settled (stage 4).
+- JVM tests via `bash run-tests.sh`; Android build/runtime and public network not verified locally. No real/demo trading, no background operation yet.
+- Official docs: https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/websocket-market-streams/Connect and https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/websocket-market-streams/How-to-manage-a-local-order-book-correctly
