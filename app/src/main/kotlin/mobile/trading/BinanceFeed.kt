@@ -17,6 +17,19 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
     private val client=OkHttpClient.Builder().connectTimeout(10,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS).pingInterval(20,TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build()
     private val mutable=MutableStateFlow(FeedStatus(environment=environment)); val status=mutable.asStateFlow()
     private fun rest(path: String): String = client.newCall(Request.Builder().url(environment.host+path).build()).execute().use { r -> check(r.isSuccessful) { "HTTP ${r.code}" }; checkNotNull(r.body).string() }
+
+    private fun symbolRules(symbol:String):VirtualSymbolRules{
+        val rows=JSONObject(rest("/fapi/v1/exchangeInfo")).getJSONArray("symbols")
+        val s=(0 until rows.length()).map{rows.getJSONObject(it)}.single{it.getString("symbol")==symbol}
+        check(s.getString("status")=="TRADING"&&s.getString("contractType")=="PERPETUAL"&&s.getString("quoteAsset")=="USDT")
+        val f=s.getJSONArray("filters")
+        val by=(0 until f.length()).map{f.getJSONObject(it)}.associateBy{it.getString("filterType")}
+        fun d(type:String,key:String)=checkNotNull(by[type]).getString(key).toBigDecimal()
+        return VirtualSymbolRules(d("PRICE_FILTER","tickSize"),d("PRICE_FILTER","minPrice"),d("PRICE_FILTER","maxPrice"),
+            d("LOT_SIZE","stepSize"),d("LOT_SIZE","minQty"),d("LOT_SIZE","maxQty"),
+            d("MARKET_LOT_SIZE","stepSize"),d("MARKET_LOT_SIZE","minQty"),d("MARKET_LOT_SIZE","maxQty"),
+            d("MIN_NOTIONAL","notional"))
+    }
     private fun levels(a: JSONArray)=List(a.length()) { i -> a.getJSONArray(i).let { Level(it.getDouble(0),it.getDouble(1)) } }
     suspend fun run(symbol: String) = withContext(Dispatchers.IO) {
         require(symbol.matches(Regex("[A-Z0-9]{1,20}USDT")))
@@ -35,6 +48,8 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
         val server=JSONObject(rest("/fapi/v1/time")).getLong("serverTime")
         val clock=ExchangeClock.sample(server,before,SystemClock.elapsedRealtime())
         fun now()=clock.now(SystemClock.elapsedRealtime())
+        // Refresh public symbol filters at each session start. No new virtual order without them.
+        val rules=if(environment==AccountEnvironment.LIVE)try{symbolRules(symbol)}catch(_:Exception){null}else null
         val inbox=Channel<String>(4096)
         val lower=symbol.lowercase(java.util.Locale.ROOT)
         fun connect(url: String)=client.newWebSocket(Request.Builder().url(url).build(),object: WebSocketListener() {
@@ -62,7 +77,7 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
                         val previous=trades.latest()
                         if(previous!=null && tick.id>previous.id+1) error("TRADE_SEQUENCE_GAP")
                         trades.add(tick)
-                        if((previous==null || tick.id>previous.id) && now()-tick.time in 0..5000) tracker.onTrade(symbol,tick,book.snapshot(now()),now())
+                        if((previous==null || tick.id>previous.id) && now()-tick.time in 0..5000) tracker.onTrade(symbol,tick,if(environment==AccountEnvironment.LIVE&&rules==null)null else book.snapshot(now()),now(),rules)
                     }
                     "kline" -> { val k=e.getJSONObject("k"); if(k.getBoolean("x")) { val t=k.getLong("T"); bars[t]=Candle(t,k.getDouble("o"),k.getDouble("h"),k.getDouble("l"),k.getDouble("c")); while(bars.size>120) bars.remove(bars.firstKey()) } }
                 }
@@ -82,8 +97,11 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
                     val flow=if(b!=null && t!=null && latest!=null && kotlin.math.abs(book.time-latest.time)<=2000) OrderFlow.calculate(minOf(book.time,latest.time),b.first,b.second,t.first,t.second) else null
                     if(!recovered && flow!=null && latest!=null && now-latest.time in 0..2000) { recovered=tracker.recoverPaper(symbol,latest) }
                     val analysis=core.analyze(symbol,60_000,bars.values.toList(),flow,now)
-                    analysis.candidates.forEach { tracker.publish(it.copy(id=if(environment==AccountEnvironment.LIVE)BookExecution.PREFIX+it.id else environment.forecastId(it.id)),now) }
-                    mutable.value=FeedStatus(if(flow!=null) "Синхронизирован" else if(latest==null) "Нет потока сделок" else if(b==null) "Стакан не готов" else if(t==null) "Прогрев 30 секунд или устаревшие сделки" else "Потоки не согласованы",symbol,latest?.takeIf { now-it.time in 0..5000 }?.price,flow,bars.size,analysis.state.phase,analysis.reason,bars.values.toList().takeLast(60),latest?.let{now-it.time},book.time.takeIf{it>0}?.let{now-it},reconnects,lastError,SystemClock.elapsedRealtime(),environment,snapshot)
+                    analysis.candidates.forEach { c ->
+                        if(environment==AccountEnvironment.LIVE){rules?.normalize(c)?.let{tracker.publish(it.copy(id=BookExecution.PREFIX+c.id),now)}}
+                        else tracker.publish(c.copy(id=environment.forecastId(c.id)),now)
+                    }
+                    mutable.value=FeedStatus(if(flow!=null) "Синхронизирован" else if(latest==null) "Нет потока сделок" else if(b==null) "Стакан не готов" else if(t==null) "Прогрев 30 секунд или устаревшие сделки" else "Потоки не согласованы",symbol,latest?.takeIf { now-it.time in 0..5000 }?.price,flow,bars.size,analysis.state.phase,if(environment==AccountEnvironment.LIVE&&rules==null)"Нет торговых фильтров Binance · новые входы заблокированы" else analysis.reason,bars.values.toList().takeLast(60),latest?.let{now-it.time},book.time.takeIf{it>0}?.let{now-it},reconnects,lastError,SystemClock.elapsedRealtime(),environment,snapshot)
                     lastUi=now
                 }
             }

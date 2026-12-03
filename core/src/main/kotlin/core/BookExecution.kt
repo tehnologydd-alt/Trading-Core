@@ -10,19 +10,24 @@ object BookExecution {
     data class Fill(val qty:Double,val average:Double)
     fun fresh(book:BookSnapshot,now:Long)=now-book.time in 0..1000
     fun sweep(levels:List<Level>,quantity:Double,limit:Double?=null,buy:Boolean):Fill?{
+        val f=sweepPartial(levels,quantity,limit,buy)?:return null
+        return if(f.qty>=quantity*(1-1e-10))f.copy(qty=quantity)else null
+    }
+    fun sweepPartial(levels:List<Level>,quantity:Double,limit:Double?=null,buy:Boolean):Fill?{
         if(!quantity.isFinite()||quantity<=0)return null
         var left=quantity;var cost=0.0
         for(l in levels){
             if(limit!=null&&(if(buy)l.price>limit else l.price<limit))break
             val take=minOf(left,l.quantity)
             left-=take;cost+=take*l.price
-            if(left<=quantity*1e-10)return Fill(quantity,cost/(quantity-left))
+            if(left<=quantity*1e-10)break
         }
-        return null // never invent liquidity beyond observed depth
+        val done=quantity-left
+        return if(done>0&&cost.isFinite())Fill(done,cost/done)else null
     }
     fun exitQuote(p:PaperPosition,book:BookSnapshot):Double?=
         sweep(if(p.side==Side.LONG)book.bids else book.asks,p.remaining,buy=p.side==Side.SHORT)?.average
-    fun open(tx:PaperTransaction,f:TrackedForecast,book:BookSnapshot,now:Long,fee:Double,defaultNotional:Double){
+    fun open(tx:PaperTransaction,f:TrackedForecast,book:BookSnapshot,now:Long,fee:Double,defaultNotional:Double,rules:VirtualSymbolRules?=null){
         val c=f.candidate
         if(!fresh(book,now)||f.status!=ForecastStatus.ACTIVE||f.stored.route!=OutcomeMode.WORKING||!tx.paperEnabled()||tx.paperPosition(c.id)!=null)return
         val time=f.enteredAt?:return
@@ -41,9 +46,15 @@ object BookExecution {
         if(policy!=null&&(account.open>=policy.maxPositions||priorNet<=-policy.dailyLoss))return
         val wanted=if(policy==null)defaultNotional/entry else minOf(policy.maxNotional*leverage/entry,account.balance*policy.riskPercent/100/risk,account.available/(entry*(1.0/leverage+fee)))
         // Conservative partial IOC at the best level only; unfilled remainder is canceled.
-        val qty=minOf(wanted,level.quantity)
+        val capped=minOf(wanted,level.quantity)
+        val qty=if(rules!=null)rules.quantity(capped,entry,c.targets)?:return else capped
         if(!qty.isFinite()||qty<=0||account.available+1e-9<qty*entry*(1.0/leverage+fee))return
         tx.savePaperPosition(PaperPosition(c.id,c.key.asset,c.key.side,time,entry,qty,fee,breakEven=true,leverage=leverage))
+    }
+    fun trancheFilled(p:PaperPosition,i:Int):Double{
+        if(i<p.hits)return p.quantity/3
+        if(i>p.hits||p.status!=PaperStatus.OPEN)return 0.0
+        return (p.quantity-p.remaining-i*p.quantity/3).coerceIn(0.0,p.quantity/3)
     }
     fun advance(p:PaperPosition,c:Candidate,book:BookSnapshot,now:Long):PaperPosition{
         if(p.status==PaperStatus.CLOSED||!fresh(book,now)||book.time<=p.openedAt||book.time<(p.endedAt?:0L))return p
@@ -56,21 +67,26 @@ object BookExecution {
         val stopCrossed=ProtectionPolicy.stopReached(long,quote,stop)
         if(pending||liquidation||stopCrossed){
             val reason=if(pending)p.closeReason?:"GAP_RECOVERY" else if(liquidation)"MODEL_LIQUIDATION" else if(p.hits>=2)"TRAIL_TP1" else if(p.hits==1)"BREAK_EVEN" else "STOP"
-            val f=sweep(levels,p.remaining,buy=!long)
+            val f=sweepPartial(levels,p.remaining,buy=!long)
             if(f==null)return if(pending)p else p.copy(status=PaperStatus.UNVERIFIED,endedAt=book.time,closeReason=reason)
             val fee=f.average*f.qty*p.feeRate
             val pnl=(if(long)1 else -1)*(f.average-p.entry)*f.qty-fee
-            return p.copy(status=PaperStatus.CLOSED,remaining=0.0,realized=p.realized+pnl,fees=p.fees+fee,endedAt=book.time,exit=f.average,closeReason=if(pending)"BOOK_RECOVERY_"+reason else reason)
+            val left=(p.remaining-f.qty).coerceAtLeast(0.0)
+            val complete=left<=p.quantity*1e-10
+            return p.copy(status=if(complete)PaperStatus.CLOSED else PaperStatus.UNVERIFIED,remaining=if(complete)0.0 else left,realized=p.realized+pnl,fees=p.fees+fee,endedAt=book.time,exit=if(complete)f.average else null,closeReason=if(complete&&pending)"BOOK_RECOVERY_"+reason else reason)
         }
-        // Fill whole target tranches only when the displayed book supports that amount at the limit.
+        // Fill up to visible depth. Persist the residual tranche through remaining quantity.
         // Consume liquidity within this snapshot across multiple targets; no reuse.
         var next=p
         var depth=levels.toList()
         for(i in p.hits until 3){
             val target=c.targets[i]
             if(if(long)quote<target else quote>target)break
-            val qty=if(i==2)next.remaining else minOf(next.remaining,p.quantity/3)
-            if(qty<=0||sweep(depth,qty,target,buy=!long)==null)break
+            val due=if(i==2)next.remaining else (next.remaining-p.quantity*(2-i)/3).coerceIn(0.0,next.remaining)
+            if(due<=0)break
+            val fill=sweepPartial(depth,due,target,buy=!long)?:break
+            val qty=fill.qty
+            val complete=due-qty<=p.quantity*1e-10
             var used=qty
             depth=depth.mapNotNull{l->
                 val take=if(used>0)minOf(used,l.quantity)else 0.0
@@ -79,8 +95,10 @@ object BookExecution {
             }
             val fee=qty*target*p.feeRate
             val pnl=(if(long)1 else -1)*(target-p.entry)*qty-fee
-            next=next.copy(hits=i+1,remaining=if(i==2)0.0 else (next.remaining-qty).coerceAtLeast(0.0),realized=next.realized+pnl,fees=next.fees+fee,
-                status=if(i==2)PaperStatus.CLOSED else PaperStatus.OPEN,endedAt=if(i==2)book.time else null,exit=if(i==2)target else null,closeReason=if(i==2)"TARGETS" else null)
+            val closed=i==2&&complete
+            next=next.copy(hits=if(complete)i+1 else i,remaining=if(closed)0.0 else (next.remaining-qty).coerceAtLeast(0.0),realized=next.realized+pnl,fees=next.fees+fee,
+                status=if(closed)PaperStatus.CLOSED else PaperStatus.OPEN,endedAt=if(closed)book.time else null,exit=if(closed)target else null,closeReason=if(closed)"TARGETS" else null)
+            if(!complete)break
         }
         return next
     }

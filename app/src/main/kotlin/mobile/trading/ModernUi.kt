@@ -153,7 +153,7 @@ private fun moneyText(value:Double):String=String.format(java.util.Locale.US,"%.
     Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
-                Column(Modifier.weight(1f)){Text(p.asset,style=MaterialTheme.typography.titleLarge);Text(if(p.status==PaperStatus.UNVERIFIED)"Разрыв данных" else "Открыта · Virtual",style=MaterialTheme.typography.labelMedium,color=if(p.status==PaperStatus.UNVERIFIED)Amber else Positive)}
+                Column(Modifier.weight(1f)){Text(p.asset,style=MaterialTheme.typography.titleLarge);Text(if(p.status==PaperStatus.UNVERIFIED)"Остаток требует исполнения / сверки" else "Открыта · Virtual",style=MaterialTheme.typography.labelMedium,color=if(p.status==PaperStatus.UNVERIFIED)Amber else Positive)}
                 StatusPill(p.side.name,if(p.side==Side.LONG)Positive else Negative)
             }
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
@@ -182,7 +182,8 @@ private fun moneyText(value:Double):String=String.format(java.util.Locale.US,"%.
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
                         Text("TP${i+1}",color=if(p.hits>i)Positive else MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(price(tp)+" USDT")
-                        Text(if(p.hits>i)"Выполнен" else "Ожидает",style=MaterialTheme.typography.labelSmall,color=if(p.hits>i)Positive else MaterialTheme.colorScheme.onSurfaceVariant)
+                        val partial=if(BookExecution.usesBook(p.id))BookExecution.trancheFilled(p,i)else 0.0
+                        Text(if(p.hits>i)"Выполнен" else if(partial>p.quantity*1e-10)"Частично "+quantityText(partial)+" / "+quantityText(p.quantity/3) else "Ожидает",style=MaterialTheme.typography.labelSmall,color=if(p.hits>i)Positive else if(partial>p.quantity*1e-10)Amber else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 activeStop?.let{Text("SL: ${price(it)} USDT",color=Negative,style=MaterialTheme.typography.titleSmall)}

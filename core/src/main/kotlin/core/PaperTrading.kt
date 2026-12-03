@@ -32,7 +32,7 @@ interface RiskTransaction : PaperTransaction {
 }
 class PaperEngine(private val notional: Double = 100.0, private val feeRate: Double = 0.0005) {
     init { require(notional.isFinite() && notional>0 && feeRate.isFinite() && feeRate in 0.0..0.01) }
-    fun openFromBook(tx:PaperTransaction,f:TrackedForecast,book:BookSnapshot,now:Long)=BookExecution.open(tx,f,book,now,feeRate,notional)
+    fun openFromBook(tx:PaperTransaction,f:TrackedForecast,book:BookSnapshot,now:Long,rules:VirtualSymbolRules?=null)=BookExecution.open(tx,f,book,now,feeRate,notional,rules)
     fun transition(tx: PaperTransaction, f: TrackedForecast, allowOpen: Boolean = false) {
         val c=f.candidate
         if(BookExecution.usesBook(c.id))return

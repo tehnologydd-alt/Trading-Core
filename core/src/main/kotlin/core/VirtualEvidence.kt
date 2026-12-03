@@ -18,7 +18,7 @@ object VirtualEvidence {
         if(!risk.isFinite()||risk<=0||!p.realized.isFinite())return null
         return Outcome(p.id,time,p.realized/risk,stored.route)
     }
-    fun openShadow(tx:VirtualEvidenceTransaction,f:TrackedForecast,book:BookSnapshot,now:Long,paper:PaperEngine){
+    fun openShadow(tx:VirtualEvidenceTransaction,f:TrackedForecast,book:BookSnapshot,now:Long,paper:PaperEngine,rules:VirtualSymbolRules?=null){
         if(f.stored.route!=OutcomeMode.SHADOW||!tx.paperEnabled()||tx.shadowPosition(f.candidate.id)!=null)return
         val active=tx.shadowPositions()
         if(active.size>=24)return
@@ -34,6 +34,6 @@ object VirtualEvidence {
             override fun paperAssetBusy(asset:String)=false
             override fun closedNetSince(time:Long)=0.0
         }
-        paper.openFromBook(isolated,f.copy(stored=f.stored.copy(route=OutcomeMode.WORKING)),book,now)
+        paper.openFromBook(isolated,f.copy(stored=f.stored.copy(route=OutcomeMode.WORKING)),book,now,rules)
     }
 }

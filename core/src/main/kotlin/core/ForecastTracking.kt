@@ -92,7 +92,7 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
         if(f!=null) active[c.id]=f
         return f
     }
-    @Synchronized fun onTrade(asset: String,t: MarketTrade,book:BookSnapshot?=null,now:Long=t.time) {
+    @Synchronized fun onTrade(asset: String,t: MarketTrade,book:BookSnapshot?=null,now:Long=t.time,rules:VirtualSymbolRules?=null) {
         val changed=active.values.filter { it.candidate.key.asset==asset }.map { it to lifecycle.tick(it,t) }.filter { it.first!=it.second }.map { it.second }
         val protective=active.values.filter { f ->
             if(f.candidate.key.asset!=asset||f.status!=ForecastStatus.ACTIVE)false
@@ -113,8 +113,8 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
                     val opening=active[f.candidate.id]?.status==ForecastStatus.WAITING
                     if(BookExecution.usesBook(f.candidate.id)){
                         if(opening&&book!=null){
-                            if(f.stored.route==OutcomeMode.SHADOW&&tx is VirtualEvidenceTransaction)VirtualEvidence.openShadow(tx,f,book,now,paper)
-                            else paper.openFromBook(tx,f,book,now)
+                            if(f.stored.route==OutcomeMode.SHADOW&&tx is VirtualEvidenceTransaction)VirtualEvidence.openShadow(tx,f,book,now,paper,rules)
+                            else paper.openFromBook(tx,f,book,now,rules)
                         }
                     }else paper.transition(tx,f,opening)
                 }
