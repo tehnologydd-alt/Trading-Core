@@ -47,14 +47,17 @@ object BookExecution {
         val wanted=if(policy==null)defaultNotional/entry else minOf(policy.maxNotional*leverage/entry,account.balance*policy.riskPercent/100/risk,account.available/(entry*(1.0/leverage+fee)))
         // Conservative partial IOC at the best level only; unfilled remainder is canceled.
         val capped=minOf(wanted,level.quantity)
-        val qty=if(rules!=null)rules.quantity(capped,entry,c.targets)?:return else capped
+        val plan=if(rules!=null)rules.allocation(capped,entry,c.targets)?:return else null
+        val qty=plan?.sum()?:capped
         if(!qty.isFinite()||qty<=0||account.available+1e-9<qty*entry*(1.0/leverage+fee))return
-        tx.savePaperPosition(PaperPosition(c.id,c.key.asset,c.key.side,time,entry,qty,fee,breakEven=true,leverage=leverage))
+        tx.savePaperPosition(PaperPosition(c.id,c.key.asset,c.key.side,time,entry,qty,fee,breakEven=true,leverage=leverage,targetPlan=plan))
     }
     fun trancheFilled(p:PaperPosition,i:Int):Double{
-        if(i<p.hits)return p.quantity/3
+        val planned=p.targetQuantity(i)
+        if(planned<=0)return 0.0
+        if(i<p.hits)return planned
         if(i>p.hits||p.status!=PaperStatus.OPEN)return 0.0
-        return (p.quantity-p.remaining-i*p.quantity/3).coerceIn(0.0,p.quantity/3)
+        return (p.quantity-p.remaining-(0 until i).sumOf{p.targetQuantity(it)}).coerceIn(0.0,planned)
     }
     fun advance(p:PaperPosition,c:Candidate,book:BookSnapshot,now:Long,onFill:(VirtualFill)->Unit={}):PaperPosition{
         if(p.status==PaperStatus.CLOSED||!fresh(book,now)||book.time<=p.openedAt||book.time<(p.endedAt?:0L))return p
@@ -66,7 +69,7 @@ object BookExecution {
         val pending=p.status==PaperStatus.UNVERIFIED
         val stopCrossed=ProtectionPolicy.stopReached(long,quote,stop)
         if(pending||liquidation||stopCrossed){
-            val reason=if(pending)p.closeReason?:"GAP_RECOVERY" else if(liquidation)"MODEL_LIQUIDATION" else if(p.hits>=2)"TRAIL_TP1" else if(p.hits==1)"BREAK_EVEN" else "STOP"
+            val reason=if(pending)p.closeReason?:"GAP_RECOVERY" else if(liquidation)"MODEL_LIQUIDATION" else if(p.stopStage>=2)"TRAIL_TP1" else if(p.stopStage==1)"BREAK_EVEN" else "STOP"
             val f=sweepPartial(levels,p.remaining,buy=!long)
             if(f==null)return if(pending)p else p.copy(status=PaperStatus.UNVERIFIED,endedAt=book.time,closeReason=reason)
             val fee=f.average*f.qty*p.feeRate
@@ -80,10 +83,10 @@ object BookExecution {
         // Consume liquidity within this snapshot across multiple targets; no reuse.
         var next=p
         var depth=levels.toList()
-        for(i in p.hits until 3){
+        for(i in p.hits until p.targetCount){
             val target=c.targets[i]
             if(if(long)quote<target else quote>target)break
-            val due=if(i==2)next.remaining else (next.remaining-p.quantity*(2-i)/3).coerceIn(0.0,next.remaining)
+            val due=if(i==p.targetCount-1)next.remaining else (next.remaining-(i+1 until p.targetCount).sumOf{p.targetQuantity(it)}).coerceIn(0.0,next.remaining)
             if(due<=0)break
             val fill=sweepPartial(depth,due,target,buy=!long)?:break
             val qty=fill.qty
@@ -97,10 +100,16 @@ object BookExecution {
             val fee=qty*target*p.feeRate
             val pnl=(if(long)1 else -1)*(target-p.entry)*qty-fee
             onFill(VirtualFill(book.time,"TP"+(i+1),qty,target,fee))
-            val closed=i==2&&complete
+            val closed=i==p.targetCount-1&&complete
             next=next.copy(hits=if(complete)i+1 else i,remaining=if(closed)0.0 else (next.remaining-qty).coerceAtLeast(0.0),realized=next.realized+pnl,fees=next.fees+fee,
                 status=if(closed)PaperStatus.CLOSED else PaperStatus.OPEN,endedAt=if(closed)book.time else null,exit=if(closed)target else null,closeReason=if(closed)"TARGETS" else null)
             if(!complete)break
+        }
+        // For new explicit plans protection follows the observed executable side,
+        // not the completion of an entire limit tranche. Never mark a target filled on touch.
+        if(p.targetPlan!=null&&next.status==PaperStatus.OPEN){
+            val reached=c.targets.take(2).count{if(long)quote>=it else quote<=it}
+            next=next.copy(protectionStage=maxOf(p.stopStage,reached))
         }
         return next
     }

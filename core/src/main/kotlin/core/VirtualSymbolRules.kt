@@ -33,6 +33,32 @@ data class VirtualSymbolRules(
         if(!(listOf(entry)+targets).zipWithNext().all{(a,b)->if(long)b>a else b<a})return null
         return c.copy(referencePrice=entry.toDouble(),invalidation=stop.toDouble(),targets=targets.map{it.toDouble()})
     }
+    /** Prefer the greatest feasible number of nearest targets. Use integral common-step
+     * units, meet each minimum first, then distribute remaining units evenly.
+     * Never increase the input quantity or borrow risk budget. */
+    fun allocation(wanted:Double,entry:Double,targets:List<Double>):List<Double>?{
+        if(!wanted.isFinite()||wanted<=0||!entry.isFinite()||entry<=0||targets.size!=3||targets.any{!it.isFinite()||it<=0})return null
+        val ep=BigDecimal.valueOf(entry);val tp=targets.map{BigDecimal.valueOf(it)}
+        if(!priceValid(ep)||!tp.all(::priceValid))return null
+        val step=commonStep()
+        val cap=minOf(BigDecimal.valueOf(wanted),maxQty,marketMax)
+        val units=cap.divide(step,0,RoundingMode.DOWN)
+        val total=units*step
+        if(total<maxOf(minQty,marketMin)||total*ep<minNotional)return null
+        val minimum=maxOf(minQty,marketMin).divide(step,0,RoundingMode.CEILING)
+        for(n in 3 downTo 1){
+            val need=tp.take(n).map{maxOf(minimum,minNotional.divide(it*step,0,RoundingMode.CEILING))}
+            val extra=units-need.fold(BigDecimal.ZERO){x,y->x+y}
+            if(extra.signum()<0)continue
+            val count=BigDecimal(n)
+            val share=extra.divide(count,0,RoundingMode.DOWN)
+            val remainder=extra-share*count
+            val result=need.mapIndexed{i,v->(v+share+if(BigDecimal(i)<remainder)BigDecimal.ONE else BigDecimal.ZERO)*step}
+            if(result.any{it<minQty||it>maxQty}||result.zip(tp).any{(q,price)->q*price<minNotional})continue
+            return result.map{it.toDouble()}
+        }
+        return null
+    }
     /** Keep the existing three-equal-tranche policy. Reject instead of enlarging budget
      * when three valid orders cannot be created. */
     fun quantity(wanted:Double,entry:Double,targets:List<Double>):Double?{

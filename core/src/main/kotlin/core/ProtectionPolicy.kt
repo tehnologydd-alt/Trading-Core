@@ -23,7 +23,7 @@ object ProtectionPolicy {
 }
 /** No exchange tick size applies to virtual simulation. The original stop is a hard floor of protection. */
 fun virtualProtectiveStop(p:PaperPosition,c:Candidate):Double{
-    val stage=ProtectionPolicy.stage(p.hits)
+    val stage=p.stopStage
     if(stage==0)return c.invalidation
     val long=p.side==Side.LONG
     val desired=ProtectionPolicy.desired(stage,BigDecimal.valueOf(p.entry),BigDecimal.valueOf(p.feeRate),BigDecimal.valueOf(c.targets.first()),long).toDouble()

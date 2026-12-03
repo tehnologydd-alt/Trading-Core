@@ -182,14 +182,18 @@ private fun moneyText(value:Double):String=String.format(java.util.Locale.US,"%.
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
                         Text("TP${i+1}",color=if(p.hits>i)Positive else MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(price(tp)+" USDT")
-                        val partial=if(BookExecution.usesBook(p.id))BookExecution.trancheFilled(p,i)else 0.0
-                        Text(if(p.hits>i)"Выполнен" else if(partial>p.quantity*1e-10)"Частично "+quantityText(partial)+" / "+quantityText(p.quantity/3) else "Ожидает",style=MaterialTheme.typography.labelSmall,color=if(p.hits>i)Positive else if(partial>p.quantity*1e-10)Amber else MaterialTheme.colorScheme.onSurfaceVariant)
+                        val planned=p.targetQuantity(i)
+                        val filled=if(BookExecution.usesBook(p.id))BookExecution.trancheFilled(p,i)else if(p.hits>i)planned else 0.0
+                        Column(horizontalAlignment=Alignment.End){
+                            Text(when{planned<=0->"Не выставлен";p.hits>i->"Выполнен";filled>p.quantity*1e-10->"Частично";else->"Ожидает"},style=MaterialTheme.typography.labelSmall,color=if(planned>0&&p.hits>i)Positive else if(filled>p.quantity*1e-10)Amber else MaterialTheme.colorScheme.onSurfaceVariant)
+                            if(planned>0)Text(quantityText(filled)+" / "+quantityText(planned)+" "+asset,style=MaterialTheme.typography.labelSmall)
+                        }
                     }
                 }
                 activeStop?.let{Text("SL: ${price(it)} USDT",color=Negative,style=MaterialTheme.typography.titleSmall)}
             }else Text("Уровни прогноза недоступны",color=Amber,style=MaterialTheme.typography.bodySmall)
-            TargetProgress(p.hits)
-            Text(when{p.hits>=2->"Ступенчатый SL · уровень TP1";p.hits>=1->"Ступенчатый SL · безубыток";else->"Исходный SL · после TP1 безубыток"},style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Исполнено целей: "+p.hits+" / "+p.targetCount,style=MaterialTheme.typography.labelMedium)
+            Text(when{p.stopStage>=2->"Ступенчатый SL · уровень TP1";p.stopStage>=1->"Ступенчатый SL · безубыток";else->"Исходный SL · после TP1 безубыток"},style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
             if(p.leverage>1) Text("Модельная ликвидация: ${price(modelLiquidationPrice(p.entry,p.leverage,p.side,p.feeRate))} USDT",style=MaterialTheme.typography.bodySmall,color=Amber)
         }
     }

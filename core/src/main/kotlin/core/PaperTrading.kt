@@ -6,8 +6,11 @@ data class PaperPosition(val id: String, val asset: String, val side: Side, val 
     val entry: Double, val quantity: Double, val feeRate: Double, val hits: Int = 0,
     val remaining: Double = quantity, val realized: Double = -entry*quantity*feeRate,
     val fees: Double = entry*quantity*feeRate, val status: PaperStatus = PaperStatus.OPEN,
-    val endedAt: Long? = null, val exit: Double? = null, val breakEven: Boolean = false, val closeReason: String? = null, val leverage: Int = 1) {
+    val endedAt: Long? = null, val exit: Double? = null, val breakEven: Boolean = false, val closeReason: String? = null, val leverage: Int = 1, val targetPlan:List<Double>?=null, val protectionStage:Int=0) {
     val margin get() = entry*remaining/leverage
+    val targetCount get()=targetPlan?.size?:3
+    val stopStage get()=maxOf(protectionStage,ProtectionPolicy.stage(hits))
+    fun targetQuantity(i:Int):Double=targetPlan?.getOrNull(i)?:if(targetPlan==null&&i in 0..2)quantity/3 else 0.0
 }
 data class PaperAccount(val balance: Double, val reserved: Double, val open: Int, val uncertain: Int, val closed: Int, val fees: Double, val initialBalance: Double = 1000.0, val deposits: Double = 0.0, val sessionId: Long = 1) {
     val available get() = balance-reserved

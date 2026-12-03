@@ -11,6 +11,29 @@ import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class LedgerIntegrationTest {
+    @Test fun virtualTargetPlanPersists(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val name="integration-target-plan.db";val file=context.getDatabasePath(name)
+        SQLiteDatabase.deleteDatabase(file)
+        var ledger=SqlLedger(context,name)
+        try{
+            val c=Candidate("book:plan",SignalKey("BTCUSDT",60000,Setup.BREAKOUT,Phase.RANGE,Side.LONG),100,100.0,90.0,listOf(110.0,120.0,130.0))
+            ForecastCoordinator(ledger).register(c)
+            val p=PaperPosition(c.id,c.key.asset,Side.LONG,200,100.0,3.0,0.0005,targetPlan=listOf(1.0,2.0))
+            ledger.trackingTransaction{(this as PaperTransaction).savePaperPosition(p)}
+            ledger.trackingTransaction{
+                val tx=this as VirtualEvidenceTransaction
+                val b=BookSnapshot(1,300,listOf(Level(110.0,0.5)),listOf(Level(110.1,1.0)))
+                tx.savePaperPosition(BookExecution.advance(p,c,b,300){tx.appendVirtualFill(p.id,it)})
+            }
+            ledger.close();ledger=SqlLedger(context,name)
+            val actual=ledger.trackingTransaction{(this as PaperTransaction).paperPosition(c.id)!!}
+            assertEquals(listOf(1.0,2.0),actual.targetPlan)
+            assertEquals(1,actual.stopStage)
+            assertEquals(0,actual.hits)
+            assertEquals(2.5,actual.remaining,0.000001)
+        }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
+    }
     @Test fun virtualFundingAtomicAndIdempotent(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val name="integration-funding.db";val file=context.getDatabasePath(name)
@@ -118,7 +141,7 @@ class LedgerIntegrationTest {
             assertFalse(ledger.pendingEvents().any{it.seq==first.seq})
             ledger.snapshotTo(copy)
             SQLiteDatabase.openDatabase(copy.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{db->
-                assertEquals(9,db.version)
+                assertEquals(10,db.version)
                 db.rawQuery("SELECT COUNT(*) FROM virtual_deposit",null).use{c->assertTrue(c.moveToFirst());assertEquals(1,c.getInt(0))}
             }
             ledger.close();ledger=SqlLedger(context,dbName)
@@ -165,6 +188,7 @@ class LedgerIntegrationTest {
                 val names=db.rawQuery("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'event_%'",null).use{c->buildList{while(c.moveToNext())add(c.getString(0))}}
                 names.forEach{db.execSQL("DROP TRIGGER "+it)}
                 db.execSQL("DROP TABLE monitor_event")
+                db.execSQL("DROP TABLE virtual_target_plan")
                 db.execSQL("DROP TABLE virtual_funding_charge")
                 db.execSQL("DROP TABLE virtual_fill")
                 db.execSQL("DROP TABLE virtual_funding_state")

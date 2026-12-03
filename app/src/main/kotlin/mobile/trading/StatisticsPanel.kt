@@ -64,7 +64,7 @@ private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжен
         records.forEach { p -> Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
             Text("${p.asset} · ${p.side} · ${p.closeReason?:"CLOSED"}")
             Text(if(BookExecution.usesBook(p.id))"Модель стакана" else "Прежняя модель",style=MaterialTheme.typography.labelSmall)
-            Text("Вход ${fmt(p.entry)} · выход ${p.exit?.let(::fmt)?:"—"} · TP ${p.hits}/3 · ${p.leverage}×")
+            Text("Вход ${fmt(p.entry)} · выход ${p.exit?.let(::fmt)?:"—"} · TP ${p.hits}/${p.targetCount} · ${p.leverage}×")
             val detail=journal[p.id]
             Text((if(detail?.state=="PENDING")"Предварительный результат " else "Чистый результат ")+fmt(p.realized)+" USDT · комиссии "+fmt(p.fees)+" USDT")
             if(detail!=null){
