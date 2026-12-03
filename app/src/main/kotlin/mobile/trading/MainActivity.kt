@@ -114,7 +114,7 @@ private enum class Screen(val title: String) {
                 when(settingsTab) {
                     0 -> FilterPanel(filters)
                     1 -> RiskPanel(paper)
-                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO и LIVE — раздельное чтение биржевых счетов."); InfoCard("Trading Core","Версия 0.13.1 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
+                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — ручное тестовое исполнение. LIVE — чтение счёта."); InfoCard("Trading Core","Версия 0.14.0 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
                 }
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
@@ -154,7 +154,7 @@ private enum class Screen(val title: String) {
                         FilterChip(selected=accountView=="LIVE",onClick={accountView="LIVE"},label={Text("LIVE")})
                     }
                     if(accountView!="VIRTUAL") {
-                        androidx.compose.runtime.key(accountView){ DemoPanel(core.AccountEnvironment.valueOf(accountView)) }
+                        androidx.compose.runtime.key(accountView){ DemoPanel(core.AccountEnvironment.valueOf(accountView),favorites) }
                     } else {
                     SectionHeading("Виртуальная торговля","Без отправки ордеров на биржу")
                     AccountDashboard(account?.first,account?.third)
@@ -172,7 +172,7 @@ private enum class Screen(val title: String) {
                         TextButton(onClick={showStats=true;tab=Screen.HISTORY.name}){Text("История закрытых сделок")}
                     }
                     }
-                    Text("DEMO и LIVE: чтение счёта. Отправка биржевых ордеров отключена.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("DEMO: ручной тест ордеров. LIVE: только чтение.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Screen.HISTORY -> {
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {

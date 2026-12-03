@@ -11,7 +11,7 @@ import kotlinx.coroutines.*
 import java.util.Date
 import core.AccountEnvironment
 
-@Composable internal fun DemoPanel(environment:AccountEnvironment=AccountEnvironment.DEMO){
+@Composable internal fun DemoPanel(environment:AccountEnvironment=AccountEnvironment.DEMO,favorites:List<String> = listOf("BTCUSDT")){
     val mode=environment.name
     val live=environment==AccountEnvironment.LIVE
     val context=LocalContext.current
@@ -84,6 +84,7 @@ import core.AccountEnvironment
             error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
         }
     }
+    if(!live && configured) DemoExecutionPanel(favorites,onUpdated={refreshRequest++})
     snapshot?.let{s->
         Card(Modifier.fillMaxWidth()){
             Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -109,7 +110,7 @@ import core.AccountEnvironment
         else if(s.conditionalOrders.isEmpty())Text("Нет открытых условных ордеров")
         else s.conditionalOrders.forEach{DemoOrderCard(it)}
     }
-    Text("$mode обновляется последовательно каждые 5 секунд после успешного запроса, при ошибках — с паузой до 60 секунд. Автообновление работает на открытом экране $mode. Данные не смешиваются с виртуальной статистикой. Отправка, изменение и отмена биржевых ордеров пока отключены. Virtual продолжает работать независимо.",style=MaterialTheme.typography.bodySmall)
+    Text("$mode обновляется последовательно каждые 5 секунд после успешного запроса, при ошибках — с паузой до 60 секунд. Автообновление работает на открытом экране $mode. Данные не смешиваются с виртуальной статистикой. ${if(live)"Отправка ордеров LIVE отключена." else "DEMO: ручной лимитный ордер, сверка статуса и отмена. Автовход и TP/SL пока отключены."} Virtual продолжает работать независимо.",style=MaterialTheme.typography.bodySmall)
 }
 @Composable private fun DemoOrderCard(o:DemoOrder){
     Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
