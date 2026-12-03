@@ -28,10 +28,11 @@ import core.AccountEnvironment
     var stale by remember{mutableStateOf(false)}
     val scope=rememberCoroutineScope()
     val runtime=remember{TradingRuntime.get(context.applicationContext)}
-    val observed by runtime.demoObserver.state.collectAsState()
+    val observer=if(live)runtime.liveObserver else runtime.demoObserver
+    val observed by observer.state.collectAsState()
     val monitor by runtime.status.collectAsState()
-    val privateStatus by runtime.demoObserver.privateStatus.collectAsState()
-    val demoBook by runtime.demoObserver.book.state.collectAsState()
+    val privateStatus by observer.privateStatus.collectAsState()
+    val demoBook by observer.book.state.collectAsState()
     val screenBook=remember(environment){ExchangeBookStream(environment)}
     val screenQuotes by screenBook.state.collectAsState()
     var accountFingerprint by remember{mutableStateOf("")}
@@ -105,14 +106,14 @@ import core.AccountEnvironment
         val assets=(favorites+DemoAutoStore(context).states().map{it.optString("symbol")}+snapshot?.positions.orEmpty().map{it.symbol}+snapshot?.orders.orEmpty().map{it.symbol}).filter{it.matches(Regex("[A-Z0-9]{1,20}USDT"))}.distinct().take(10)
         DemoJournalPanel(assets)
     }
-    val displayed=if(!live&&configured&&accountFingerprint.isNotBlank()&&observed.account==accountFingerprint&&(observed.snapshot?.received?:0)>(snapshot?.received?:0))observed.snapshot else snapshot
-    val useServiceBook=!live&&monitor.running&&observed.account==accountFingerprint&&accountFingerprint.isNotBlank()
+    val displayed=if(configured&&accountFingerprint.isNotBlank()&&observed.account==accountFingerprint&&(observed.snapshot?.received?:0)>(snapshot?.received?:0))observed.snapshot else snapshot
+    val useServiceBook=monitor.running&&observed.account==accountFingerprint&&accountFingerprint.isNotBlank()
     val bookSymbols=if(configured&&autoRefresh&&!useServiceBook)displayed?.positions.orEmpty().map{it.symbol}.distinct().sorted().take(20).toSet()else emptySet()
     LaunchedEffect(environment,bookSymbols){screenBook.run(bookSymbols)}
     val bookState=if(useServiceBook)demoBook else screenQuotes
     if(configured){
         Text("Стакан: "+bookState.detail,style=MaterialTheme.typography.labelSmall,color=if(bookState.quotes.isNotEmpty())Positive else Amber)
-        if(!live)Text(privateStatus,style=MaterialTheme.typography.labelSmall)
+        Text(privateStatus,style=MaterialTheme.typography.labelSmall)
     }
     displayed?.let{s->
         Card(Modifier.fillMaxWidth()){

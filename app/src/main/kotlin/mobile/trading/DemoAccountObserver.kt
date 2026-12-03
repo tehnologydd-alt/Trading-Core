@@ -12,15 +12,18 @@ import kotlinx.coroutines.channels.Channel
 import java.security.MessageDigest
 
 internal data class DemoObserved(val snapshot:DemoSnapshot?=null,val account:String="",val error:String?=null)
-internal class DemoAccountObserver(private val context:Context){
-    private val vault=DemoVault(context,AccountEnvironment.DEMO)
-    private val client=DemoClient(AccountEnvironment.DEMO)
+internal class DemoAccountObserver(private val context:Context,private val env:AccountEnvironment=AccountEnvironment.DEMO){
+    private val vault=DemoVault(context,env)
+    private val client=DemoClient(env)
     private val mutable=MutableStateFlow(DemoObserved())
     val state=mutable.asStateFlow()
     private val refresh=Channel<Unit>(Channel.CONFLATED)
-    private val privateStream=DemoPrivateStream(vault){refresh.trySend(Unit)}
+    private val executionWake=Channel<Unit>(Channel.CONFLATED)
+    val orderCache=PrivateOrderCache()
+    private val privateStream=DemoPrivateStream(vault,env,orderCache){refresh.trySend(Unit);if(env==AccountEnvironment.DEMO)executionWake.trySend(Unit)}
+    suspend fun awaitExecution(){withTimeoutOrNull(4000){executionWake.receive()}}
     val privateStatus=privateStream.status
-    val book=ExchangeBookStream(AccountEnvironment.DEMO)
+    val book=ExchangeBookStream(env)
     suspend fun run()=coroutineScope{
         launch{privateStream.run()}
         launch{state.map{it.snapshot?.positions.orEmpty().map{p->p.symbol}.distinct().sorted().take(20).toSet()}.distinctUntilChanged().collectLatest{book.run(it)}}
@@ -30,7 +33,7 @@ internal class DemoAccountObserver(private val context:Context){
         var retry=10_000L
         while(currentCoroutineContext().isActive){
             try{
-                if(!vault.exists())mutable.value=DemoObserved()
+                if(!vault.exists()){mutable.value=DemoObserved();retry=10_000L}
                 else{
                     val (api,key)=withContext(Dispatchers.IO){vault.read()}
                     try{

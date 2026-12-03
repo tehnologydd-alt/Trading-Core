@@ -29,3 +29,28 @@ object TargetObservation {
         return when(planSize){1->if(goal==2)0 else null;3->goal;else->null}
     }
 }
+
+/** Cumulative order evidence, never a delta to be added to P&L. */
+data class ExchangeOrderUpdate(
+    val symbol:String,val clientId:String,val orderId:String,val side:String,
+    val positionSide:String,val reduceOnly:Boolean,val type:String,
+    val original:String,val executed:String,val price:String,val status:String,
+    val updatedAt:Long
+){
+    fun canReplace(previous:ExchangeOrderUpdate):Boolean{
+        if(symbol!=previous.symbol||clientId!=previous.clientId||orderId!=previous.orderId||
+            side!=previous.side||positionSide!=previous.positionSide||reduceOnly!=previous.reduceOnly||
+            type!=previous.type||updatedAt<=previous.updatedAt||updatedAt<=0)return false
+        val q=original.toBigDecimalOrNull()?:return false
+        val z=executed.toBigDecimalOrNull()?:return false
+        val old=previous.executed.toBigDecimalOrNull()?:return false
+        val oldQ=previous.original.toBigDecimalOrNull()?:return false
+        val px=price.toBigDecimalOrNull()?:return false
+        val oldPx=previous.price.toBigDecimalOrNull()?:return false
+        if(q.compareTo(oldQ)!=0||px.signum()<=0||px.compareTo(oldPx)!=0||z<old||old.signum()<0)return false
+        if(previous.status in setOf("FILLED","CANCELED","EXPIRED","EXPIRED_IN_MATCH","REJECTED"))return false
+        return TargetObservation.orderEvidence(true,orderId,status,original,executed,true) in setOf(
+            TargetObservation.OrderEvidence.OPEN,TargetObservation.OrderEvidence.PARTIAL,
+            TargetObservation.OrderEvidence.FILLED,TargetObservation.OrderEvidence.TERMINAL)
+    }
+}

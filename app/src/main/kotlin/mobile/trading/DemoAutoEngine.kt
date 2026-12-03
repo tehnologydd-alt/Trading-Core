@@ -183,7 +183,9 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
                 store.message(message)
                 // Account-level failure is not attributed to unrelated forecast cards.
             }
-            delay(5000)
+            // Wake on private order/account events; never overlap ticks or bypass REST preflight.
+            delay(1000)
+            runtime.demoObserver.awaitExecution()
         }
     }
     private fun tick(){
@@ -324,7 +326,7 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
     private fun rememberTarget(s:JSONObject,i:Int,j:JSONObject){
         check(j.getString("clientOrderId")==id(s,"t"+i)&&j.getString("symbol")==s.getString("symbol"))
         val rows=s.optJSONObject("targetResults")?:JSONObject()
-        rows.put(i.toString(),JSONObject().put("orderId",j.getString("orderId")).put("status",j.getString("status")).put("filled",j.optString("executedQty","")).put("origQty",j.optString("origQty","")).put("price",j.optString("price","")).put("checkedAt",System.currentTimeMillis()))
+        rows.put(i.toString(),JSONObject().put("orderId",j.getString("orderId")).put("status",j.getString("status")).put("filled",j.optString("executedQty","")).put("origQty",j.optString("origQty","")).put("price",j.optString("price","")).put("exchangeUpdatedAt",j.optLong("updateTime",0)).put("source","REST").put("checkedAt",System.currentTimeMillis()))
         s.put("targetResults",rows);store.save(s)
     }
     // One logical SL. The sequential replacement is durable; no second closing stop is submitted before cancellation is confirmed.

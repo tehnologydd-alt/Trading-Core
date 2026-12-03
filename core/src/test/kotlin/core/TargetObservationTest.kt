@@ -1,5 +1,6 @@
 package core
 fun main(){
+    verifyOrderUpdates()
     val bars=listOf(Candle(59999,100.0,110.0,75.0,100.0),Candle(119999,100.0,105.0,89.0,91.0),Candle(179999,91.0,95.0,79.0,81.0))
     check(TargetObservation.observed(Side.SHORT,listOf(90.0,80.0,70.0),50000,bars,119999,60000)==setOf(0))
     check(TargetObservation.observed(Side.SHORT,listOf(90.0,80.0,70.0),50000,bars,179999,60000)==setOf(0,1))
@@ -18,4 +19,20 @@ fun main(){
     check(TargetObservation.orderEvidence(false,null,null,null,null,true)==TargetObservation.OrderEvidence.NOT_PLACED)
     check(TargetObservation.orderEvidence(true,null,"FILLED","1","1",true)==TargetObservation.OrderEvidence.UNKNOWN)
     println("PASS: exchange fills require matching quantity, ID and status; stale and partial are not full fills")
+}
+
+private fun verifyOrderUpdates(){
+    val old=ExchangeOrderUpdate("BTCUSDT","ta-test-t0","123","BUY","BOTH",true,"LIMIT","0.0064","0","52000","NEW",1000)
+    val partial=old.copy(executed="0.002",status="PARTIALLY_FILLED",updatedAt=1001)
+    val done=partial.copy(executed="0.0064",status="FILLED",updatedAt=1002)
+    check(partial.canReplace(old)&&done.canReplace(partial))
+    check(!partial.canReplace(partial)&&!old.canReplace(partial))
+    check(!done.copy(orderId="124").canReplace(partial))
+    check(!done.copy(clientId="other").canReplace(partial))
+    check(!done.copy(executed="0.001").canReplace(partial))
+    check(!done.copy(price="53000").canReplace(partial))
+    check(!done.copy(reduceOnly=false).canReplace(partial))
+    check(!partial.copy(updatedAt=1003).canReplace(done))
+    check(!done.copy(executed="0").canReplace(old))
+    println("PASS: cumulative order update identity, monotonicity and terminal protection")
 }

@@ -50,7 +50,8 @@ internal fun loadForecastExecutions(context:Context,ledger:SqlLedger,ids:Set<Str
     // Read current after archive. If begin raced, a missing old cycle is recovered on the next UI refresh.
     DemoAutoStore(context).states().forEach{s->val id=s.optString("signal");if(id in ids)archived[id]=s}
     return DemoExecutionArchive(context).use{settlements->DemoHistoryDb(context).use{db->ids.associateWith{id->
-        val s=archived[id]
+        val stored=archived[id]
+        val s=stored?.let{TradingRuntime.get(context).demoObserver.orderCache.overlay(it)}
         val fills=if(s==null)emptyList()else{
             val orderIds=mutableSetOf<String>()
             for(k in listOf("entryOrderId","exitOrderId","slOrderId","beOrderId","trailOrderId","stopOrder_r1","stopOrder_r2","stopOrder_f1","stopOrder_f2"))s.optString(k).takeIf{it.matches(Regex("[0-9]+"))&&it!="0"}?.let{orderIds.add(it)}

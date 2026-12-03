@@ -141,7 +141,7 @@ import org.json.JSONObject
         }
         if(index!=null){
             val price=row?.optString("price")?.takeIf{it.isNotBlank()}?:planned?.optString("p")
-            Text("Уровень "+(price?:"—")+" · исполнено "+(done?.takeIf{it.isNotBlank()}?:"—")+" / "+(expected?:"—")+" "+asset,style=MaterialTheme.typography.labelSmall)
+            Text("Уровень "+(price?:"—")+" · исполнено "+(done?.takeIf{it.isNotBlank()}?:"—")+" / "+(expected?:"—")+" "+asset+" · "+(row?.optString("source")?.ifBlank{"REST"}?:"—"),style=MaterialTheme.typography.labelSmall)
         }
     }
     if(plan?.length()==1)Text("Только TP3 выставлен. TP1/TP2 — ступени защиты, не закрытие объёма.",style=MaterialTheme.typography.labelSmall,color=Amber)

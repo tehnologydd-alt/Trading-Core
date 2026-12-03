@@ -26,6 +26,7 @@ internal class TradingRuntime private constructor(val context:Context) {
     val tracker=ForecastTracker(ledger)
     val portfolio=MarketPortfolio(context,tracker)
     val demoObserver=DemoAccountObserver(context)
+    val liveObserver=DemoAccountObserver(context,core.AccountEnvironment.LIVE)
     private val prefs=context.getSharedPreferences("monitor",Context.MODE_PRIVATE)
     private val mutable=MutableStateFlow(MonitorStatus())
     val status=mutable.asStateFlow()
@@ -75,6 +76,7 @@ class MarketMonitorService:Service(){
                             launch{dispatchEvents()}
                             launch{DemoAutoEngine(runtime).run()}
                             launch{runtime.demoObserver.run()}
+                            launch{runtime.liveObserver.run()}
                             launch{syncDemoHistory()}
                             launch{DemoSettlementWorker(runtime.context).run()}
                         }

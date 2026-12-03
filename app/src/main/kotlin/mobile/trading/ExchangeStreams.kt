@@ -99,7 +99,7 @@ internal class ExchangeBookStream(private val env:AccountEnvironment){
 
 /** Private DEMO events invalidate the REST snapshot, never fabricate a fill.
  * The listen key stays in memory. No DELETE: another client may share the stream. */
-internal class DemoPrivateStream(private val vault:DemoVault,private val wake:()->Unit){
+internal class DemoPrivateStream(private val vault:DemoVault,private val env:AccountEnvironment,private val orders:PrivateOrderCache,private val wake:()->Unit){
     private val mutable=MutableStateFlow("REST · ожидание подключения")
     val status=mutable.asStateFlow()
     suspend fun run(){
@@ -112,26 +112,30 @@ internal class DemoPrivateStream(private val vault:DemoVault,private val wake:()
                 val ended=AtomicBoolean(false)
                 val opened=AtomicBoolean(false)
                 val started=SystemClock.elapsedRealtime()
+                var token=0L
                 try{
                     val api=withContext(Dispatchers.IO){val pair=vault.read();try{pair.first}finally{pair.second.fill(0)}}
-                    val key=withContext(Dispatchers.IO){rest(AccountEnvironment.DEMO,"/fapi/v1/listenKey","POST",api).getString("listenKey")}
+                    val key=withContext(Dispatchers.IO){rest(env,"/fapi/v1/listenKey","POST",api).getString("listenKey")}
+                    token=orders.begin(demoFingerprint(api))
+                    val sessionToken=token
                     require(key.matches(Regex("[A-Za-z0-9_-]{16,256}")))
-                    val route=if(legacy)"/ws/" else "/private/ws/"
-                    ws=streamHttp.newWebSocket(Request.Builder().url(wsHost(AccountEnvironment.DEMO)+route+key).build(),object:WebSocketListener(){
+                    val route=if(env==AccountEnvironment.DEMO&&legacy)"/ws/" else "/private/ws/"
+                    ws=streamHttp.newWebSocket(Request.Builder().url(wsHost(env)+route+key).build(),object:WebSocketListener(){
                         override fun onOpen(webSocket:WebSocket,response:Response){if(!ended.get()){opened.set(true);wake()}}
                         override fun onMessage(webSocket:WebSocket,text:String){
                             if(ended.get())return
                             try{
                                 val root=JSONObject(text);val j=root.optJSONObject("data")?:root
                                 when(j.optString("e")){
-                                    "listenKeyExpired"->{ended.set(true);wake();webSocket.cancel()}
-                                    "ORDER_TRADE_UPDATE","ACCOUNT_UPDATE","ALGO_UPDATE","CONDITIONAL_ORDER_TRIGGER_REJECT","ACCOUNT_CONFIG_UPDATE","TRADE_LITE"->wake()
+                                    "listenKeyExpired"->{ended.set(true);orders.end(sessionToken);wake();webSocket.cancel()}
+                                    "ORDER_TRADE_UPDATE"->{try{if(opened.get())orders.accept(sessionToken,j)}finally{wake()}}
+                                    "ACCOUNT_UPDATE","ALGO_UPDATE","CONDITIONAL_ORDER_TRIGGER_REJECT","ACCOUNT_CONFIG_UPDATE","TRADE_LITE"->wake()
                                 }
                             }catch(_:Exception){}
                         }
-                        override fun onFailure(webSocket:WebSocket,t:Throwable,response:Response?){ended.set(true);wake()}
-                        override fun onClosed(webSocket:WebSocket,code:Int,reason:String){ended.set(true);wake()}
-                        override fun onClosing(webSocket:WebSocket,code:Int,reason:String){ended.set(true);webSocket.close(1000,null);wake()}
+                        override fun onFailure(webSocket:WebSocket,t:Throwable,response:Response?){ended.set(true);orders.end(sessionToken);wake()}
+                        override fun onClosed(webSocket:WebSocket,code:Int,reason:String){ended.set(true);orders.end(sessionToken);wake()}
+                        override fun onClosing(webSocket:WebSocket,code:Int,reason:String){ended.set(true);orders.end(sessionToken);webSocket.close(1000,null);wake()}
                     })
                     var renewal=started
                     while(!ended.get()&&currentCoroutineContext().isActive){
@@ -141,7 +145,7 @@ internal class DemoPrivateStream(private val vault:DemoVault,private val wake:()
                         val current=withContext(Dispatchers.IO){if(!vault.exists())null else vault.read().let{try{it.first}finally{it.second.fill(0)}}}
                         if(current!=api)break
                         if(now-renewal>=25*60_000L){
-                            withContext(Dispatchers.IO){rest(AccountEnvironment.DEMO,"/fapi/v1/listenKey","PUT",api)}
+                            withContext(Dispatchers.IO){rest(env,"/fapi/v1/listenKey","PUT",api)}
                             renewal=now
                         }
                         if(now-started>=23*60*60_000L)break
@@ -149,7 +153,7 @@ internal class DemoPrivateStream(private val vault:DemoVault,private val wake:()
                     }
                 }catch(e:CancellationException){throw e}
                 catch(e:Exception){mutable.value="Приватный WS: "+(if(e is IllegalStateException)e.message?.take(100) else e.javaClass.simpleName)}
-                finally{ended.set(true);ws?.cancel();wake()}
+                finally{ended.set(true);if(token!=0L)orders.end(token);ws?.cancel();wake()}
                 if(SystemClock.elapsedRealtime()-started>60_000)backoff=2000
                 else{backoff=(backoff*2).coerceAtMost(60_000);legacy=!legacy}
                 mutable.value="Переподключение приватного WS · REST"
