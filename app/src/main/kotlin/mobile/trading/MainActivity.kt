@@ -1,6 +1,9 @@
 package mobile.trading
 
 import android.os.Bundle
+import android.content.Intent
+import androidx.activity.result.contract.ActivityResultContracts
+import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
@@ -23,23 +26,26 @@ import androidx.lifecycle.Lifecycle
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
-    private lateinit var ledger: SqlLedger
+    private lateinit var runtime: TradingRuntime
+    private val notificationTarget=MutableStateFlow<String?>(null)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        ledger = SqlLedger(applicationContext)
-        val coordinator = ForecastCoordinator(ledger)
-        val tracker = ForecastTracker(ledger)
-        val filters = FilterManager(ledger)
-        val feed = MarketPortfolio(applicationContext,tracker)
-        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { feed.run() } }
-        setContent { MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF73B4FF), onPrimary = Color(0xFF08213C), background = Color(0xFF0B111B), surface = Color(0xFF151E2C), surfaceVariant = Color(0xFF202D40), onSurfaceVariant = Color(0xFFB3C0D2), secondaryContainer = Color(0xFF243E60), onSecondaryContainer = Color(0xFFB6D7FF), outline = Color(0xFF394A60))) { TradingShell(coordinator, feed, tracker, filters, PaperManager(ledger), StatisticsManager(ledger)) } }
+        runtime = TradingRuntime.get(applicationContext)
+        val coordinator = ForecastCoordinator(runtime.ledger)
+        val tracker = runtime.tracker
+        val filters = FilterManager(runtime.ledger)
+        val feed = runtime.portfolio
+        notificationTarget.value=intent.getStringExtra(MarketMonitorService.FORECAST_ID)
+        setContent { MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF73B4FF), onPrimary = Color(0xFF08213C), background = Color(0xFF0B111B), surface = Color(0xFF151E2C), surfaceVariant = Color(0xFF202D40), onSurfaceVariant = Color(0xFFB3C0D2), secondaryContainer = Color(0xFF243E60), onSecondaryContainer = Color(0xFFB6D7FF), outline = Color(0xFF394A60))) { TradingShell(coordinator, feed, tracker, filters, PaperManager(runtime.ledger), StatisticsManager(runtime.ledger),runtime,notificationTarget) } }
     }
-    override fun onDestroy() { val job = lifecycleScope.coroutineContext[kotlinx.coroutines.Job]; job?.invokeOnCompletion { ledger.close() }; super.onDestroy() }
+    override fun onResume() { super.onResume(); if(runtime.wantsMonitoring()) runtime.startIfIdle(this) }
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); notificationTarget.value=intent.getStringExtra(MarketMonitorService.FORECAST_ID) }
 }
 private enum class Screen(val title: String) {
     OVERVIEW("Обзор"), FORECASTS("Прогнозы"), TRADING("Торговля"), HISTORY("История")
 }
-@Composable private fun TradingShell(coordinator: ForecastCoordinator, feed: MarketPortfolio, tracker: ForecastTracker, filters: FilterManager, paper: PaperManager, stats: StatisticsManager) {
+@Composable private fun TradingShell(coordinator: ForecastCoordinator, feed: MarketPortfolio, tracker: ForecastTracker, filters: FilterManager, paper: PaperManager, stats: StatisticsManager, runtime:TradingRuntime, target:MutableStateFlow<String?>) {
+    val targetId by target.collectAsState()
     val markets by feed.status.collectAsState()
     val favorites by feed.favorites.collectAsState()
     var selected by rememberSaveable { mutableStateOf("BTCUSDT") }
@@ -66,6 +72,22 @@ private enum class Screen(val title: String) {
             kotlinx.coroutines.delay(2000)
         }
     }
+    targetId?.let { id ->
+        var record by remember(id) { mutableStateOf<TrackedForecast?>(null) }
+        var loaded by remember(id) { mutableStateOf(false) }
+        LaunchedEffect(id) {
+            try { record=withContext(Dispatchers.IO){runtime.ledger.trackingTransaction { tracked(id) } } }
+            catch(e:kotlinx.coroutines.CancellationException){throw e}
+            catch(e:Exception){error=e.message?:"Не удалось открыть прогноз"}
+            finally{loaded=true}
+        }
+        AlertDialog(onDismissRequest={target.value=null},title={Text("Прогноз из уведомления")},text={
+            Column(Modifier.heightIn(max=480.dp).verticalScroll(ScrollState(0))){
+                val f=record
+                if(f!=null)ForecastCard(f) else Text(if(loaded)"Запись не найдена" else "Загрузка")
+            }
+        },confirmButton={TextButton(onClick={target.value=null}){Text("Закрыть")}})
+    }
     BackHandler(settings || tab != Screen.OVERVIEW.name) { if (settings) settings = false else tab = Screen.OVERVIEW.name }
     Scaffold(containerColor = MaterialTheme.colorScheme.background, bottomBar = {
         if (!settings) NavigationBar(containerColor=MaterialTheme.colorScheme.surface, tonalElevation=0.dp) { Screen.entries.forEach { screen ->
@@ -80,14 +102,15 @@ private enum class Screen(val title: String) {
             }
             if (error != null) { InfoCard("Хранилище", error!!); OutlinedButton(onClick = { refresh++ }) { Text("Повторить") } }
             if (settings) {
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Фильтр","Риск","О программе").forEachIndexed { i,label -> FilterChip(selected=settingsTab==i,onClick={settingsTab=i},label={Text(label)}) } }
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Фильтр","Риск","Система").forEachIndexed { i,label -> FilterChip(selected=settingsTab==i,onClick={settingsTab=i},label={Text(label)}) } }
                 when(settingsTab) {
                     0 -> FilterPanel(filters)
                     1 -> RiskPanel(paper)
-                    else -> { InfoCard("Режимы","Virtual — локальная симуляция. DEMO и LIVE пока недоступны."); InfoCard("Trading Core","Версия 0.10.1 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
+                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO и LIVE пока недоступны."); InfoCard("Trading Core","Версия 0.11.0 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
                 }
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
+                    MonitorPanel(runtime)
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){ Text("Избранное · ${favorites.size}/3",style=MaterialTheme.typography.titleMedium); TextButton(onClick={selectAssets=true}){Text("Выбрать активы")} }
                     favorites.forEach { asset -> AssetTile(asset,markets[asset],market.symbol==asset){ selected=asset } }
                     if(selectAssets) AssetPicker(feed,onClose={selectAssets=false})

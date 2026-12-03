@@ -1,0 +1,134 @@
+package mobile.trading
+
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import core.ForecastTracker
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+internal data class MonitorEvent(val seq:Long,val forecastId:String,val asset:String,val kind:String,val time:Long,val message:String)
+internal data class MonitorStatus(val running:Boolean=false,val busy:Boolean=false,val detail:String="Наблюдение остановлено")
+internal class TradingRuntime private constructor(val context:Context) {
+    val ledger=SqlLedger(context)
+    val tracker=ForecastTracker(ledger)
+    val portfolio=MarketPortfolio(context,tracker)
+    private val prefs=context.getSharedPreferences("monitor",Context.MODE_PRIVATE)
+    private val mutable=MutableStateFlow(MonitorStatus())
+    val status=mutable.asStateFlow()
+    val monitorLock=Mutex()
+    fun wantsMonitoring()=prefs.getBoolean("enabled",true)
+    fun setWanted(value:Boolean){prefs.edit().putBoolean("enabled",value).apply()}
+    fun setStatus(status:MonitorStatus){mutable.value=status}
+    fun startIfIdle(activity:Activity){
+        if(status.value.running||status.value.busy)return
+        setWanted(true)
+        setStatus(MonitorStatus(busy=true,detail="Запуск наблюдения"))
+        try { activity.startForegroundService(Intent(activity,MarketMonitorService::class.java)) }
+        catch(e:Exception){setWanted(false);setStatus(MonitorStatus(detail="Не удалось запустить: "+(e.message?:e.javaClass.simpleName)))}
+    }
+    fun stop(){
+        setWanted(false)
+        context.stopService(Intent(context,MarketMonitorService::class.java))
+    }
+    companion object{
+        @Volatile private var instance:TradingRuntime?=null
+        fun get(context:Context):TradingRuntime = instance?:synchronized(this){instance?:TradingRuntime(context.applicationContext).also{instance=it}}
+    }
+}
+class MarketMonitorService:Service(){
+    private lateinit var runtime:TradingRuntime
+    private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
+    private var worker:Job?=null
+    private var reason="Наблюдение остановлено"
+    private val notifications get()=getSystemService(NotificationManager::class.java)
+    override fun onCreate(){super.onCreate(); runtime=TradingRuntime.get(applicationContext);createChannels()}
+    override fun onBind(intent:Intent?):IBinder?=null
+    override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
+        if(intent?.action==STOP || !runtime.wantsMonitoring()){runtime.setWanted(false);stopSelf();return START_NOT_STICKY}
+        try{
+            val n=foregroundNotification()
+            if(Build.VERSION.SDK_INT>=29)startForeground(FOREGROUND_ID,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) else startForeground(FOREGROUND_ID,n)
+        }catch(e:Exception){runtime.setWanted(false);reason="Ошибка foreground service: "+(e.message?:e.javaClass.simpleName);runtime.setStatus(MonitorStatus(detail=reason));stopSelf();return START_NOT_STICKY}
+        if(worker?.isActive!=true){
+            worker=scope.launch{
+                runtime.monitorLock.withLock{
+                    runtime.setStatus(MonitorStatus(running=true,detail="Наблюдение работает · Virtual"))
+                    try{
+                        // A new process/service cannot prove events during downtime.
+                        runtime.tracker.gap(System.currentTimeMillis())
+                        coroutineScope{
+                            launch{runtime.portfolio.run()}
+                            launch{dispatchEvents()}
+                        }
+                    }catch(e:CancellationException){throw e}
+                    catch(e:Exception){reason="Наблюдение остановлено: "+(e.message?:e.javaClass.simpleName);runtime.setWanted(false);stopSelf()}
+                    finally{
+                        try{runtime.tracker.gap(System.currentTimeMillis())}
+                        finally{runtime.setStatus(MonitorStatus(detail=reason))}
+                    }
+                }
+            }
+        }
+        return START_STICKY
+    }
+    private suspend fun dispatchEvents(){
+        while(currentCoroutineContext().isActive){
+            for(e in runtime.ledger.pendingEvents()){
+                val channel=if(e.kind=="TRADE") TRADE_CHANNEL else SIGNAL_CHANNEL
+                val allowed=notifications.areNotificationsEnabled() && (Build.VERSION.SDK_INT<33 || checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED) && notifications.getNotificationChannel(channel)?.importance!=NotificationManager.IMPORTANCE_NONE
+                // Keep journal entries even if alerts disabled. Do not flood on next permission grant.
+                if(allowed && System.currentTimeMillis()-e.time<=15*60_000L){
+                    val i=Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(FORECAST_ID,e.forecastId)
+                    val id=(e.seq%2_000_000_000L).toInt()+1000
+                    val click=PendingIntent.getActivity(this,id,i,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                    val note=Notification.Builder(this,channel).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(e.asset+" · "+if(e.kind=="TRADE")"Virtual" else "Прогноз").setContentText(e.message).setStyle(Notification.BigTextStyle().bigText(e.message)).setContentIntent(click).setAutoCancel(true).build()
+                    try{notifications.notify(id,note)}catch(_:SecurityException){}
+                }
+                runtime.ledger.markEventHandled(e.seq)
+            }
+            delay(1000)
+        }
+    }
+    private fun createChannels(){
+        notifications.createNotificationChannel(NotificationChannel(MONITOR_CHANNEL,"Фоновое наблюдение",NotificationManager.IMPORTANCE_LOW))
+        notifications.createNotificationChannel(NotificationChannel(SIGNAL_CHANNEL,"Прогнозы и цели",NotificationManager.IMPORTANCE_DEFAULT))
+        notifications.createNotificationChannel(NotificationChannel(TRADE_CHANNEL,"Виртуальные сделки",NotificationManager.IMPORTANCE_DEFAULT))
+    }
+    private fun foregroundNotification():Notification{
+        val open=PendingIntent.getActivity(this,1,Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val stop=PendingIntent.getService(this,2,Intent(this,MarketMonitorService::class.java).setAction(STOP),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(this,MONITOR_CHANNEL).setSmallIcon(android.R.drawable.ic_popup_sync).setContentTitle("Trading Core · Virtual").setContentText("Наблюдение за избранными активами").setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this,android.R.drawable.ic_media_pause),"Остановить",stop).build()).build()
+    }
+    override fun onTimeout(startId:Int,fgsType:Int){
+        reason="Достигнут системный лимит фоновой работы. Откройте приложение и запустите наблюдение."
+        runtime.setWanted(false);stopSelf()
+    }
+    override fun onDestroy(){
+        worker?.cancel()
+        scope.cancel()
+        if(worker==null)runtime.setStatus(MonitorStatus(detail=reason))
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        super.onDestroy()
+    }
+    companion object{
+        const val FORECAST_ID="forecast_id"
+        private const val STOP="mobile.trading.STOP_MONITOR"
+        private const val FOREGROUND_ID=100
+        private const val MONITOR_CHANNEL="market_monitor"
+        private const val SIGNAL_CHANNEL="forecast_alerts"
+        private const val TRADE_CHANNEL="paper_alerts"
+    }
+}

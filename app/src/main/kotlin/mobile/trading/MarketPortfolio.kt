@@ -50,6 +50,6 @@ internal class MarketPortfolio(context:Context, private val tracker:ForecastTrac
                     }
                 }
             }
-        }finally{statuses.value=emptyMap()}
+        }finally{withContext(NonCancellable){jobs.values.forEach{it.cancel()};jobs.values.forEach{it.join()};statuses.value=emptyMap()}}
     }
 }

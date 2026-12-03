@@ -56,6 +56,7 @@ class BinanceFeed(private val tracker: ForecastTracker) {
                     "aggTrade" -> {
                         val tick=MarketTrade(e.getLong("a"),e.getLong("T"),e.getDouble("p"),e.getDouble("q"),e.getBoolean("m"))
                         val previous=trades.latest()
+                        if(previous!=null && tick.id>previous.id+1) error("TRADE_SEQUENCE_GAP")
                         trades.add(tick)
                         if(previous==null || tick.id>previous.id) tracker.onTrade(symbol,tick)
                     }

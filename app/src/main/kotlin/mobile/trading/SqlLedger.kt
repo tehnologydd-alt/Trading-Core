@@ -7,7 +7,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import core.*
 
-class SqlLedger(context: Context) : SQLiteOpenHelper(context.applicationContext, "trading.db", null, 6), TrackingLedger {
+class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpenHelper(context.applicationContext, databaseName, null, 7), TrackingLedger {
     override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE forecast (id TEXT PRIMARY KEY NOT NULL, asset TEXT NOT NULL, tf INTEGER NOT NULL, setup TEXT NOT NULL, phase TEXT NOT NULL, side TEXT NOT NULL, version TEXT NOT NULL, created INTEGER NOT NULL, entry REAL NOT NULL, stop REAL NOT NULL, tp1 REAL NOT NULL, tp2 REAL NOT NULL, tp3 REAL NOT NULL, route TEXT NOT NULL)")
@@ -18,6 +18,7 @@ class SqlLedger(context: Context) : SQLiteOpenHelper(context.applicationContext,
         createPaper(db)
         createRisk(db)
         createWallet(db)
+        createEvents(db)
     }
     private fun createTracking(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE tracking (id TEXT PRIMARY KEY NOT NULL REFERENCES forecast(id), published INTEGER NOT NULL, status TEXT NOT NULL, entered INTEGER, actual_entry REAL, hits INTEGER NOT NULL, ended INTEGER, exit REAL, net_r REAL)")
@@ -47,12 +48,46 @@ class SqlLedger(context: Context) : SQLiteOpenHelper(context.applicationContext,
         db.execSQL("CREATE INDEX paper_account ON paper_position(account_id,status)")
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        require(oldVersion in 1..5 && newVersion == 6)
+        require(oldVersion in 1..6 && newVersion == 7)
         if(oldVersion == 1) createTracking(db)
         if(oldVersion < 3) createFilter(db)
         if(oldVersion < 4) createPaper(db)
         if(oldVersion < 5) createRisk(db)
-        createWallet(db)
+        if(oldVersion < 6) createWallet(db)
+        createEvents(db)
+    }
+    private fun createEvents(db:SQLiteDatabase) {
+        db.execSQL("CREATE TABLE monitor_event (seq INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT NOT NULL UNIQUE, forecast_id TEXT NOT NULL REFERENCES forecast(id), asset TEXT NOT NULL, kind TEXT NOT NULL, happened INTEGER NOT NULL, message TEXT NOT NULL, handled INTEGER NOT NULL DEFAULT 0)")
+        db.execSQL("CREATE INDEX event_pending ON monitor_event(handled,seq)")
+        fun trigger(name:String,operation:String,table:String,whenExpr:String,key:String,kind:String,time:String,message:String,working:Boolean=true) {
+            val route=if(working) " AND f.route='WORKING'" else ""
+            db.execSQL("CREATE TRIGGER $name AFTER $operation ON $table WHEN $whenExpr BEGIN INSERT OR IGNORE INTO monitor_event(event_key,forecast_id,asset,kind,happened,message) SELECT NEW.id||':'||($key),NEW.id,f.asset,'$kind',$time,$message FROM forecast f WHERE f.id=NEW.id$route; END")
+        }
+        trigger("event_publish","INSERT","tracking","NEW.status='WAITING'","'PUBLISHED'","FORECAST","NEW.published","f.side||' · новый прогноз'")
+        trigger("event_entry","UPDATE","tracking","OLD.status='WAITING' AND NEW.status='ACTIVE'","'ENTRY'","FORECAST","NEW.entered","f.side||' · вход '||NEW.actual_entry")
+        for(i in 1..3) trigger("event_tp$i","UPDATE","tracking","OLD.hits<$i AND NEW.hits>=$i","'TP$i'","FORECAST","COALESCE(NEW.ended,CAST(strftime('%s','now') AS INTEGER)*1000)","'Достигнута цель TP$i'")
+        trigger("event_end","UPDATE","tracking","OLD.status IN ('WAITING','ACTIVE') AND NEW.status IN ('TARGETS','STOP','EXPIRED','CANCELLED','UNVERIFIED')","'END:'||NEW.status","FORECAST","NEW.ended","'Прогноз: '||NEW.status")
+        trigger("event_paper_entry","INSERT","paper_position","NEW.status='OPEN'","'PAPER_ENTRY'","TRADE","NEW.opened","'Virtual · позиция открыта · '||NEW.side||' '||NEW.leverage||'x'",false)
+        trigger("event_paper_close","UPDATE","paper_position","OLD.status!='CLOSED' AND NEW.status='CLOSED'","'PAPER_CLOSE'","TRADE","NEW.ended","'Virtual · '||COALESCE(NEW.close_reason,'CLOSED')||' · '||printf('%.2f',NEW.realized)||' USDT'",false)
+    }
+    @Synchronized internal fun pendingEvents(limit:Int=50):List<MonitorEvent> =
+        writableDatabase.rawQuery("SELECT seq,forecast_id,asset,kind,happened,message FROM monitor_event WHERE handled=0 ORDER BY seq LIMIT ?",arrayOf(limit.coerceIn(1,100).toString())).use { c -> buildList {
+            while(c.moveToNext()) add(MonitorEvent(c.getLong(0),c.getString(1),c.getString(2),c.getString(3),c.getLong(4),c.getString(5)))
+        } }
+    @Synchronized internal fun markEventHandled(seq:Long) {
+        writableDatabase.update("monitor_event",ContentValues().apply{put("handled",1)},"seq=?",arrayOf(seq.toString()))
+    }
+    // All journal reads and writes use this helper's synchronized boundary.
+    @Synchronized internal fun snapshotTo(destination:java.io.File) {
+        val db=writableDatabase
+        if(db.isWriteAheadLoggingEnabled) db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)",null).use { c -> check(c.moveToFirst() && c.getInt(0)==0) {"SQLite занят"} }
+        val source=java.io.File(db.path)
+        close()
+        source.copyTo(destination,overwrite=true)
+        SQLiteDatabase.openDatabase(destination.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use { copy ->
+            copy.rawQuery("PRAGMA quick_check",null).use { c -> check(c.moveToFirst() && c.getString(0)=="ok"){"Проверка копии SQLite не пройдена"} }
+            check(copy.version==7)
+        }
     }
     @Synchronized override fun <T> transaction(block: LedgerTransaction.() -> T): T {
         val db = writableDatabase
