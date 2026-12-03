@@ -13,6 +13,7 @@ import kotlinx.coroutines.*
     val store=remember{DemoAutoStore(context)}
     val runtime=remember{TradingRuntime.get(context)}
     val monitor by runtime.status.collectAsState()
+    val observed by runtime.demoObserver.state.collectAsState()
     var enabled by remember{mutableStateOf(store.enabled())}
     var active by remember{mutableStateOf(store.active())}
     var status by remember{mutableStateOf(store.status())}
@@ -30,6 +31,8 @@ import kotlinx.coroutines.*
             }
             Text(status,color=if(active)Amber else MaterialTheme.colorScheme.onSurfaceVariant)
             Text("Активные циклы: "+cycles.count{it.optString("phase")!="DONE"}+" / 3",style=MaterialTheme.typography.labelMedium)
+            observed.snapshot?.let{s->Text("Binance: "+s.positions.size+" открытых позиций · "+java.util.Date(s.received),style=MaterialTheme.typography.labelSmall)}
+            observed.error?.let{Text("Сверка Binance: "+it,color=Amber,style=MaterialTheme.typography.labelSmall)}
             cycles.forEach{c->Text(c.optString("symbol")+" · "+c.optString("phase"),style=MaterialTheme.typography.labelSmall);c.optString("lastError").takeIf{it.isNotBlank()}?.let{Text(it,color=Negative,style=MaterialTheme.typography.labelSmall)}}
             Text(if(monitor.running)"Фоновый сервис активен" else "Запустите наблюдение на Обзоре",color=if(monitor.running)Positive else Amber)
             Text("Тестовый режим: до трёх независимых циклов, по одному на актив, One-way DEMO. IOC вход, биржевой SL, до трёх reduce-only целей. Плечо, маржа, риск и дневной лимит берутся из настроек риска. После подтверждённого TP1 перенос SL с оценкой комиссий; исходный стоп сохраняется до подтверждения нового. Общий резерв дневного риска учитывает уже открытые позиции.",style=MaterialTheme.typography.bodySmall)

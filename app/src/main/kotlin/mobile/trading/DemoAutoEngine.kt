@@ -149,7 +149,10 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
         check(amount.signum()==0||amount.signum()==if(s.getString("side")=="BUY")1 else -1){"Направление позиции изменено"}
         val filled=s.optString("filled","0").toBigDecimal()
         if(filled.signum()>0)check(amount.abs()<=filled){"Объём позиции изменён извне"}
-        s.put("remaining",plain(amount.abs())).put("positionCheckedAt",System.currentTimeMillis())
+        val now=System.currentTimeMillis()
+        if(amount.signum()!=0){s.put("seenPosition",true);s.remove("flatFirstAt")}
+        else if(!s.has("flatFirstAt"))s.put("flatFirstAt",now)
+        s.put("remaining",plain(amount.abs())).put("positionCheckedAt",now)
         val row=p.singleOrNull()
         if(row!=null){s.put("positionPnl",row.optString("unRealizedProfit",""));s.put("positionEntry",row.optString("entryPrice",""));s.put("actualLeverage",row.optString("leverage",s.optString("actualLeverage")))}
         else{s.remove("positionPnl");s.remove("positionEntry")}
@@ -196,6 +199,8 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
             if(active.any{it.getString("phase")!="MONITOR"||it.optString("slStatus")!="NEW"||checkTime-it.optLong("slCheckedAt",0) !in 0..30_000||checkTime-it.optLong("positionCheckedAt",0) !in 0..30_000||it.optString("lastError").isNotBlank()}){
                 store.message("DEMO: новые входы заблокированы до сверки защиты");return
             }
+            // Reconcile actual account before selecting a new forecast, even if no signal is pending.
+            verifyOwned(api,active)
             val occupied=active.map{it.getString("symbol")}.toSet()
             val seen=store.states().map{it.getString("signal")}.toSet()
             val previous=manual.read()
@@ -439,7 +444,9 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
                     return
                 }
                 "CLEANUP"->{
-                    if(positions(api,s).signum()!=0){phase(s,"EMERGENCY");return@repeat}
+                    if(positions(api,s).signum()!=0){store.message("DEMO "+symbol+" · позиция ещё открыта; повторная сверка");return}
+                    // Do not discard protection on a single transient empty positionRisk result.
+                    if(System.currentTimeMillis()-s.optLong("flatFirstAt",System.currentTimeMillis())<5000)return
                     // Collect final exchange IDs before removing leftover orders; absence never means a fill.
                     for(suffix in listOf("s","b")){
                         try{stopResult(s,api.conditional(id(s,suffix)),suffix)}catch(_:Exception){}

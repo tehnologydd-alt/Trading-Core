@@ -25,6 +25,7 @@ internal class TradingRuntime private constructor(val context:Context) {
     val ledger=SqlLedger(context)
     val tracker=ForecastTracker(ledger)
     val portfolio=MarketPortfolio(context,tracker)
+    val demoObserver=DemoAccountObserver(context)
     private val prefs=context.getSharedPreferences("monitor",Context.MODE_PRIVATE)
     private val mutable=MutableStateFlow(MonitorStatus())
     val status=mutable.asStateFlow()
@@ -73,6 +74,7 @@ class MarketMonitorService:Service(){
                             launch{runtime.portfolio.run()}
                             launch{dispatchEvents()}
                             launch{DemoAutoEngine(runtime).run()}
+                            launch{runtime.demoObserver.run()}
                             launch{syncDemoHistory()}
                         }
                     }catch(e:CancellationException){throw e}
@@ -91,7 +93,7 @@ class MarketMonitorService:Service(){
         val store=DemoAutoStore(runtime.context)
         while(currentCoroutineContext().isActive){
             if(vault.exists()){
-                val symbols=(runtime.portfolio.favorites.value+store.states().map{it.optString("symbol")}+listOfNotNull(DemoIntentJournal(runtime.context).read()?.symbol)).filter{it.matches(Regex("[A-Z0-9]{1,20}USDT"))}.distinct().take(10)
+                val symbols=(runtime.portfolio.favorites.value+store.states().map{it.optString("symbol")}+runtime.demoObserver.state.value.snapshot?.positions.orEmpty().map{it.symbol}+listOfNotNull(DemoIntentJournal(runtime.context).read()?.symbol)).filter{it.matches(Regex("[A-Z0-9]{1,20}USDT"))}.distinct().take(10)
                 val client=DemoHistoryClient(runtime.context)
                 try{client.load(symbols)}catch(e:CancellationException){throw e}catch(_:Exception){}finally{client.close()}
             }

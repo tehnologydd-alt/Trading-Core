@@ -74,7 +74,9 @@ private enum class Screen(val title: String) {
                 val snapshot=withContext(Dispatchers.IO) {
                     val a=paper.snapshot()
                     val linked=runtime.ledger.trackingTransaction { a.second.filter{it.status!=PaperStatus.CLOSED}.mapNotNull{p->tracked(p.id)?.let{p.id to it}}.toMap() }
-                    val list=tracker.list()
+                    val demoIds=DemoAutoStore(runtime.context).activeStates().map{it.getString("signal")}
+                    val pinned=runtime.ledger.trackingTransaction{demoIds.mapNotNull{tracked(it)}}
+                    val list=(pinned+tracker.list()).distinctBy{it.candidate.id}
                     val info=loadForecastExecutions(runtime.context,runtime.ledger,(list.map{it.candidate.id}+listOfNotNull(target.value)).toSet())
                     Triple(Triple(coordinator.summary(),list,a),linked,info)
                 }
@@ -118,7 +120,7 @@ private enum class Screen(val title: String) {
                 when(settingsTab) {
                     0 -> FilterPanel(filters)
                     1 -> RiskPanel(paper)
-                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — чтение счёта, ручное исполнение предстоит."); InfoCard("Trading Core","Версия 0.16.1 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
+                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — чтение счёта, ручное исполнение предстоит."); InfoCard("Trading Core","Версия 0.16.2 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
                 }
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
@@ -141,12 +143,12 @@ private enum class Screen(val title: String) {
                     OutlinedButton(onClick = { refresh++ }) { Text("Обновить данные") }
                 }
                 Screen.FORECASTS -> {
-                    val open=records.filter { it.open }
-                    SectionHeading("Актуальные прогнозы","Только рабочий поток")
+                    val open=records.filter { it.open || execution[it.candidate.id]?.demo?.optString("phase")?.let{p->p!="DONE"}==true }
+                    SectionHeading("Актуальные прогнозы","Рабочий поток и незавершённые DEMO-циклы")
                     Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                         listOf("Все","Ожидают","Активные").forEachIndexed { i,label -> FilterChip(selected=forecastTab==i,onClick={forecastTab=i},label={Text(label)}) }
                     }
-                    val visible=open.filter { forecastTab==0 || (forecastTab==1 && it.status==ForecastStatus.WAITING) || (forecastTab==2 && it.status==ForecastStatus.ACTIVE) }
+                    val visible=open.filter { forecastTab==0 || (forecastTab==1 && it.status==ForecastStatus.WAITING) || (forecastTab==2 && (it.status==ForecastStatus.ACTIVE || execution[it.candidate.id]?.demo?.optString("phase")?.let{p->p!="DONE"}==true)) }
                     if(visible.isEmpty()) InfoCard("Нет прогнозов","Система ожидает подходящие рыночные условия.")
                     visible.forEach { f -> key(f.candidate.id){ForecastCard(f,markets[f.candidate.key.asset]?.candles.orEmpty(),execution=execution[f.candidate.id],executionNow=executionNow)} }
                     Text("Заблокированные сигналы не публикуются.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -184,7 +186,7 @@ private enum class Screen(val title: String) {
                         FilterChip(selected=!showStats,onClick={showStats=false},label={Text("Прогнозы")})
                     }
                     if(showStats) StatisticsPanel(stats) else {
-                        val closed=records.filterNot { it.open }
+                        val closed=records.filterNot { it.open || execution[it.candidate.id]?.demo?.optString("phase")?.let{p->p!="DONE"}==true }
                         if(closed.isEmpty()) InfoCard("История", "Нет завершённых рабочих прогнозов.")
                         closed.forEach { f -> key(f.candidate.id){ForecastCard(f,emptyList(),initiallyExpanded=false,execution=execution[f.candidate.id],executionNow=executionNow)} }
                     }

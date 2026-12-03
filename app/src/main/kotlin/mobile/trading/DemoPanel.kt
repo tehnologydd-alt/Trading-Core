@@ -27,6 +27,11 @@ import core.AccountEnvironment
     var refreshRequest by remember{mutableIntStateOf(0)}
     var stale by remember{mutableStateOf(false)}
     val scope=rememberCoroutineScope()
+    val runtime=remember{TradingRuntime.get(context.applicationContext)}
+    val observed by runtime.demoObserver.state.collectAsState()
+    var accountFingerprint by remember{mutableStateOf("")}
+    var cycles by remember{mutableStateOf<List<org.json.JSONObject>>(emptyList())}
+    LaunchedEffect(live,configured){if(!live&&configured){while(true){cycles=DemoAutoStore(context).states();delay(1000)}}}
     // One sequential refresh loop, cancelled when DEMO leaves composition.
     LaunchedEffect(configured,autoRefresh,refreshRequest){
         if(!configured)return@LaunchedEffect
@@ -35,7 +40,7 @@ import core.AccountEnvironment
             busy=true
             try{
                 val pair=withContext(Dispatchers.IO){vault.read()}
-                try{snapshot=client.snapshot(pair.first,pair.second)}finally{pair.second.fill(0)}
+                try{snapshot=client.snapshot(pair.first,pair.second);accountFingerprint=demoFingerprint(pair.first)}finally{pair.second.fill(0)}
                 error=null;stale=false;retry=5000L
             }catch(e:CancellationException){throw e}
             catch(e:Exception){
@@ -62,7 +67,7 @@ import core.AccountEnvironment
                         try{
                             val data=client.snapshot(key,bytes)
                             withContext(Dispatchers.IO){vault.save(key,token)}
-                            snapshot=data;stale=false;api="";secret="";configured=true
+                            snapshot=data;accountFingerprint=demoFingerprint(key);stale=false;api="";secret="";configured=true
                         }catch(e:CancellationException){throw e}
                         catch(e:Exception){error=if(e is IllegalStateException)e.message?:"Ошибка $mode" else "Ошибка $mode: "+e.javaClass.simpleName}
                         finally{bytes.fill(0);busy=false}
@@ -86,11 +91,13 @@ import core.AccountEnvironment
     }
     if(!live && configured) {
         val automatic=DemoAutoPanel()
-        if(!automatic)DemoExecutionPanel(favorites,onUpdated={refreshRequest++})
+        val unknown=snapshot?.positions.orEmpty().any{p->snapshot?.let{observedOwner(p,it,cycles,accountFingerprint)}==null}
+        if(!automatic&&!unknown)DemoExecutionPanel(favorites,onUpdated={refreshRequest++})
         val assets=(favorites+DemoAutoStore(context).states().map{it.optString("symbol")}+snapshot?.positions.orEmpty().map{it.symbol}+snapshot?.orders.orEmpty().map{it.symbol}).filter{it.matches(Regex("[A-Z0-9]{1,20}USDT"))}.distinct().take(10)
         DemoJournalPanel(assets)
     }
-    snapshot?.let{s->
+    val displayed=if(!live&&configured&&accountFingerprint.isNotBlank()&&observed.account==accountFingerprint&&(observed.snapshot?.received?:0)>(snapshot?.received?:0))observed.snapshot else snapshot
+    displayed?.let{s->
         Card(Modifier.fillMaxWidth()){
             Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                 Text("$mode · баланс USDT",style=MaterialTheme.typography.titleMedium)
@@ -100,9 +107,17 @@ import core.AccountEnvironment
             }
         }
         SectionHeading("Позиции · ${s.positions.size}",if(live)"Все активы реального счёта" else "Все активы тестового счёта")
-        if(s.positions.isEmpty())Text("Открытых позиций нет")
+        if(s.positions.isEmpty())Text(if(stale||System.currentTimeMillis()-s.received>30_000) "Последний снимок без позиций · требуется обновление" else "Открытых позиций нет")
         s.positions.forEach{p->Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
             Text("${p.symbol} · ${p.side}",style=MaterialTheme.typography.titleMedium)
+            if(!live){
+                val owner=observedOwner(p,s,cycles,accountFingerprint)
+                Text(if(owner!=null)"Связанный DEMO-цикл · "+owner.optString("phase") else "Позиция Binance · связь с циклом не подтверждена",color=if(owner!=null)Positive else Amber,style=MaterialTheme.typography.labelMedium)
+                val opposite=if(p.side=="LONG")"SELL" else "BUY"
+                val sl=s.conditionalOrders?.filter{it.symbol==p.symbol&&it.side==opposite&&it.positionSide==p.positionSide&&it.type=="STOP_MARKET"&&(it.closePosition||it.reduceOnly)}
+                Text(if(sl==null)"SL: не удалось проверить" else if(sl.isEmpty())"SL: не подтверждён" else "SL на бирже: "+sl.joinToString{it.price},color=if(!sl.isNullOrEmpty())Positive else Amber,style=MaterialTheme.typography.bodySmall)
+                if(owner==null)Text("Наблюдение по данным Binance; исходные ордера не изменяются. Новые автоматические входы блокируются до сверки.",style=MaterialTheme.typography.bodySmall,color=Amber)
+            }
             Text("Объём ${p.amount} · вход ${p.entry}")
             Text("Mark ${p.mark} · P&L ${p.pnl} USDT")
             Text("Ликвидация ${p.liquidation}")
