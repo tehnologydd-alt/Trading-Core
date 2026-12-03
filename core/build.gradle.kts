@@ -1,6 +1,6 @@
 plugins { kotlin("jvm") }
 kotlin { jvmToolchain(17) }
-val coreChecks = listOf("CoreTestKt", "ArchitectureTestKt", "LiveMarketTestKt", "ForecastTrackingTestKt", "FilterPolicyTestKt", "PaperTradingTestKt", "RiskTestKt").map { entry ->
+val coreChecks = listOf("CoreTestKt", "ArchitectureTestKt", "LiveMarketTestKt", "ForecastTrackingTestKt", "FilterPolicyTestKt", "PaperTradingTestKt", "RiskTestKt", "TradingStatsTestKt").map { entry ->
         tasks.register<JavaExec>("verify$entry") {
             dependsOn(tasks.testClasses)
             classpath = sourceSets["test"].runtimeClasspath

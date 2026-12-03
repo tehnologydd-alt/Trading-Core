@@ -1,0 +1,82 @@
+package mobile.trading
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import core.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.Locale
+
+private fun fmt(v:Double)=String.format(Locale.US,"%.2f",v)
+private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжение тренда"; Setup.REVERSAL->"Разворот"; Setup.BREAKOUT->"Пробой"; Setup.RANGE_BOUNCE->"Диапазон" }
+@Composable internal fun StatisticsPanel(manager:StatisticsManager) {
+    var snapshot by remember { mutableStateOf<StatisticsSnapshot?>(null) }
+    var records by remember { mutableStateOf<List<PaperPosition>>(emptyList()) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var page by remember { mutableIntStateOf(0) }
+    var refresh by remember { mutableIntStateOf(0) }
+    var loading by remember { mutableStateOf(true) }
+    LaunchedEffect(manager,page,refresh) {
+        loading=true
+        try { val result=withContext(Dispatchers.IO){manager.snapshot() to manager.closedPage(page*50)}; snapshot=result.first; records=result.second; error=null }
+        catch(e:kotlinx.coroutines.CancellationException){throw e}
+        catch(e:Exception){error=e.message?:"Ошибка статистики"}
+        finally{loading=false}
+    }
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("Статистика · Virtual",style=MaterialTheme.typography.titleLarge); TextButton(onClick={refresh++},enabled=!loading){Text("Обновить")}}
+    if(loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+    error?.let { Text(it,color=MaterialTheme.colorScheme.error) }
+    snapshot?.let { s ->
+        val t=s.trading; val m=t.totals
+        Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+            Text("Закрытые виртуальные сделки",style=MaterialTheme.typography.titleMedium)
+            Text("Чистый P&L: ${fmt(m.net)} USDT",color=if(m.net<0) Color(0xFFF87171) else MaterialTheme.colorScheme.primary)
+            Text("Сделок ${m.count} · +${m.wins} / −${m.losses} / 0:${m.flat}")
+            Text("Win rate: ${m.winRate?.let { fmt(it)+"%" }?:"—"} · PF: ${m.profitFactor?.let(::fmt)?:"—"}")
+            Text("Комиссии закрытых сделок: ${fmt(m.fees)} USDT")
+            Text("Макс. просадка по закрытиям: ${fmt(t.maxClosedDrawdown)} USDT")
+            Text("Доходность от стартового баланса: ${fmt(m.net/t.initialBalance*100)}%")
+            if(t.points.size<2) Text("Нет данных для графика") else {
+                Text("Баланс по закрытым позициям: ${fmt(t.points.last().balance)} USDT")
+                val low=t.points.minOf{it.balance}; val high=t.points.maxOf{it.balance}; val span=(high-low).coerceAtLeast(0.01)
+                val line=MaterialTheme.colorScheme.primary
+                Canvas(Modifier.fillMaxWidth().height(100.dp)) {
+                    val pts=t.points.mapIndexed { i,p->Offset(size.width*i/(t.points.size-1),size.height*(1-((p.balance-low)/span).toFloat())) }
+                    pts.zipWithNext().forEach{(a,b)->drawLine(line,a,b,strokeWidth=2.dp.toPx())}
+                }
+                Text("Последние ${t.points.size} точек закрытия; не equity и не внутридневная просадка.",style=MaterialTheme.typography.bodySmall)
+            }
+        } }
+        Text("Методики · закрытые сделки",style=MaterialTheme.typography.titleMedium)
+        MethodRows(t.byMethod,"USDT")
+        Text("Прогнозы · рабочие",style=MaterialTheme.typography.titleMedium)
+        MethodRows(s.forecasts.working,"R")
+        Text("Контроль фильтра · скрытые",style=MaterialTheme.typography.titleMedium)
+        MethodRows(s.forecasts.shadow,"R")
+        Text("История закрытых сделок",style=MaterialTheme.typography.titleMedium)
+        if(records.isEmpty()) Text("Нет записей на странице")
+        records.forEach { p -> Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+            Text("${p.asset} · ${p.side} · ${p.closeReason?:"CLOSED"}")
+            Text("Вход ${fmt(p.entry)} · выход ${p.exit?.let(::fmt)?:"—"} · TP ${p.hits}/3")
+            Text("Чистый результат ${fmt(p.realized)} USDT · комиссии ${fmt(p.fees)} USDT")
+            p.endedAt?.let { Text(java.text.SimpleDateFormat("dd.MM.yyyy HH:mm:ss",Locale.getDefault()).format(java.util.Date(it))) }
+        } } }
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){TextButton(onClick={page--},enabled=page>0&&!loading){Text("Назад")};Text("Стр. ${page+1}");TextButton(onClick={page++},enabled=(page+1)*50<m.count&&!loading){Text("Далее")}}
+    }
+}
+@Composable private fun MethodRows(rows:Map<MethodKey,ResultStats>,unit:String){
+    if(rows.isEmpty()) Text("Нет завершённых результатов")
+    rows.entries.sortedWith(compareBy({it.key.setup.name},{it.key.version})).forEach { (k,r)->
+        Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+            Text("${methodName(k.setup)} · v${k.version}",style=MaterialTheme.typography.titleMedium)
+            Text("${r.count} · +${r.wins} / −${r.losses} / 0:${r.flat} · ${fmt(r.net)} $unit")
+            Text("Win rate: ${r.winRate?.let{fmt(it)+"%"}?:"—"}")
+        }}
+    }
+}

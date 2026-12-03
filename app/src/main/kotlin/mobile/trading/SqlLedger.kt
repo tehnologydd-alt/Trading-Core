@@ -49,7 +49,7 @@ class SqlLedger(context: Context) : SQLiteOpenHelper(context.applicationContext,
         val db=writableDatabase; db.beginTransaction()
         try { val value=Tx(db).block(); db.setTransactionSuccessful(); return value } finally { db.endTransaction() }
     }
-    private class Tx(private val db: SQLiteDatabase) : TrackingTransaction, FilterPolicyTransaction, RiskTransaction {
+    private class Tx(private val db: SQLiteDatabase) : TrackingTransaction, FilterPolicyTransaction, RiskTransaction, StatisticsTransaction {
         private fun Cursor.s(name: String) = getString(getColumnIndexOrThrow(name))
         private fun Cursor.l(name: String) = getLong(getColumnIndexOrThrow(name))
         private fun Cursor.d(name: String) = getDouble(getColumnIndexOrThrow(name))
@@ -124,6 +124,22 @@ class SqlLedger(context: Context) : SQLiteOpenHelper(context.applicationContext,
         override fun saveRiskPolicy(value: RiskPolicy) { check(db.insertWithOnConflict("risk_policy",null,ContentValues().apply { put("id",1); put("notional",value.maxNotional); put("risk_pct",value.riskPercent); put("daily_loss",value.dailyLoss); put("max_positions",value.maxPositions); put("break_even",if(value.breakEven)1 else 0) },SQLiteDatabase.CONFLICT_REPLACE)!=-1L) }
         override fun closedNetSince(time: Long): Double = db.rawQuery("SELECT COALESCE(SUM(realized),0) FROM paper_position WHERE status='CLOSED' AND ended>=?",arrayOf(time.toString())).use { it.moveToFirst(); it.getDouble(0) }
         override fun uncertainPositions(asset: String): List<PaperPosition> = db.rawQuery("SELECT * FROM paper_position WHERE asset=? AND status='UNVERIFIED'",arrayOf(asset)).use { c -> buildList { while(c.moveToNext()) add(c.readPaper()) } }
+        override fun statistics(): StatisticsSnapshot {
+            val builder=ClosedStatsBuilder()
+            db.rawQuery("SELECT f.setup,f.version,p.ended,p.realized,p.fees FROM paper_position p JOIN forecast f ON f.id=p.id WHERE p.status='CLOSED' AND p.ended IS NOT NULL ORDER BY p.ended,p.id",null).use { c ->
+                while(c.moveToNext()) builder.add(ClosedResult(MethodKey(Setup.valueOf(c.s("setup")),c.s("version")),c.l("ended"),c.d("realized"),c.d("fees")))
+            }
+            val working=linkedMapOf<MethodKey,ResultStats>(); val shadow=linkedMapOf<MethodKey,ResultStats>()
+            db.rawQuery("SELECT f.setup,f.version,o.mode,o.net_r FROM outcome o JOIN forecast f ON f.id=o.id ORDER BY o.seq",null).use { c ->
+                while(c.moveToNext()) {
+                    val key=MethodKey(Setup.valueOf(c.s("setup")),c.s("version"))
+                    val map=if(c.s("mode")==OutcomeMode.WORKING.name) working else shadow
+                    map[key]=(map[key]?:ResultStats()).add(c.d("net_r"))
+                }
+            }
+            return StatisticsSnapshot(builder.build(),ForecastMethodStats(working,shadow))
+        }
+        override fun closedPaperPage(limit:Int,offset:Int):List<PaperPosition> = db.rawQuery("SELECT * FROM paper_position WHERE status='CLOSED' ORDER BY ended DESC,id DESC LIMIT ? OFFSET ?",arrayOf(limit.toString(),offset.toString())).use { c -> buildList { while(c.moveToNext()) add(c.readPaper()) } }
         private fun count(sql: String): Int = db.rawQuery(sql,null).use { it.moveToFirst(); it.getInt(0) }
         override fun summary() = LedgerSummary(count("SELECT COUNT(*) FROM forecast WHERE route='WORKING'"),count("SELECT COUNT(*) FROM forecast WHERE route='SHADOW'"),count("SELECT COUNT(*) FROM outcome"))
     }

@@ -31,17 +31,18 @@ class MainActivity : ComponentActivity() {
         val filters = FilterManager(ledger)
         val feed = BinanceFeed(tracker)
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { feed.run("BTCUSDT") } }
-        setContent { MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF83B9FF), background = Color(0xFF10151F), surface = Color(0xFF1A2230))) { TradingShell(coordinator, feed, tracker, filters, PaperManager(ledger)) } }
+        setContent { MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF83B9FF), background = Color(0xFF10151F), surface = Color(0xFF1A2230))) { TradingShell(coordinator, feed, tracker, filters, PaperManager(ledger), StatisticsManager(ledger)) } }
     }
     override fun onDestroy() { val job = lifecycleScope.coroutineContext[kotlinx.coroutines.Job]; job?.invokeOnCompletion { ledger.close() }; super.onDestroy() }
 }
 private enum class Screen(val title: String, val symbol: String) {
     OVERVIEW("Обзор", "▦"), FORECASTS("Прогнозы", "◎"), TRADING("Торговля", "↕"), HISTORY("История", "≡")
 }
-@Composable private fun TradingShell(coordinator: ForecastCoordinator, feed: BinanceFeed, tracker: ForecastTracker, filters: FilterManager, paper: PaperManager) {
+@Composable private fun TradingShell(coordinator: ForecastCoordinator, feed: BinanceFeed, tracker: ForecastTracker, filters: FilterManager, paper: PaperManager, stats: StatisticsManager) {
     val market by feed.status.collectAsState()
     var tab by rememberSaveable { mutableStateOf(Screen.OVERVIEW.name) }
     var settings by rememberSaveable { mutableStateOf(false) }
+    var showStats by rememberSaveable { mutableStateOf(true) }
     var refresh by remember { mutableIntStateOf(0) }
     var summary by remember { mutableStateOf<LedgerSummary?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -74,7 +75,7 @@ private enum class Screen(val title: String, val symbol: String) {
                 FilterPanel(filters)
                 RiskPanel(paper)
                 InfoCard("Режимы", "Виртуальный — локальная симуляция. Демо и Live недоступны. Подключений и торговых ключей нет.")
-                InfoCard("О программе", "Версия 0.7.0 · Android 8+ · Математическое ядро без ИИ и самообучения.")
+                InfoCard("О программе", "Версия 0.8.0 · Android 8+ · Математическое ядро без ИИ и самообучения.")
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
                     InfoCard("Binance Futures · ${market.symbol}", market.message)
@@ -107,9 +108,15 @@ private enum class Screen(val title: String, val symbol: String) {
                     InfoCard("DEMO / LIVE", "Недоступны; ключи и отправка ордеров не реализованы.")
                 }
                 Screen.HISTORY -> {
-                    val closed=records.filterNot { it.open }
-                    if(closed.isEmpty()) InfoCard("История", "Нет завершённых рабочих прогнозов.")
-                    closed.forEach { ForecastCard(it) }
+                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected=showStats,onClick={showStats=true},label={Text("Сделки и статистика")})
+                        FilterChip(selected=!showStats,onClick={showStats=false},label={Text("Прогнозы")})
+                    }
+                    if(showStats) StatisticsPanel(stats) else {
+                        val closed=records.filterNot { it.open }
+                        if(closed.isEmpty()) InfoCard("История", "Нет завершённых рабочих прогнозов.")
+                        closed.forEach { ForecastCard(it) }
+                    }
                 }
             }
         }
