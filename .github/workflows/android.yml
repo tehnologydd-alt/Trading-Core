@@ -46,3 +46,61 @@ jobs:
           name: trading-core-debug
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trading-core-instrumentation
+          path: app/build/outputs/apk/androidTest/debug/*.apk
+          if-no-files-found: error
+  android-integration:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: trading-core-debug
+          path: apks/app
+      - uses: actions/download-artifact@v4
+        with:
+          name: trading-core-instrumentation
+          path: apks/test
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android 35 emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then manager=$(find "$sdk/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1); fi
+          test -x "$manager"
+          "$manager" --sdk_root="$sdk" 'emulator' 'platform-tools' 'system-images;android-35;google_apis;x86_64'
+          echo "$sdk/emulator" >> "$GITHUB_PATH"
+          echo "$sdk/platform-tools" >> "$GITHUB_PATH"
+          echo "$(dirname "$manager")" >> "$GITHUB_PATH"
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+      - name: Run SQLite and recovery instrumentation tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo no | avdmanager create avd --force -n trading-test -k 'system-images;android-35;google_apis;x86_64'
+          emulator -avd trading-test -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -no-boot-anim > emulator.log 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 3; done'
+          adb shell input keyevent 82
+          adb install -r "$(find apks/app -name '*.apk' -print -quit)"
+          adb install -r "$(find apks/test -name '*.apk' -print -quit)"
+          adb shell am instrument -w -r mobile.trading.core.test/androidx.test.runner.AndroidJUnitRunner | tee instrumentation.log
+          grep -Eq 'OK \([0-9]+ tests?\)' instrumentation.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-integration-logs
+          path: |
+            emulator.log
+            instrumentation.log
+          if-no-files-found: warn

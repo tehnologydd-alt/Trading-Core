@@ -47,4 +47,35 @@ class LedgerIntegrationTest {
             assertEquals(ForecastStatus.UNVERIFIED,ledger.trackingTransaction{tracked("eth")!!.status})
         }finally{ledger.close();copy.delete();SQLiteDatabase.deleteDatabase(dbFile)}
     }
+    @Test fun migrationFromSixPreservesWalletAndAddsOutbox(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val name="integration-migration.db"
+        val file=context.getDatabasePath(name)
+        SQLiteDatabase.deleteDatabase(file)
+        var ledger=SqlLedger(context,name)
+        try{
+            PaperManager(ledger).newAccount(100.0)
+            PaperManager(ledger).deposit(25.0)
+            PaperManager(ledger).configureRisk(RiskPolicy(leverage=12))
+            ledger.close()
+            // Reconstruct the exact v6 schema from v7 (only event table, index, triggers were added).
+            SQLiteDatabase.openDatabase(file.absolutePath,null,SQLiteDatabase.OPEN_READWRITE).use{db->
+                val names=db.rawQuery("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'event_%'",null).use{c->buildList{while(c.moveToNext())add(c.getString(0))}}
+                names.forEach{db.execSQL("DROP TRIGGER "+it)}
+                db.execSQL("DROP TABLE monitor_event")
+                db.version=6
+            }
+            ledger=SqlLedger(context,name)
+            val manager=PaperManager(ledger)
+            assertEquals(125.0,manager.snapshot().first.balance,0.000001)
+            assertEquals(12,manager.risk().leverage)
+            assertTrue(ledger.pendingEvents().isEmpty())
+            val tracker=ForecastTracker(ledger)
+            val key=SignalKey("BTCUSDT",60000,Setup.BREAKOUT,Phase.RANGE,Side.LONG)
+            FilterManager(ledger).disable(key,true)
+            val f=tracker.publish(Candidate("shadow",key,100,100.0,90.0,listOf(110.0,120.0,130.0)),200)
+            assertEquals(OutcomeMode.SHADOW,f!!.stored.route)
+            assertTrue(ledger.pendingEvents().isEmpty())
+        }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
+    }
 }
