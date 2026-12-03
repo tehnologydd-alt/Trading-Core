@@ -48,9 +48,18 @@ private enum class Screen(val title: String) {
     val targetId by target.collectAsState()
     val markets by feed.status.collectAsState()
     val favorites by feed.favorites.collectAsState()
+    val demoMarkets by runtime.demoPortfolio.status.collectAsState()
+    val demoFavorites by runtime.demoPortfolio.favorites.collectAsState()
+    var marketSource by rememberSaveable{mutableStateOf("LIVE")}
+    var forecastSource by rememberSaveable{mutableStateOf("LIVE")}
+    val demoStats=remember(runtime){StatisticsManager(runtime.demoLedger)}
+    val overviewFeed=if(marketSource=="DEMO")runtime.demoPortfolio else feed
+    val overviewMarkets=if(marketSource=="DEMO")demoMarkets else markets
+    val overviewFavorites=if(marketSource=="DEMO")demoFavorites else favorites
     var selected by rememberSaveable { mutableStateOf("BTCUSDT") }
     var selectAssets by rememberSaveable { mutableStateOf(false) }
-    val market=markets[selected.takeIf { it in favorites }?:favorites.first()]?:FeedStatus(symbol=selected.takeIf { it in favorites }?:favorites.first())
+    val overviewAsset=selected.takeIf{it in overviewFavorites}?:overviewFavorites.first()
+    val market=overviewMarkets[overviewAsset]?:FeedStatus(symbol=overviewAsset,environment=AccountEnvironment.valueOf(marketSource))
     var tab by rememberSaveable { mutableStateOf(Screen.OVERVIEW.name) }
     var settings by rememberSaveable { mutableStateOf(false) }
     var historyMode by rememberSaveable { mutableStateOf("VIRTUAL") }
@@ -59,6 +68,7 @@ private enum class Screen(val title: String) {
     var forecastTab by rememberSaveable { mutableIntStateOf(0) }
     var refresh by remember { mutableIntStateOf(0) }
     var summary by remember { mutableStateOf<LedgerSummary?>(null) }
+    var demoSummary by remember{mutableStateOf<LedgerSummary?>(null)}
     var error by remember { mutableStateOf<String?>(null) }
     var account by remember { mutableStateOf<Triple<PaperAccount,List<PaperPosition>,Boolean>?>(null) }
     val scope=rememberCoroutineScope()
@@ -75,12 +85,12 @@ private enum class Screen(val title: String) {
                     val a=paper.snapshot()
                     val linked=runtime.ledger.trackingTransaction { a.second.filter{it.status!=PaperStatus.CLOSED}.mapNotNull{p->tracked(p.id)?.let{p.id to it}}.toMap() }
                     val demoIds=DemoAutoStore(runtime.context).activeStates().map{it.getString("signal")}
-                    val pinned=runtime.ledger.trackingTransaction{demoIds.mapNotNull{tracked(it)}}
-                    val list=(pinned+tracker.list()).distinctBy{it.candidate.id}
+                    val pinned=runtime.ledger.trackingTransaction{demoIds.filter{AccountEnvironment.forForecast(it)==AccountEnvironment.LIVE}.mapNotNull{tracked(it)}}+runtime.demoLedger.trackingTransaction{demoIds.filter{AccountEnvironment.forForecast(it)==AccountEnvironment.DEMO}.mapNotNull{tracked(it)}}
+                    val list=(pinned+tracker.list()+runtime.demoTracker.list()).distinctBy{it.candidate.id}
                     val info=loadForecastExecutions(runtime.context,runtime.ledger,(list.map{it.candidate.id}+listOfNotNull(target.value)).toSet())
-                    Triple(Triple(coordinator.summary(),list,a),linked,info)
+                    Triple(Triple(coordinator.summary() to ForecastCoordinator(runtime.demoLedger).summary(),list,a),linked,info)
                 }
-                summary=snapshot.first.first; records=snapshot.first.second; account=snapshot.first.third; positionForecasts=snapshot.second; execution=snapshot.third; executionNow=System.currentTimeMillis(); error=null
+                summary=snapshot.first.first.first;demoSummary=snapshot.first.first.second; records=snapshot.first.second; account=snapshot.first.third; positionForecasts=snapshot.second; execution=snapshot.third; executionNow=System.currentTimeMillis(); error=null
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) { error = "Не удалось прочитать локальную базу: ${e.javaClass.simpleName}" }
             kotlinx.coroutines.delay(2000)
@@ -90,7 +100,7 @@ private enum class Screen(val title: String) {
         var record by remember(id) { mutableStateOf<TrackedForecast?>(null) }
         var loaded by remember(id) { mutableStateOf(false) }
         LaunchedEffect(id) {
-            try { record=withContext(Dispatchers.IO){runtime.ledger.trackingTransaction { tracked(id) } } }
+            try { record=withContext(Dispatchers.IO){(if(AccountEnvironment.forForecast(id)==AccountEnvironment.DEMO)runtime.demoLedger else runtime.ledger).trackingTransaction { tracked(id) } } }
             catch(e:kotlinx.coroutines.CancellationException){throw e}
             catch(e:Exception){error=e.message?:"Не удалось открыть прогноз"}
             finally{loaded=true}
@@ -98,7 +108,7 @@ private enum class Screen(val title: String) {
         AlertDialog(onDismissRequest={target.value=null},title={Text("Прогноз из уведомления")},text={
             Column(Modifier.heightIn(max=480.dp).verticalScroll(ScrollState(0))){
                 val f=record
-                if(f!=null)ForecastCard(f,markets[f.candidate.key.asset]?.candles.orEmpty(),execution=execution[f.candidate.id],executionNow=executionNow) else Text(if(loaded)"Запись не найдена" else "Загрузка")
+                if(f!=null)ForecastCard(f,(if(AccountEnvironment.forForecast(f.candidate.id)==AccountEnvironment.DEMO)demoMarkets else markets)[f.candidate.key.asset]?.candles.orEmpty(),execution=execution[f.candidate.id],executionNow=executionNow) else Text(if(loaded)"Запись не найдена" else "Загрузка")
             }
         },confirmButton={TextButton(onClick={target.value=null}){Text("Закрыть")}})
     }
@@ -120,21 +130,23 @@ private enum class Screen(val title: String) {
                 when(settingsTab) {
                     0 -> FilterPanel(filters)
                     1 -> RiskPanel(paper)
-                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — чтение счёта, ручное исполнение предстоит."); InfoCard("Trading Core","Версия 0.17.5 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
+                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — чтение счёта, ручное исполнение предстоит."); InfoCard("Trading Core","Версия 0.18.0 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
                 }
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
                     MonitorPanel(runtime)
-                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){ Text("Избранное · ${favorites.size}/3",style=MaterialTheme.typography.titleMedium); TextButton(onClick={selectAssets=true}){Text("Выбрать активы")} }
-                    favorites.forEach { asset -> AssetTile(asset,markets[asset],market.symbol==asset){ selected=asset } }
-                    if(selectAssets) AssetPicker(feed,onClose={selectAssets=false})
+                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){listOf("LIVE","DEMO").forEach{source->FilterChip(selected=marketSource==source,onClick={marketSource=source},label={Text(source)})}}
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){ Text("Избранное · ${overviewFavorites.size}/3",style=MaterialTheme.typography.titleMedium); TextButton(onClick={selectAssets=true}){Text("Выбрать активы")} }
+                    overviewFavorites.forEach { asset -> AssetTile(asset,overviewMarkets[asset],market.symbol==asset){ selected=asset } }
+                    if(selectAssets) key(marketSource){AssetPicker(overviewFeed,onClose={selectAssets=false})}
                     MarketDashboard(market)
-                    AccountDashboard(account?.first,account?.third)
-                    SectionHeading("Прогнозы","Статистика журнала")
+                    if(marketSource=="LIVE")AccountDashboard(account?.first,account?.third)
+                    val sourceSummary=if(marketSource=="DEMO")demoSummary else summary
+                    SectionHeading("Прогнозы · "+marketSource,"Независимый журнал")
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        MetricTile("Рабочие",summary?.working?.toString() ?: "—",Modifier.weight(1f))
-                        MetricTile("Контроль",summary?.shadow?.toString() ?: "—",Modifier.weight(1f))
-                        MetricTile("Результаты",summary?.completed?.toString() ?: "—",Modifier.weight(1f))
+                        MetricTile("Рабочие",sourceSummary?.working?.toString() ?: "—",Modifier.weight(1f))
+                        MetricTile("Контроль",sourceSummary?.shadow?.toString() ?: "—",Modifier.weight(1f))
+                        MetricTile("Результаты",sourceSummary?.completed?.toString() ?: "—",Modifier.weight(1f))
                     }
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                         Button(onClick={tab=Screen.FORECASTS.name},modifier=Modifier.weight(1f)){Text("Прогнозы")}
@@ -143,14 +155,15 @@ private enum class Screen(val title: String) {
                     OutlinedButton(onClick = { refresh++ }) { Text("Обновить данные") }
                 }
                 Screen.FORECASTS -> {
-                    val open=records.filter { it.open || execution[it.candidate.id]?.demo?.optString("phase")?.let{p->p!="DONE"}==true }
+                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){listOf("LIVE","DEMO").forEach{source->FilterChip(selected=forecastSource==source,onClick={forecastSource=source},label={Text(source)})}}
+                    val open=records.filter { f->(AccountEnvironment.forForecast(f.candidate.id).name==forecastSource || (forecastSource=="DEMO"&&execution[f.candidate.id]?.demo!=null))&&(f.open || execution[f.candidate.id]?.demo?.optString("phase")?.let{p->p!="DONE"}==true) }
                     SectionHeading("Актуальные прогнозы","Рабочий поток и незавершённые DEMO-циклы")
                     Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                         listOf("Все","Ожидают","Активные").forEachIndexed { i,label -> FilterChip(selected=forecastTab==i,onClick={forecastTab=i},label={Text(label)}) }
                     }
                     val visible=open.filter { forecastTab==0 || (forecastTab==1 && it.status==ForecastStatus.WAITING) || (forecastTab==2 && (it.status==ForecastStatus.ACTIVE || execution[it.candidate.id]?.demo?.optString("phase")?.let{p->p!="DONE"}==true)) }
                     if(visible.isEmpty()) InfoCard("Нет прогнозов","Система ожидает подходящие рыночные условия.")
-                    visible.forEach { f -> key(f.candidate.id){ForecastCard(f,markets[f.candidate.key.asset]?.candles.orEmpty(),execution=execution[f.candidate.id],executionNow=executionNow)} }
+                    visible.forEach { f -> key(f.candidate.id){ForecastCard(f,(if(AccountEnvironment.forForecast(f.candidate.id)==AccountEnvironment.DEMO)demoMarkets else markets)[f.candidate.key.asset]?.candles.orEmpty(),execution=execution[f.candidate.id],executionNow=executionNow)} }
                     Text("Заблокированные сигналы не публикуются.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Screen.TRADING -> {
@@ -160,7 +173,7 @@ private enum class Screen(val title: String) {
                         FilterChip(selected=accountView=="LIVE",onClick={accountView="LIVE"},label={Text("LIVE")})
                     }
                     if(accountView!="VIRTUAL") {
-                        androidx.compose.runtime.key(accountView){ DemoPanel(core.AccountEnvironment.valueOf(accountView),favorites) }
+                        androidx.compose.runtime.key(accountView){ DemoPanel(core.AccountEnvironment.valueOf(accountView),if(accountView=="DEMO")demoFavorites else favorites) }
                     } else {
                     SectionHeading("Виртуальная торговля","Без отправки ордеров на биржу")
                     AccountDashboard(account?.first,account?.third)
@@ -191,8 +204,9 @@ private enum class Screen(val title: String) {
                         "DEMO"->DemoClosedHistory(runtime.context)
                         "LIVE"->LiveIncomeHistory(runtime.context)
                         else->{
-                        ForecastStatisticsPanel(stats)
-                        val closed=records.filterNot { it.open || execution[it.candidate.id]?.demo?.optString("phase")?.let{p->p!="DONE"}==true }
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){listOf("LIVE","DEMO").forEach{source->FilterChip(selected=forecastSource==source,onClick={forecastSource=source},label={Text(source)})}}
+                        ForecastStatisticsPanel(if(forecastSource=="DEMO")demoStats else stats)
+                        val closed=records.filter{AccountEnvironment.forForecast(it.candidate.id).name==forecastSource}.filterNot { it.open || execution[it.candidate.id]?.demo?.optString("phase")?.let{p->p!="DONE"}==true }
                         if(closed.isEmpty()) InfoCard("История", "Нет завершённых рабочих прогнозов.")
                         closed.forEach { f -> key(f.candidate.id){ForecastCard(f,emptyList(),initiallyExpanded=false,execution=execution[f.candidate.id],executionNow=executionNow)} }
                     }}}
@@ -222,7 +236,7 @@ private fun stamp(value: Long): String = java.text.SimpleDateFormat("dd.MM HH:mm
     Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)) {
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
-                Column(Modifier.weight(1f)) { Text(c.key.asset,style=MaterialTheme.typography.titleLarge); Text("M${c.key.timeframeMs/60000} · ${setupLabel(c.key.setup)}",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant) }
+                Column(Modifier.weight(1f)) { Text(c.key.asset,style=MaterialTheme.typography.titleLarge); Text("${AccountEnvironment.forForecast(c.id).name} · M${c.key.timeframeMs/60000} · ${setupLabel(c.key.setup)}",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant) }
                 StatusPill(c.key.side.name,if(c.key.side==Side.LONG) Positive else Negative)
             }
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {

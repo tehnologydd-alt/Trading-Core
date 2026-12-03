@@ -53,7 +53,7 @@ interface TrackingLedger : ForecastLedger {
     fun <T> trackingTransaction(block: TrackingTransaction.() -> T): T
 }
 /** Single feed writer; transition and eligible outcome committed together. No SQL on unchanged ticks. */
-class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle: ForecastLifecycle = ForecastLifecycle(), filter: SignalFilter = SignalFilter(), private val paper: PaperEngine = PaperEngine()) {
+class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle: ForecastLifecycle = ForecastLifecycle(), filter: SignalFilter = SignalFilter(), private val paper: PaperEngine = PaperEngine(), private val simulatePaper:Boolean=true) {
     private val coordinator=ForecastCoordinator(ledger,filter)
     private val active=linkedMapOf<String,TrackedForecast>()
     private var selectedAssets: Set<String>? = null
@@ -73,7 +73,7 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
         selectedAssets=next.toSet()
     }
     @Synchronized fun gap(now: Long,asset:String?=null) {
-        ledger.trackingTransaction { openTracked().filter { asset==null || it.candidate.key.asset==asset }.forEach { val next=lifecycle.gap(it,now); saveTracked(next); (this as? PaperTransaction)?.let { tx -> paper.transition(tx,next) } } }
+        ledger.trackingTransaction { openTracked().filter { asset==null || it.candidate.key.asset==asset }.forEach { val next=lifecycle.gap(it,now); saveTracked(next); if(simulatePaper)(this as? PaperTransaction)?.let { tx -> paper.transition(tx,next) } } }
         if(asset==null) active.clear() else active.entries.removeAll { it.value.candidate.key.asset==asset }
     }
     @Synchronized fun publish(c: Candidate, now: Long): TrackedForecast? {
@@ -100,15 +100,15 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
         }
         if(changed.isEmpty() && protective.isEmpty()) return
         ledger.trackingTransaction {
-            (this as? PaperTransaction)?.let { tx -> protective.forEach { paper.onPrice(tx,it,t) } }
+            if(simulatePaper)(this as? PaperTransaction)?.let { tx -> protective.forEach { paper.onPrice(tx,it,t) } }
             changed.forEach { f ->
                 saveTracked(f)
-                (this as? PaperTransaction)?.let { paper.transition(it,f,active[f.candidate.id]?.status==ForecastStatus.WAITING) }
+                if(simulatePaper)(this as? PaperTransaction)?.let { paper.transition(it,f,active[f.candidate.id]?.status==ForecastStatus.WAITING) }
                 if(f.netR!=null) coordinator.settleIn(this,f.candidate.id,checkNotNull(f.endedAt),f.netR)
             }
         }
         changed.forEach { if(it.open) active[it.candidate.id]=it else active.remove(it.candidate.id) }
     }
-    @Synchronized fun recoverPaper(asset:String,t:MarketTrade): Boolean = ledger.trackingTransaction { val tx=this as? RiskTransaction ?: return@trackingTransaction true; paper.recover(tx,asset,t); tx.uncertainPositions(asset).isEmpty() }
+    @Synchronized fun recoverPaper(asset:String,t:MarketTrade): Boolean = ledger.trackingTransaction { if(!simulatePaper)return@trackingTransaction true; val tx=this as? RiskTransaction ?: return@trackingTransaction true; paper.recover(tx,asset,t); tx.uncertainPositions(asset).isEmpty() }
     fun list(workingOnly: Boolean=true,limit: Int=100): List<TrackedForecast> = ledger.trackingTransaction { listTracked(workingOnly,limit.coerceIn(1,500)) }
 }

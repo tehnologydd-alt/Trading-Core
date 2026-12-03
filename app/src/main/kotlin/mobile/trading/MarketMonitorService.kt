@@ -25,6 +25,9 @@ internal class TradingRuntime private constructor(val context:Context) {
     val ledger=SqlLedger(context)
     val tracker=ForecastTracker(ledger)
     val portfolio=MarketPortfolio(context,tracker)
+    val demoLedger=SqlLedger(context,"demo_forecast.db")
+    val demoTracker=ForecastTracker(demoLedger,simulatePaper=false)
+    val demoPortfolio=MarketPortfolio(context,demoTracker,core.AccountEnvironment.DEMO,portfolio.favorites.value)
     val demoObserver=DemoAccountObserver(context)
     val liveObserver=DemoAccountObserver(context,core.AccountEnvironment.LIVE)
     private val prefs=context.getSharedPreferences("monitor",Context.MODE_PRIVATE)
@@ -71,8 +74,10 @@ class MarketMonitorService:Service(){
                     try{
                         // A new process/service cannot prove events during downtime.
                         runtime.tracker.gap(System.currentTimeMillis())
+                        runtime.demoTracker.gap(System.currentTimeMillis())
                         coroutineScope{
                             launch{runtime.portfolio.run()}
+                            launch{runtime.demoPortfolio.run()}
                             launch{dispatchEvents()}
                             launch{DemoAutoEngine(runtime).run()}
                             launch{runtime.demoObserver.run()}
@@ -83,7 +88,7 @@ class MarketMonitorService:Service(){
                     }catch(e:CancellationException){throw e}
                     catch(e:Exception){reason="Наблюдение остановлено: "+(e.message?:e.javaClass.simpleName);runtime.setWanted(false);stopSelf()}
                     finally{
-                        try{runtime.tracker.gap(System.currentTimeMillis())}
+                        try{runtime.tracker.gap(System.currentTimeMillis());runtime.demoTracker.gap(System.currentTimeMillis())}
                         finally{runtime.setStatus(MonitorStatus(detail=reason))}
                     }
                 }
@@ -96,7 +101,7 @@ class MarketMonitorService:Service(){
         val store=DemoAutoStore(runtime.context)
         while(currentCoroutineContext().isActive){
             if(vault.exists()){
-                val symbols=(runtime.portfolio.favorites.value+store.states().map{it.optString("symbol")}+runtime.demoObserver.state.value.snapshot?.positions.orEmpty().map{it.symbol}+listOfNotNull(DemoIntentJournal(runtime.context).read()?.symbol)).filter{it.matches(Regex("[A-Z0-9]{1,20}USDT"))}.distinct().take(10)
+                val symbols=(runtime.demoPortfolio.favorites.value+store.states().map{it.optString("symbol")}+runtime.demoObserver.state.value.snapshot?.positions.orEmpty().map{it.symbol}+listOfNotNull(DemoIntentJournal(runtime.context).read()?.symbol)).filter{it.matches(Regex("[A-Z0-9]{1,20}USDT"))}.distinct().take(10)
                 val client=DemoHistoryClient(runtime.context)
                 try{client.load(symbols)}catch(e:CancellationException){throw e}catch(_:Exception){}finally{client.close()}
             }
@@ -105,18 +110,18 @@ class MarketMonitorService:Service(){
     }
     private suspend fun dispatchEvents(){
         while(currentCoroutineContext().isActive){
-            for(e in runtime.ledger.pendingEvents()){
+            for(ledger in listOf(runtime.ledger,runtime.demoLedger))for(e in ledger.pendingEvents()){
                 val channel=if(e.kind=="TRADE") TRADE_CHANNEL else SIGNAL_CHANNEL
                 val allowed=notifications.areNotificationsEnabled() && (Build.VERSION.SDK_INT<33 || checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED) && notifications.getNotificationChannel(channel)?.importance!=NotificationManager.IMPORTANCE_NONE
                 // Keep journal entries even if alerts disabled. Do not flood on next permission grant.
                 if(allowed && System.currentTimeMillis()-e.time<=15*60_000L){
                     val i=Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(FORECAST_ID,e.forecastId)
-                    val id=(e.seq%2_000_000_000L).toInt()+1000
+                    val id=(e.seq%900_000_000L).toInt()+if(ledger===runtime.demoLedger)1_000_001_000 else 1000
                     val click=PendingIntent.getActivity(this,id,i,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-                    val note=Notification.Builder(this,channel).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(e.asset+" · "+if(e.kind=="TRADE")"Virtual" else "Прогноз").setContentText(e.message).setStyle(Notification.BigTextStyle().bigText(e.message)).setContentIntent(click).setAutoCancel(true).build()
+                    val note=Notification.Builder(this,channel).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(e.asset+" · "+if(e.kind=="TRADE")"Virtual" else if(ledger===runtime.demoLedger)"Прогноз DEMO" else "Прогноз LIVE").setContentText(e.message).setStyle(Notification.BigTextStyle().bigText(e.message)).setContentIntent(click).setAutoCancel(true).build()
                     try{notifications.notify(id,note)}catch(_:SecurityException){}
                 }
-                runtime.ledger.markEventHandled(e.seq)
+                ledger.markEventHandled(e.seq)
             }
             delay(1000)
         }

@@ -5,7 +5,10 @@ import javax.crypto.spec.SecretKeySpec
 
 enum class AccountEnvironment(val host:String,val hostname:String){
     DEMO("https://demo-fapi.binance.com","demo-fapi.binance.com"),
-    LIVE("https://fapi.binance.com","fapi.binance.com")
+    LIVE("https://fapi.binance.com","fapi.binance.com");
+    val wsHost:String get()=if(this==DEMO)"wss://demo-fstream.binance.com" else "wss://fstream.binance.com"
+    fun forecastId(id:String):String=if(this==DEMO)"demo:"+id else id
+    companion object { fun forForecast(id:String)=if(id.startsWith("demo:"))DEMO else LIVE }
 }
 /** Account reads only; explicit environment and fixed endpoint allowlist. */
 object DemoProtocol {

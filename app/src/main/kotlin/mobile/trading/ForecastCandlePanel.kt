@@ -56,7 +56,7 @@ private object CandleHistory {
         if(!expanded)return@LaunchedEffect
         do{
             loading=history.isEmpty();error=null
-            try{history=CandleHistory.load(c)}
+            try{history=CandleHistory.load(c,AccountEnvironment.forForecast(c.id)==AccountEnvironment.DEMO)}
             catch(e:CancellationException){throw e}
             catch(e:Exception){error=e.message?:"Не удалось загрузить свечи"}
             finally{loading=false}
@@ -79,10 +79,10 @@ private object CandleHistory {
             Text("M1 · "+format.format(java.util.Date(view.first().closeTime))+" — "+format.format(java.util.Date(view.last().closeTime)),style=MaterialTheme.typography.labelSmall)
             Text(if(anchor!=null)"SL рассчитан от свечи "+format.format(java.util.Date(anchor)) else "Исходная свеча SL не подтверждена",style=MaterialTheme.typography.labelSmall,color=if(anchor==null)Amber else MaterialTheme.colorScheme.onSurfaceVariant)
             f.enteredAt?.let{Text("Свеча входа: "+format.format(java.util.Date(it)),style=MaterialTheme.typography.labelSmall)}
-            if(demo!=null)Text("Исходный прогноз · публичный рынок Binance Futures, не график DEMO.",style=MaterialTheme.typography.labelSmall)
+            Text("Источник прогноза: "+AccountEnvironment.forForecast(c.id).name+" · не подтверждение исполнений.",style=MaterialTheme.typography.labelSmall)
             if((visibleEnd==null&&System.currentTimeMillis()>last)||(visibleEnd!=null&&visibleEnd>last))Text("Показано начало прогноза (до 90 минут после сигнальной свечи).",style=MaterialTheme.typography.labelSmall)
             val touches=TargetObservation.observed(c.key.side,c.targets,f.enteredAt,bars,visibleEnd?:System.currentTimeMillis(),c.key.timeframeMs)
-            Text("Касания целей публичного рынка по закрытым M1: "+(if(touches.isEmpty())"не обнаружены в доступных свечах" else touches.sorted().joinToString{ "TP"+(it+1) })+". Не подтверждает исполнение DEMO.",style=MaterialTheme.typography.bodySmall)
+            Text("Касания целей рынка прогноза по закрытым M1: "+(if(touches.isEmpty())"не обнаружены в доступных свечах" else touches.sorted().joinToString{ "TP"+(it+1) })+". Не подтверждает исполнение DEMO.",style=MaterialTheme.typography.bodySmall)
         }else if(!loading)Text("Свечи недоступны — только сохранённые уровни.",color=Amber,style=MaterialTheme.typography.bodySmall)
         if(loading)LinearProgressIndicator(Modifier.fillMaxWidth())
         error?.let{Text(it,color=Amber,style=MaterialTheme.typography.bodySmall);TextButton(onClick={retry++}){Text("Повторить")}}

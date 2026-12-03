@@ -11,12 +11,12 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 import android.os.SystemClock
 
-data class FeedStatus(val message: String = "Остановлен", val symbol: String = "BTCUSDT", val price: Double? = null, val flow: Flow? = null, val bars: Int = 0, val phase: Phase? = null, val reason: String = "", val candles: List<Candle> = emptyList(), val tradeAge:Long?=null, val depthAge:Long?=null, val reconnects:Int=0, val lastError:String?=null, val sampledElapsedMs:Long?=null)
+data class FeedStatus(val message: String = "Остановлен", val symbol: String = "BTCUSDT", val price: Double? = null, val flow: Flow? = null, val bars: Int = 0, val phase: Phase? = null, val reason: String = "", val candles: List<Candle> = emptyList(), val tradeAge:Long?=null, val depthAge:Long?=null, val reconnects:Int=0, val lastError:String?=null, val sampledElapsedMs:Long?=null,val environment:AccountEnvironment=AccountEnvironment.LIVE)
 /** Foreground-only public USD-M data; no keys, no order submission. */
-class BinanceFeed(private val tracker: ForecastTracker) {
-    private val client=OkHttpClient.Builder().connectTimeout(10,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS).pingInterval(20,TimeUnit.SECONDS).build()
-    private val mutable=MutableStateFlow(FeedStatus()); val status=mutable.asStateFlow()
-    private fun rest(path: String): String = client.newCall(Request.Builder().url("https://fapi.binance.com$path").build()).execute().use { r -> check(r.isSuccessful) { "HTTP ${r.code}" }; checkNotNull(r.body).string() }
+class BinanceFeed(private val tracker: ForecastTracker,private val environment:AccountEnvironment=AccountEnvironment.LIVE) {
+    private val client=OkHttpClient.Builder().connectTimeout(10,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS).pingInterval(20,TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build()
+    private val mutable=MutableStateFlow(FeedStatus(environment=environment)); val status=mutable.asStateFlow()
+    private fun rest(path: String): String = client.newCall(Request.Builder().url(environment.host+path).build()).execute().use { r -> check(r.isSuccessful) { "HTTP ${r.code}" }; checkNotNull(r.body).string() }
     private fun levels(a: JSONArray)=List(a.length()) { i -> a.getJSONArray(i).let { Level(it.getDouble(0),it.getDouble(1)) } }
     suspend fun run(symbol: String) = withContext(Dispatchers.IO) {
         require(symbol.matches(Regex("[A-Z0-9]{1,20}USDT")))
@@ -28,7 +28,7 @@ class BinanceFeed(private val tracker: ForecastTracker) {
             catch(e: TimeoutCancellationException) { if(SystemClock.elapsedRealtime()-connectedAt>=60_000)delayMs=1000; reconnects++; lastError="TIMEOUT"; mutable.value=mutable.value.copy(message="Тайм-аут потока",price=null,flow=null,reconnects=reconnects,lastError=lastError); delay(delayMs); delayMs=(delayMs*2).coerceAtMost(30_000) }
             catch(e: CancellationException) { throw e }
             catch(e: Exception) { if(SystemClock.elapsedRealtime()-connectedAt>=60_000)delayMs=1000; reconnects++; lastError=e.message?.take(100)?:e.javaClass.simpleName; mutable.value=mutable.value.copy(message="Переподключение",price=null,flow=null,reconnects=reconnects,lastError=lastError); delay(delayMs); delayMs=(delayMs*2).coerceAtMost(30_000) }
-        } } finally { mutable.value=FeedStatus(symbol=symbol); tracker.gap(System.currentTimeMillis(),symbol) }
+        } } finally { mutable.value=FeedStatus(symbol=symbol,environment=environment); tracker.gap(System.currentTimeMillis(),symbol) }
     }
     private suspend fun session(symbol: String,reconnects:Int,lastError:String?):Unit = coroutineScope {
         val before=SystemClock.elapsedRealtime()
@@ -43,8 +43,11 @@ class BinanceFeed(private val tracker: ForecastTracker) {
             override fun onClosed(ws: WebSocket,code: Int,reason: String) { inbox.close(IllegalStateException("WS $code")) }
             override fun onClosing(ws: WebSocket,code: Int,reason: String) { inbox.close(IllegalStateException("WS $code")); ws.close(code,null) }
         })
-        val depth=connect("wss://fstream.binance.com/public/ws/$lower@depth20@100ms")
-        val market=connect("wss://fstream.binance.com/market/stream?streams=$lower@aggTrade/$lower@kline_1m")
+        val legacy=environment==AccountEnvironment.DEMO&&reconnects%2==1
+        val depthRoute=if(legacy)"/ws/" else "/public/ws/"
+        val marketRoute=if(legacy)"/stream" else "/market/stream"
+        val depth=connect(environment.wsHost+depthRoute+lower+"@depth20@100ms")
+        val market=connect(environment.wsHost+marketRoute+"?streams="+lower+"@aggTrade/"+lower+"@kline_1m")
         try {
             val book=TopBook(); val trades=TradeWindow(); val bars=sortedMapOf<Long,Candle>(); val core=MarketCore()
             val loadedAt=now()
@@ -76,8 +79,8 @@ class BinanceFeed(private val tracker: ForecastTracker) {
                     val flow=if(b!=null && t!=null && latest!=null && kotlin.math.abs(book.time-latest.time)<=2000) OrderFlow.calculate(minOf(book.time,latest.time),b.first,b.second,t.first,t.second) else null
                     if(!recovered && flow!=null && latest!=null && now-latest.time in 0..2000) { recovered=tracker.recoverPaper(symbol,latest) }
                     val analysis=core.analyze(symbol,60_000,bars.values.toList(),flow,now)
-                    analysis.candidates.forEach { tracker.publish(it,now) }
-                    mutable.value=FeedStatus(if(flow!=null) "Синхронизирован" else if(latest==null) "Нет потока сделок" else if(b==null) "Стакан не готов" else if(t==null) "Прогрев 30 секунд или устаревшие сделки" else "Потоки не согласованы",symbol,latest?.takeIf { now-it.time in 0..5000 }?.price,flow,bars.size,analysis.state.phase,analysis.reason,bars.values.toList().takeLast(60),latest?.let{now-it.time},book.time.takeIf{it>0}?.let{now-it},reconnects,lastError,SystemClock.elapsedRealtime())
+                    analysis.candidates.forEach { tracker.publish(it.copy(id=environment.forecastId(it.id)),now) }
+                    mutable.value=FeedStatus(if(flow!=null) "Синхронизирован" else if(latest==null) "Нет потока сделок" else if(b==null) "Стакан не готов" else if(t==null) "Прогрев 30 секунд или устаревшие сделки" else "Потоки не согласованы",symbol,latest?.takeIf { now-it.time in 0..5000 }?.price,flow,bars.size,analysis.state.phase,analysis.reason,bars.values.toList().takeLast(60),latest?.let{now-it.time},book.time.takeIf{it>0}?.let{now-it},reconnects,lastError,SystemClock.elapsedRealtime(),environment)
                     lastUi=now
                 }
             }

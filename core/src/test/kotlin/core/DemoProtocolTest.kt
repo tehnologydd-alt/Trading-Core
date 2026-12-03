@@ -1,6 +1,11 @@
 package core
 
 fun main(){
+    check(AccountEnvironment.DEMO.forecastId("BTCUSDT:1")=="demo:BTCUSDT:1")
+    check(AccountEnvironment.LIVE.forecastId("BTCUSDT:1")=="BTCUSDT:1")
+    check(AccountEnvironment.forForecast("demo:BTCUSDT:1")==AccountEnvironment.DEMO)
+    check(AccountEnvironment.forForecast("BTCUSDT:1")==AccountEnvironment.LIVE)
+    check(AccountEnvironment.DEMO.wsHost!=AccountEnvironment.LIVE.wsHost)
     val secret=ByteArray(20){0x0b.toByte()}
     check(DemoProtocol.hmac(secret,"Hi There")=="b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7")
     println("PASS DEMO HMAC RFC 4231")

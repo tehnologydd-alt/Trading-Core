@@ -209,7 +209,7 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
             if(failed||!store.enabled()||!runtime.wantsMonitoring())return
             val active=store.activeStates()
             val policy=riskStore.read()
-            val maxPositions=minOf(3,policy.maxPositions,runtime.portfolio.favorites.value.size)
+            val maxPositions=minOf(3,policy.maxPositions,runtime.demoPortfolio.favorites.value.size)
             if(active.size>=maxPositions){store.message("DEMO: сопровождается "+active.size+" / "+maxPositions+" позиций");return}
             val checkTime=System.currentTimeMillis()
             if(active.any{it.getString("phase")!="MONITOR"||it.optString("moveState").isNotBlank()||it.optString("slStatus")!="NEW"||checkTime-it.optLong("slCheckedAt",0) !in 0..30_000||checkTime-it.optLong("positionCheckedAt",0) !in 0..30_000||it.optString("lastError").isNotBlank()}){
@@ -222,12 +222,12 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
             val previous=manual.read()
             check(previous==null||DemoOrderProtocol.terminal(previous.status)){"Сначала завершите ручной DEMO-ордер"}
             val now=System.currentTimeMillis()
-            val f=runtime.tracker.list(limit=100).filter{it.status==ForecastStatus.ACTIVE&&it.stored.route==OutcomeMode.WORKING&&it.enteredAt!=null}.filter{
-                val t=it.enteredAt!!;t>store.armedAt()&&now-t in -2000..30_000&&it.hits==0&&it.candidate.key.asset in runtime.portfolio.favorites.value&&it.candidate.key.asset !in occupied&&it.candidate.id !in seen
+            val f=runtime.demoTracker.list(limit=100).filter{it.status==ForecastStatus.ACTIVE&&it.stored.route==OutcomeMode.WORKING&&it.enteredAt!=null}.filter{
+                val t=it.enteredAt!!;t>store.armedAt()&&now-t in -2000..30_000&&it.hits==0&&it.candidate.key.asset in runtime.demoPortfolio.favorites.value&&it.candidate.key.asset !in occupied&&it.candidate.id !in seen
             }.maxByOrNull{it.enteredAt!!}
             if(f==null){store.message("DEMO: "+active.size+" / "+maxPositions+" · ожидание нового входа");return}
             if(DemoExecutionArchive(context).use{it.read(setOf(f.candidate.id)).isNotEmpty()})return
-            val m=runtime.portfolio.status.value[f.candidate.key.asset]
+            val m=runtime.demoPortfolio.status.value[f.candidate.key.asset]
             if(m?.flow==null||freshQuote(m.price,m.tradeAge,m.sampledElapsedMs,android.os.SystemClock.elapsedRealtime())==null){store.message("Авто DEMO: нет свежего потока");return}
             // Dedicated account: only positions and orders owned by existing cycles are allowed.
             check(!api.obj("/fapi/v1/positionSide/dual").getBoolean("dualSidePosition")){"Требуется One-way"}
@@ -237,7 +237,7 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
             val usdt=(0 until assets.length()).map{assets.getJSONObject(it)}.first{it.getString("asset")=="USDT"}
             val available=usdt.getString("availableBalance").toBigDecimal();val balance=usdt.getString("walletBalance").toBigDecimal()
             check(available.signum()>0&&balance.signum()>0){"Нет доступной маржи DEMO"}
-            val c=f.candidate;val long=c.key.side==Side.LONG
+            val c=f.candidate;check(AccountEnvironment.forForecast(c.id)==AccountEnvironment.DEMO){"DEMO: неверный источник прогноза"};val long=c.key.side==Side.LONG
             val rules=api.rules(c.key.asset)
             val daily=api.dailyNet()
             val reserved=active.fold(BigDecimal.ZERO){sum,s->sum+reservedRisk(s)}
@@ -257,14 +257,14 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
             val s=JSONObject().put("phase","ENTRY_PENDING").put("signal",c.id).put("base","ta-"+UUID.randomUUID().toString().replace("-","").take(26))
                 .put("symbol",c.key.asset).put("side",draft.side).put("entry",plain(entry)).put("stop",plain(stop)).put("qty",plain(qty))
                 .put("targets",JSONArray(targets.map{plain(it)})).put("step",plain(rules.step)).put("minQty",plain(rules.minQty)).put("minNotional",plain(rules.minNotional))
-                .put("account",fingerprint(apiKey)).put("index",0)
+                .put("account",fingerprint(apiKey)).put("marketSource","DEMO").put("index",0)
                 .put("actualLeverage",config.getInt("leverage").toString()).put("marginType",config.optString("marginType"))
                 .put("tick",plain(rules.tick)).put("feeRate",plain(fee)).put("breakEven",true)
                 .put("dailyNetBefore",plain(daily)).put("beState","WAITING")
             // Preflight can take time: recheck the same forecast immediately before recording/sending.
             if(!store.enabled()||!runtime.wantsMonitoring())return
-            val still=runtime.ledger.trackingTransaction{tracked(c.id)}
-            val fresh=runtime.portfolio.status.value[c.key.asset]
+            val still=runtime.demoLedger.trackingTransaction{tracked(c.id)}
+            val fresh=runtime.demoPortfolio.status.value[c.key.asset]
             if(still?.status!=ForecastStatus.ACTIVE||still.hits!=0||System.currentTimeMillis()-f.enteredAt!! !in -2000..30_000||fresh?.flow==null||freshQuote(fresh.price,fresh.tradeAge,fresh.sampledElapsedMs,android.os.SystemClock.elapsedRealtime())==null){store.message("DEMO: прогноз устарел до отправки");return}
             verifyOwned(api,active)
             // Recheck portfolio risk after the slower preflight. Existing exposure is conservatively reserved at original size.

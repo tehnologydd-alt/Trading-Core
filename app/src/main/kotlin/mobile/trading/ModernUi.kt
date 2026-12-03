@@ -69,7 +69,7 @@ private fun reasonLabel(reason:String)=when(reason){
     Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
-                Column(Modifier.weight(1f)){Text(m.symbol,style=MaterialTheme.typography.titleLarge);Text("Binance Futures · M1",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+                Column(Modifier.weight(1f)){Text(m.symbol,style=MaterialTheme.typography.titleLarge);Text("Binance Futures · "+m.environment.name+" · M1",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}
                 StatusPill(if(online)"Поток активен" else "Прогнозы на паузе",if(online)Positive else Amber)
             }
             Text(m.price?.let{price(it)+" USDT"}?:"—",style=MaterialTheme.typography.headlineMedium)

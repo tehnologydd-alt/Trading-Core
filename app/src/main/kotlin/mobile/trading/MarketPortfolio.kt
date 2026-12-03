@@ -9,9 +9,9 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /** A single tracker and independent public feeds; a reconnect affects only its asset. */
-internal class MarketPortfolio(context:Context, private val tracker:ForecastTracker){
-    private val prefs=context.getSharedPreferences("market_portfolio",Context.MODE_PRIVATE)
-    private val chosen=MutableStateFlow(prefs.getString("favorites","BTCUSDT")!!.split(",").filter{it.matches(Regex("[A-Z0-9]{1,20}USDT"))}.distinct().take(3).ifEmpty{listOf("BTCUSDT")})
+internal class MarketPortfolio(context:Context, private val tracker:ForecastTracker,private val environment:core.AccountEnvironment=core.AccountEnvironment.LIVE,initial:List<String> = listOf("BTCUSDT")){
+    private val prefs=context.getSharedPreferences(if(environment==core.AccountEnvironment.DEMO)"demo_market_portfolio" else "market_portfolio",Context.MODE_PRIVATE)
+    private val chosen=MutableStateFlow(prefs.getString("favorites",initial.joinToString(","))!!.split(",").filter{it.matches(Regex("[A-Z0-9]{1,20}USDT"))}.distinct().take(3).ifEmpty{listOf("BTCUSDT")})
     val favorites=chosen.asStateFlow()
     private val statuses=MutableStateFlow<Map<String,FeedStatus>>(emptyMap())
     val status=statuses.asStateFlow()
@@ -31,7 +31,7 @@ internal class MarketPortfolio(context:Context, private val tracker:ForecastTrac
         }
     }
     suspend fun catalog():List<String> = withContext(Dispatchers.IO){
-        val req=Request.Builder().url("https://fapi.binance.com/fapi/v1/exchangeInfo").build()
+        val req=Request.Builder().url(environment.host+"/fapi/v1/exchangeInfo").build()
         catalogClient.newCall(req).execute().use{r->
             check(r.isSuccessful){"HTTP ${r.code}"}
             val a=JSONObject(checkNotNull(r.body).string()).getJSONArray("symbols")
@@ -47,7 +47,7 @@ internal class MarketPortfolio(context:Context, private val tracker:ForecastTrac
             chosen.collect { assets ->
                 for(asset in jobs.keys.toList().filter{it !in assets}){jobs.remove(asset)?.cancelAndJoin();statuses.update{it-asset}}
                 for(asset in assets.filter{it !in jobs}){
-                    val feed=BinanceFeed(tracker)
+                    val feed=BinanceFeed(tracker,environment)
                     jobs[asset]=launch {
                         coroutineScope {
                             val observer=launch { feed.status.collect{v->statuses.update{it+(asset to v.copy(symbol=asset))}} }
