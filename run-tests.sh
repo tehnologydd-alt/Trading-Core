@@ -18,3 +18,5 @@ java -cp "$jar" core.RiskTestKt
 java -cp "$jar" core.TradingStatsTestKt
 
 java -cp "$jar" core.LeverageTestKt
+
+java -cp "$jar" core.DemoProtocolTestKt

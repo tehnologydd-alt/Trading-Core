@@ -54,6 +54,7 @@ private enum class Screen(val title: String) {
     var tab by rememberSaveable { mutableStateOf(Screen.OVERVIEW.name) }
     var settings by rememberSaveable { mutableStateOf(false) }
     var showStats by rememberSaveable { mutableStateOf(true) }
+    var demoView by rememberSaveable { mutableStateOf(false) }
     var settingsTab by rememberSaveable { mutableIntStateOf(0) }
     var forecastTab by rememberSaveable { mutableIntStateOf(0) }
     var refresh by remember { mutableIntStateOf(0) }
@@ -106,7 +107,7 @@ private enum class Screen(val title: String) {
                 when(settingsTab) {
                     0 -> FilterPanel(filters)
                     1 -> RiskPanel(paper)
-                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO и LIVE пока недоступны."); InfoCard("Trading Core","Версия 0.11.1 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
+                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — чтение тестового счёта. LIVE отключён."); InfoCard("Trading Core","Версия 0.12.0 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
                 }
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
@@ -140,6 +141,12 @@ private enum class Screen(val title: String) {
                     Text("Заблокированные сигналы не публикуются.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Screen.TRADING -> {
+                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected=!demoView,onClick={demoView=false},label={Text("VIRTUAL")})
+                        FilterChip(selected=demoView,onClick={demoView=true},label={Text("DEMO")})
+                        FilterChip(selected=false,onClick={},enabled=false,label={Text("LIVE")})
+                    }
+                    if(demoView) DemoPanel() else {
                     SectionHeading("Виртуальная торговля","Без отправки ордеров на биржу")
                     AccountDashboard(account?.first,account?.third)
                     WalletPanel(paper,account?.first,onChanged={refresh++})
@@ -155,7 +162,8 @@ private enum class Screen(val title: String) {
                         live.forEach { p -> PositionTile(p) }
                         TextButton(onClick={showStats=true;tab=Screen.HISTORY.name}){Text("История закрытых сделок")}
                     }
-                    InfoCard("DEMO / LIVE", "Недоступны; ключи и отправка ордеров не реализованы.")
+                    }
+                    Text("DEMO: чтение счёта. Биржевое исполнение и LIVE не включены.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Screen.HISTORY -> {
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {

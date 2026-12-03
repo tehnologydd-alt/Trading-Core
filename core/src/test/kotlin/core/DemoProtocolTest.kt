@@ -1,0 +1,14 @@
+package core
+
+fun main(){
+    val secret=ByteArray(20){0x0b.toByte()}
+    check(DemoProtocol.hmac(secret,"Hi There")=="b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7")
+    println("PASS DEMO HMAC RFC 4231")
+    val url=DemoProtocol.signedUrl(DemoProtocol.ACCOUNT,123456789,secret)
+    check(url.startsWith("https://demo-fapi.binance.com/fapi/v3/account?timestamp=123456789&recvWindow=5000&signature="))
+    check(url.substringAfter("signature=").length==64)
+    check(runCatching{DemoProtocol.signedUrl("/fapi/v1/order",1,secret)}.isFailure)
+    check(runCatching{DemoProtocol.signedUrl("https://fapi.binance.com",1,secret)}.isFailure)
+    check(runCatching{DemoProtocol.signedUrl(DemoProtocol.ACCOUNT,0,secret)}.isFailure)
+    println("PASS DEMO host isolation and signed GET allowlist")
+}
