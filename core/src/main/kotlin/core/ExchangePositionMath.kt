@@ -1,6 +1,13 @@
 package core
 import java.math.BigDecimal
 import java.math.RoundingMode
+data class ExchangeTopQuote(val bid:BigDecimal,val bidQty:BigDecimal,val ask:BigDecimal,val askQty:BigDecimal,val time:Long){
+    init{require(bid.signum()>0&&ask>=bid&&bidQty.signum()>0&&askQty.signum()>0&&time>0)}
+    val spread get()=ask-bid
+    fun exitPrice(long:Boolean)=if(long)bid else ask
+    fun exitQty(long:Boolean)=if(long)bidQty else askQty
+    fun fresh(serverTime:Long)=serverTime>=time&&serverTime-time<=5000
+}
 object ExchangePositionMath {
     fun remaining(original:String,executed:String):BigDecimal?{
         val q=original.toBigDecimalOrNull()?:return null

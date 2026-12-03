@@ -56,7 +56,7 @@ internal class DemoVault(context:Context,private val environment:AccountEnvironm
     }
     fun clear(){check(prefs.edit().clear().commit());store().deleteEntry(alias)}
 }
-internal data class DemoPosition(val symbol:String,val side:String,val amount:String,val entry:String,val mark:String,val pnl:String,val liquidation:String,val positionSide:String="BOTH",val leverage:String="",val marginType:String="",val initialMargin:String="",val notional:String="",val breakEven:String="",val isolatedWallet:String="")
+internal data class DemoPosition(val symbol:String,val side:String,val amount:String,val entry:String,val mark:String,val pnl:String,val liquidation:String,val positionSide:String="BOTH",val leverage:String="",val marginType:String="",val initialMargin:String="",val notional:String="",val breakEven:String="",val isolatedWallet:String="",val top:core.ExchangeTopQuote?=null,val topSampleElapsed:Long?=null,val topAgeMs:Long?=null)
 internal data class DemoOrder(val symbol:String,val side:String,val type:String,val id:String,val price:String,val quantity:String,val status:String,val conditional:Boolean,val clientId:String="",val reduceOnly:Boolean=false,val closePosition:Boolean=false,val positionSide:String="BOTH",val executed:String="")
 internal data class DemoSnapshot(val received:Long,val wallet:String,val available:String,val pnl:String,val positions:List<DemoPosition>,val orders:List<DemoOrder>,val conditionalOrders:List<DemoOrder>?,val conditionalError:String?)
 internal class DemoClient(private val environment:AccountEnvironment=AccountEnvironment.DEMO){
@@ -90,6 +90,19 @@ internal class DemoClient(private val environment:AccountEnvironment=AccountEnvi
         }
         val orders=array(signed(DemoProtocol.ORDERS)).map{DemoOrder(it.getString("symbol"),it.getString("side"),it.getString("type"),it.getString("orderId"),it.optString("price","—"),it.getString("origQty"),it.getString("status"),false,it.optString("clientOrderId"),it.optBoolean("reduceOnly"),it.optBoolean("closePosition"),it.optString("positionSide","BOTH"),it.optString("executedQty",""))}
         val conditional=try{array(signed(DemoProtocol.ALGO_ORDERS)).map{DemoOrder(it.getString("symbol"),it.getString("side"),it.optString("orderType","ALGO"),it.getString("algoId"),it.optString("triggerPrice","—"),it.optString("quantity","—"),it.optString("algoStatus","—"),true,it.optString("clientAlgoId"),it.optBoolean("reduceOnly"),it.optBoolean("closePosition"),it.optString("positionSide","BOTH"),it.optString("executedQty",""))} to null}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){null to (if(e is IllegalStateException)e.message else "Не удалось прочитать условные ордера")}
-        DemoSnapshot(System.currentTimeMillis(),usdt?.optString("walletBalance","—")?:"—",usdt?.optString("availableBalance","—")?:"—",usdt?.optString("unrealizedProfit","—")?:"—",positions,orders,conditional.first,conditional.second)
+        // Fetch one public top-of-book snapshot per account environment, never substitute another host.
+        val top=if(positions.isEmpty())emptyMap()else try{
+            val symbols=positions.map{it.symbol}.toSet()
+            array(get(environment.host+"/fapi/v1/ticker/bookTicker")).filter{it.optString("symbol") in symbols}.mapNotNull{j->
+                runCatching{j.getString("symbol") to core.ExchangeTopQuote(j.getString("bidPrice").toBigDecimal(),j.getString("bidQty").toBigDecimal(),j.getString("askPrice").toBigDecimal(),j.getString("askQty").toBigDecimal(),j.getLong("time"))}.getOrNull()
+            }.toMap()
+        }catch(e:kotlinx.coroutines.CancellationException){throw e}catch(_:Exception){emptyMap()}
+        val sample=android.os.SystemClock.elapsedRealtime()
+        val exchangeNow=server+sample-started
+        val withTop=positions.map{p->
+            val q=top[p.symbol]?.takeIf{it.fresh(exchangeNow)}
+            p.copy(top=q,topSampleElapsed=sample,topAgeMs=q?.let{exchangeNow-it.time})
+        }
+        DemoSnapshot(System.currentTimeMillis(),usdt?.optString("walletBalance","—")?:"—",usdt?.optString("availableBalance","—")?:"—",usdt?.optString("unrealizedProfit","—")?:"—",withTop,orders,conditional.first,conditional.second)
     }
 }

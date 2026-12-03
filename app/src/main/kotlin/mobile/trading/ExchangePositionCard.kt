@@ -89,6 +89,25 @@ private fun decimal(v:String?)=v?.toBigDecimalOrNull()
             PositionLine("Открытый остаток",displayDecimal(qty,12)+" "+asset)
             PositionLine("Цена входа",displayDecimal(entry,5))
             PositionLine("Mark price",displayDecimal(decimal(p.mark),5))
+            val quote=p.top
+            val age=p.topAgeMs
+            val elapsed=p.topSampleElapsed
+            val quoteFresh=quote!=null&&age!=null&&elapsed!=null&&android.os.SystemClock.elapsedRealtime()-elapsed in 0..(5000L-age)
+            HorizontalDivider()
+            Text("Стакан "+mode+" · BID / ASK",style=MaterialTheme.typography.titleSmall)
+            if(quote!=null){
+                PositionLine("BID · продажа",displayDecimal(quote.bid,8)+" USDT")
+                PositionLine("Объём BID",displayDecimal(quote.bidQty,12)+" "+asset)
+                PositionLine("ASK · покупка",displayDecimal(quote.ask,8)+" USDT")
+                PositionLine("Объём ASK",displayDecimal(quote.askQty,12)+" "+asset)
+                PositionLine("Спред",displayDecimal(quote.spread,8)+" USDT")
+                if(quoteFresh){
+                    val long=p.side=="LONG"
+                    PositionLine("Ориентир выхода "+if(long)"BID" else "ASK",displayDecimal(quote.exitPrice(long),8)+" USDT")
+                    if(qty>quote.exitQty(long))Text("Объём позиции больше видимого объёма лучшей цены.",color=Amber,style=MaterialTheme.typography.labelSmall)
+                }else Text("Снимок стакана устарел",color=Amber,style=MaterialTheme.typography.labelSmall)
+            }else Text("Свежий стакан "+mode+" не подтверждён",color=Amber,style=MaterialTheme.typography.bodySmall)
+            Text("Котировки не подтверждают исполнения. Статусы ордеров проверяются отдельно.",style=MaterialTheme.typography.labelSmall)
             PositionLine("Безубыток Binance",displayDecimal(decimal(p.breakEven),5))
             if(p.marginType.equals("ISOLATED",true))PositionLine("Изолированный кошелёк",displayDecimal(decimal(p.isolatedWallet))+" USDT")
             PositionLine("Ликвидация",displayDecimal(decimal(p.liquidation),5))
