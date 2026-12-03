@@ -35,7 +35,7 @@ internal class MarketPortfolio(context:Context, private val tracker:ForecastTrac
             } }.distinct().sorted().also{check(it.isNotEmpty()){"Нет доступных контрактов"}}
         }
     }
-    suspend fun run()=coroutineScope{
+    suspend fun run(): Unit = coroutineScope {
         val jobs=mutableMapOf<String,Job>()
         try{
             chosen.collect { assets ->

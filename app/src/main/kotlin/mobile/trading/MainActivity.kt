@@ -84,7 +84,7 @@ private enum class Screen(val title: String) {
                 when(settingsTab) {
                     0 -> FilterPanel(filters)
                     1 -> RiskPanel(paper)
-                    else -> { InfoCard("Режимы","Virtual — локальная симуляция. DEMO и LIVE пока недоступны."); InfoCard("Trading Core","Версия 0.10.0 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
+                    else -> { InfoCard("Режимы","Virtual — локальная симуляция. DEMO и LIVE пока недоступны."); InfoCard("Trading Core","Версия 0.10.1 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
                 }
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
