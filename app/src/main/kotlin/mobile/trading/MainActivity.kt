@@ -53,7 +53,7 @@ private enum class Screen(val title: String) {
     val market=markets[selected.takeIf { it in favorites }?:favorites.first()]?:FeedStatus(symbol=selected.takeIf { it in favorites }?:favorites.first())
     var tab by rememberSaveable { mutableStateOf(Screen.OVERVIEW.name) }
     var settings by rememberSaveable { mutableStateOf(false) }
-    var showStats by rememberSaveable { mutableStateOf(true) }
+    var historyMode by rememberSaveable { mutableStateOf("VIRTUAL") }
     var accountView by rememberSaveable { mutableStateOf("VIRTUAL") }
     var settingsTab by rememberSaveable { mutableIntStateOf(0) }
     var forecastTab by rememberSaveable { mutableIntStateOf(0) }
@@ -120,7 +120,7 @@ private enum class Screen(val title: String) {
                 when(settingsTab) {
                     0 -> FilterPanel(filters)
                     1 -> RiskPanel(paper)
-                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — чтение счёта, ручное исполнение предстоит."); InfoCard("Trading Core","Версия 0.17.3 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
+                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — чтение счёта, ручное исполнение предстоит."); InfoCard("Trading Core","Версия 0.17.4 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
                 }
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
@@ -175,21 +175,27 @@ private enum class Screen(val title: String) {
                         val live=positions.filter { it.status!=PaperStatus.CLOSED }
                         if(live.isEmpty()) InfoCard("Нет открытых позиций","Новые позиции появляются при допуске рабочего прогноза.")
                         live.forEach { p -> val m=markets[p.asset]; PositionTile(p,positionForecasts[p.id],freshQuote(m?.price,m?.tradeAge,m?.sampledElapsedMs,quoteClock)) }
-                        TextButton(onClick={showStats=true;tab=Screen.HISTORY.name}){Text("История закрытых сделок")}
+                        TextButton(onClick={historyMode="VIRTUAL";tab=Screen.HISTORY.name}){Text("История закрытых сделок")}
                     }
                     }
                     Text("DEMO: автоматический тестовый контур. LIVE: только чтение.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Screen.HISTORY -> {
-                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected=showStats,onClick={showStats=true},label={Text("Сделки и статистика")})
-                        FilterChip(selected=!showStats,onClick={showStats=false},label={Text("Прогнозы")})
+                    SectionHeading("История","Независимые результаты каждого режима")
+                    Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                        listOf("VIRTUAL","DEMO","LIVE").forEach{mode->FilterChip(selected=historyMode==mode,onClick={historyMode=mode},label={Text(mode)})}
                     }
-                    if(showStats) StatisticsPanel(stats) else {
+                    FilterChip(selected=historyMode=="FORECAST",onClick={historyMode="FORECAST"},label={Text("Статистика и история прогнозов")})
+                    key(historyMode){when(historyMode){
+                        "VIRTUAL"->StatisticsPanel(stats)
+                        "DEMO"->DemoClosedHistory(runtime.context)
+                        "LIVE"->LiveIncomeHistory(runtime.context)
+                        else->{
+                        ForecastStatisticsPanel(stats)
                         val closed=records.filterNot { it.open || execution[it.candidate.id]?.demo?.optString("phase")?.let{p->p!="DONE"}==true }
                         if(closed.isEmpty()) InfoCard("История", "Нет завершённых рабочих прогнозов.")
                         closed.forEach { f -> key(f.candidate.id){ForecastCard(f,emptyList(),initiallyExpanded=false,execution=execution[f.candidate.id],executionNow=executionNow)} }
-                    }
+                    }}}
                 }
             }
         }

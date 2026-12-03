@@ -57,10 +57,6 @@ private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжен
         } }
         Text("Методики · закрытые сделки",style=MaterialTheme.typography.titleMedium)
         MethodRows(t.byMethod,"USDT")
-        Text("Прогнозы · рабочие",style=MaterialTheme.typography.titleMedium)
-        MethodRows(s.forecasts.working,"R")
-        Text("Контроль фильтра · скрытые",style=MaterialTheme.typography.titleMedium)
-        MethodRows(s.forecasts.shadow,"R")
         Text("История закрытых сделок",style=MaterialTheme.typography.titleMedium)
         if(records.isEmpty()) Text("Нет записей на странице")
         records.forEach { p -> Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
@@ -81,5 +77,28 @@ private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжен
             Text("${r.count} · +${r.wins} / −${r.losses} / 0:${r.flat}",style=MaterialTheme.typography.labelMedium)
             Text("Win rate: ${r.winRate?.let{fmt(it)+"%"}?:"—"}")
         }}
+    }
+}
+
+@Composable internal fun ForecastStatisticsPanel(manager:StatisticsManager){
+    var result by remember{mutableStateOf<ForecastMethodStats?>(null)}
+    var error by remember{mutableStateOf<String?>(null)}
+    var refresh by remember{mutableIntStateOf(0)}
+    LaunchedEffect(manager,refresh){
+        try{result=withContext(Dispatchers.IO){manager.snapshot().forecasts};error=null}
+        catch(e:kotlinx.coroutines.CancellationException){throw e}
+        catch(e:Exception){error=e.message?:"Статистика недоступна"}
+    }
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+        Text("Прогнозы · модель",style=MaterialTheme.typography.titleMedium)
+        TextButton(onClick={refresh++}){Text("Обновить")}
+    }
+    Text("Результаты в R, не биржевая прибыль и не сделки VIRTUAL.",style=MaterialTheme.typography.bodySmall)
+    error?.let{Text(it,color=Amber)}
+    result?.let{s->
+        Text("Рабочие прогнозы",style=MaterialTheme.typography.titleMedium)
+        MethodRows(s.working,"R")
+        Text("Контроль фильтра · скрытые",style=MaterialTheme.typography.titleMedium)
+        MethodRows(s.shadow,"R")
     }
 }
