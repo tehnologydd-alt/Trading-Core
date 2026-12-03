@@ -36,9 +36,10 @@ private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжен
         val t=s.trading; val m=t.totals
         Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
             Text("Закрытые виртуальные сделки",style=MaterialTheme.typography.titleMedium)
-            Text("Чистый P&L: ${fmt(m.net)} USDT",color=if(m.net<0) Color(0xFFF87171) else MaterialTheme.colorScheme.primary)
-            Text("Сделок ${m.count} · +${m.wins} / −${m.losses} / 0:${m.flat}")
-            Text("Win rate: ${m.winRate?.let { fmt(it)+"%" }?:"—"} · PF: ${m.profitFactor?.let(::fmt)?:"—"}")
+            Text("${if(m.net>0) "+" else ""}${fmt(m.net)} USDT",color=if(m.net<0) Negative else Positive,style=MaterialTheme.typography.headlineMedium)
+            Text("Чистый результат · ${m.count} сделок",style=MaterialTheme.typography.labelMedium)
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) { MetricTile("Win rate",m.winRate?.let { fmt(it)+"%" }?:"—",Modifier.weight(1f)); MetricTile("Profit factor",m.profitFactor?.let(::fmt)?:"—",Modifier.weight(1f)) }
+            if(m.count>0) { Row(Modifier.fillMaxWidth().height(7.dp),horizontalArrangement=Arrangement.spacedBy(2.dp)) { if(m.wins>0) androidx.compose.foundation.layout.Box(Modifier.weight(m.wins.toFloat()).fillMaxHeight().then(androidx.compose.ui.Modifier)) { Canvas(Modifier.fillMaxSize()){drawRect(Positive)} }; if(m.losses>0) Box(Modifier.weight(m.losses.toFloat()).fillMaxHeight()) { Canvas(Modifier.fillMaxSize()){drawRect(Negative)} }; if(m.flat>0) Box(Modifier.weight(m.flat.toFloat()).fillMaxHeight()) { Canvas(Modifier.fillMaxSize()){drawRect(Color.Gray)} } }; Text("+${m.wins} / −${m.losses} / 0:${m.flat}",style=MaterialTheme.typography.labelMedium) }
             Text("Комиссии закрытых сделок: ${fmt(m.fees)} USDT")
             Text("Макс. просадка по закрытиям: ${fmt(t.maxClosedDrawdown)} USDT")
             Text("Доходность от стартового баланса: ${fmt(m.net/t.initialBalance*100)}%")
@@ -46,7 +47,7 @@ private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжен
                 Text("Баланс по закрытым позициям: ${fmt(t.points.last().balance)} USDT")
                 val low=t.points.minOf{it.balance}; val high=t.points.maxOf{it.balance}; val span=(high-low).coerceAtLeast(0.01)
                 val line=MaterialTheme.colorScheme.primary
-                Canvas(Modifier.fillMaxWidth().height(100.dp)) {
+                Canvas(Modifier.fillMaxWidth().height(144.dp)) {
                     val pts=t.points.mapIndexed { i,p->Offset(size.width*i/(t.points.size-1),size.height*(1-((p.balance-low)/span).toFloat())) }
                     pts.zipWithNext().forEach{(a,b)->drawLine(line,a,b,strokeWidth=2.dp.toPx())}
                 }
@@ -75,7 +76,8 @@ private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжен
     rows.entries.sortedWith(compareBy({it.key.setup.name},{it.key.version})).forEach { (k,r)->
         Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
             Text("${methodName(k.setup)} · v${k.version}",style=MaterialTheme.typography.titleMedium)
-            Text("${r.count} · +${r.wins} / −${r.losses} / 0:${r.flat} · ${fmt(r.net)} $unit")
+            Text("${fmt(r.net)} $unit",color=if(r.net<0) Negative else Positive,style=MaterialTheme.typography.titleLarge)
+            Text("${r.count} · +${r.wins} / −${r.losses} / 0:${r.flat}",style=MaterialTheme.typography.labelMedium)
             Text("Win rate: ${r.winRate?.let{fmt(it)+"%"}?:"—"}")
         }}
     }

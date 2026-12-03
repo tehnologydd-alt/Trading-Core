@@ -1,0 +1,181 @@
+package mobile.trading
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import core.*
+import kotlin.math.abs
+import kotlin.math.max
+
+internal val Positive=Color(0xFF42D6A0)
+internal val Negative=Color(0xFFFF7082)
+internal val Amber=Color(0xFFFFCA70)
+
+internal fun setupLabel(s:Setup)=when(s){
+    Setup.CONTINUATION->"По тренду"; Setup.REVERSAL->"Разворот"; Setup.BREAKOUT->"Пробой"; Setup.RANGE_BOUNCE->"Диапазон"
+}
+private fun phaseLabel(p:Phase?)=when(p){
+    Phase.UP->"Восходящая"; Phase.DOWN->"Нисходящая"; Phase.RANGE->"Боковая"; Phase.TRANSITION->"Переходная"; else->"Не определена"
+}
+private fun reasonLabel(reason:String)=when(reason){
+    "INSUFFICIENT_HISTORY"->"Недостаточно истории"
+    "STALE_OR_GAPPED_CANDLES"->"Свечи устарели или есть пропуск"
+    "STALE_OR_MISSING_FLOW"->"Нет актуального потока"
+    "NO_CONFIRMED_SETUP"->"Нет подтверждённого сигнала"
+    "CANDIDATES"->"Найдены кандидаты"
+    ""->"Ожидание данных"
+    else->reason
+}
+@Composable internal fun SectionHeading(title:String,detail:String){
+    Column(verticalArrangement=Arrangement.spacedBy(2.dp)){
+        Text(title,style=MaterialTheme.typography.titleLarge)
+        Text(detail,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+@Composable internal fun StatusPill(label:String,color:Color){
+    Text(label,modifier=Modifier.background(color.copy(alpha=0.13f),RoundedCornerShape(8.dp)).padding(horizontal=8.dp,vertical=5.dp),color=color,style=MaterialTheme.typography.labelSmall)
+}
+@Composable internal fun MetricTile(label:String,value:String,modifier:Modifier=Modifier){
+    Column(modifier.background(MaterialTheme.colorScheme.surfaceVariant,RoundedCornerShape(12.dp)).padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+        Text(label,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value,style=MaterialTheme.typography.titleMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
+    }
+}
+@Composable internal fun NavGlyph(index:Int,selected:Boolean){
+    val ink=if(selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    Canvas(Modifier.size(24.dp)){
+        fun l(a:Float,b:Float,c:Float,d:Float)=drawLine(ink,Offset(a*size.width,b*size.height),Offset(c*size.width,d*size.height),strokeWidth=1.8.dp.toPx(),cap=StrokeCap.Round)
+        when(index){
+            0->{for(x in listOf(.16f,.56f))for(y in listOf(.16f,.56f)){l(x,y,x+.28f,y);l(x+.28f,y,x+.28f,y+.28f);l(x+.28f,y+.28f,x,y+.28f);l(x,y+.28f,x,y)}}
+            1->{drawCircle(ink,radius=size.width*.36f,style=androidx.compose.ui.graphics.drawscope.Stroke(1.8.dp.toPx()));drawCircle(ink,radius=size.width*.12f,style=androidx.compose.ui.graphics.drawscope.Stroke(1.8.dp.toPx()));l(.5f,.5f,.84f,.16f)}
+            2->{l(.25f,.18f,.25f,.82f);l(.14f,.30f,.25f,.18f);l(.36f,.30f,.25f,.18f);l(.75f,.18f,.75f,.82f);l(.64f,.70f,.75f,.82f);l(.86f,.70f,.75f,.82f)}
+            else->{l(.18f,.20f,.82f,.20f);l(.18f,.50f,.82f,.50f);l(.18f,.80f,.82f,.80f)}
+        }
+    }
+}
+@Composable internal fun MarketDashboard(m:FeedStatus){
+    val online=m.flow!=null && m.price!=null
+    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
+        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
+                Column(Modifier.weight(1f)){Text(m.symbol,style=MaterialTheme.typography.titleLarge);Text("Binance Futures · M1",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+                StatusPill(if(online)"Поток активен" else "Нет синхронизации",if(online)Positive else Amber)
+            }
+            Text(m.price?.let{price(it)+" USDT"}?:"—",style=MaterialTheme.typography.headlineMedium)
+            if(m.candles.isNotEmpty()){
+                CandleChart(m.candles)
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("Закрытые свечи · ${m.candles.size}",style=MaterialTheme.typography.labelSmall);Text("M1",style=MaterialTheme.typography.labelSmall)}
+            }else Text("Свечной график появится после загрузки данных.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            HorizontalDivider(color=MaterialTheme.colorScheme.outline.copy(alpha=.35f))
+            Text("Рыночная фаза · ${phaseLabel(m.phase)}",style=MaterialTheme.typography.titleSmall)
+            Text(reasonLabel(m.reason),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            if(m.flow!=null){FlowMeter("Дисбаланс стакана",m.flow.imbalance);FlowMeter("Дельта сделок",m.flow.tradeDelta)}
+            else Text(m.message,style=MaterialTheme.typography.bodySmall,color=Amber)
+        }
+    }
+}
+@Composable private fun CandleChart(candles:List<Candle>){
+    val grid=MaterialTheme.colorScheme.outline.copy(alpha=.35f)
+    val hi=candles.maxOf{it.high};val lo=candles.minOf{it.low};val span=(hi-lo).coerceAtLeast(hi*0.00001)
+    Canvas(Modifier.fillMaxWidth().height(150.dp)){
+        val gap=size.height*.08f
+        fun y(p:Double)=gap+(size.height-2*gap)*(1-((p-lo)/span).toFloat())
+        for(i in 0..4){val py=gap+(size.height-2*gap)*i/4;drawLine(grid,Offset(0f,py),Offset(size.width,py))}
+        val cell=size.width/candles.size
+        candles.forEachIndexed{i,c->
+            val x=cell*(i+.5f);val ink=if(c.close>=c.open)Positive else Negative
+            drawLine(ink,Offset(x,y(c.high)),Offset(x,y(c.low)),strokeWidth=1.dp.toPx())
+            val top=minOf(y(c.open),y(c.close));val h=abs(y(c.close)-y(c.open)).coerceAtLeast(1.dp.toPx())
+            drawRect(ink,Offset(x-cell*.29f,top),Size((cell*.58f).coerceAtLeast(.7f),h))
+        }
+    }
+}
+@Composable private fun FlowMeter(label:String,value:Double){
+    val v=value.coerceIn(-1.0,1.0)
+    val color=if(v>=0)Positive else Negative
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(label,style=MaterialTheme.typography.labelMedium);Text(String.format(java.util.Locale.US,"%+.1f%%",v*100),color=color,style=MaterialTheme.typography.labelMedium)}
+    val rail=MaterialTheme.colorScheme.surfaceVariant
+    Canvas(Modifier.fillMaxWidth().height(6.dp)){
+        drawRect(rail);val center=size.width/2;val end=center+(center*v).toFloat()
+        drawRect(color,Offset(minOf(center,end),0f),Size(abs(end-center),size.height))
+        drawLine(Color.Gray,Offset(center,0f),Offset(center,size.height),strokeWidth=1.dp.toPx())
+    }
+}
+@Composable internal fun AccountDashboard(a:PaperAccount?,enabled:Boolean?){
+    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
+        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){Text("Виртуальный счёт",style=MaterialTheme.typography.titleMedium);StatusPill(if(enabled==true)"Автовход вкл." else if(enabled==false)"Автовход выкл." else "Загрузка",if(enabled==true)Positive else MaterialTheme.colorScheme.onSurfaceVariant)}
+            Text(a?.let{String.format(java.util.Locale.US,"%.2f USDT",it.balance)}?:"—",style=MaterialTheme.typography.headlineMedium)
+            Text("Учтённый баланс · без плавающего P&L",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                MetricTile("Доступно",a?.let{price(it.available)}?:"—",Modifier.weight(1f))
+                MetricTile("Резерв",a?.let{price(it.reserved)}?:"—",Modifier.weight(1f))
+            }
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                MetricTile("Открыто",a?.open?.toString()?:"—",Modifier.weight(1f))
+                MetricTile("Закрыто",a?.closed?.toString()?:"—",Modifier.weight(1f))
+                MetricTile("Комиссии",a?.let{price(it.fees)}?:"—",Modifier.weight(1f))
+            }
+        }
+    }
+}
+@Composable internal fun TargetProgress(hits:Int){
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)){
+        for(i in 1..3){
+            Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(3.dp)){
+                Box(Modifier.fillMaxWidth().height(6.dp).background(if(hits>=i)Positive else MaterialTheme.colorScheme.surfaceVariant,RoundedCornerShape(3.dp)))
+                Text("TP$i"+if(hits>=i)" ✓" else "",color=if(hits>=i)Positive else MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}
+@Composable internal fun ForecastLevels(f:TrackedForecast){
+    val c=f.candidate
+    val levels=(c.targets.mapIndexed{i,p->Triple("TP${i+1}",p,Positive)}+listOf(Triple("Вход",c.referencePrice,MaterialTheme.colorScheme.primary),Triple("SL",c.invalidation,Negative))).sortedByDescending{it.second}
+    val high=levels.first().second;val low=levels.last().second;val span=(high-low).coerceAtLeast(1e-12)
+    val grid=MaterialTheme.colorScheme.outline.copy(alpha=.22f)
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically){
+        Canvas(Modifier.weight(1f).height(122.dp)){
+            val margin=8.dp.toPx()
+            fun y(p:Double)=margin+(size.height-2*margin)*(1-((p-low)/span).toFloat())
+            val entry=y(c.referencePrice);val stop=y(c.invalidation);val tp=y(c.targets.last())
+            drawRect(Positive.copy(alpha=.10f),Offset(0f,minOf(entry,tp)),Size(size.width,abs(entry-tp)))
+            drawRect(Negative.copy(alpha=.10f),Offset(0f,minOf(entry,stop)),Size(size.width,abs(entry-stop)))
+            for(i in 1..3){val x=size.width*i/4;drawLine(grid,Offset(x,0f),Offset(x,size.height))}
+            levels.forEach{(_,p,ink)->drawLine(ink,Offset(0f,y(p)),Offset(size.width,y(p)),strokeWidth=1.5.dp.toPx())}
+            drawCircle(Color.White,radius=3.dp.toPx(),center=Offset(size.width*.3f,entry))
+        }
+        Column(Modifier.weight(1.1f),verticalArrangement=Arrangement.spacedBy(5.dp)){
+            levels.forEach{(label,p,ink)->Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(label,color=ink,style=MaterialTheme.typography.labelMedium);Text(price(p),style=MaterialTheme.typography.labelMedium)}}
+        }
+    }
+    Text("Схема ценовых уровней · не график движения",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+}
+@Composable internal fun PositionTile(p:PaperPosition){
+    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
+        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+                Column(Modifier.weight(1f)){Text(p.asset,style=MaterialTheme.typography.titleLarge);Text(if(p.status==PaperStatus.UNVERIFIED)"Разрыв данных" else "Открыта",style=MaterialTheme.typography.labelMedium,color=if(p.status==PaperStatus.UNVERIFIED)Amber else Positive)}
+                StatusPill(p.side.name,if(p.side==Side.LONG)Positive else Negative)
+            }
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                MetricTile("Вход",price(p.entry),Modifier.weight(1f));MetricTile("Остаток",price(p.remaining),Modifier.weight(1f))
+            }
+            TargetProgress(p.hits)
+            Text("Реализовано: ${price(p.realized)} USDT",color=if(p.realized>=0)Positive else Negative,style=MaterialTheme.typography.titleMedium)
+            Text("Комиссии: ${price(p.fees)} USDT",style=MaterialTheme.typography.bodySmall)
+            Text(if(p.breakEven && p.hits>=1)"Безубыток активирован" else if(p.breakEven)"Безубыток после TP1" else "Исходный стоп",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
