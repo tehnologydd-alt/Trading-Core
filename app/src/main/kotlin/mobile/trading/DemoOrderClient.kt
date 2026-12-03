@@ -13,19 +13,21 @@ import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
-internal data class DemoIntent(val id:String,val symbol:String,val account:String,val status:String="UNKNOWN",val executed:String="0",val exchangeId:String="",val detail:String="Записан перед отправкой")
+internal data class DemoIntent(val id:String,val symbol:String,val account:String,val status:String="UNKNOWN",val executed:String="0",val exchangeId:String="",val detail:String="Записан перед отправкой",val side:String="",val quantity:String="",val price:String="")
 internal class DemoIntentJournal(context:Context){
     private val prefs=context.getSharedPreferences("demo_order_journal",Context.MODE_PRIVATE)
     fun read():DemoIntent?=prefs.getString("intent",null)?.let{raw->
         val j=JSONObject(raw)
-        DemoIntent(j.getString("id"),j.getString("symbol"),j.getString("account"),j.getString("status"),j.getString("executed"),j.getString("exchangeId"),j.getString("detail"))
+        DemoIntent(j.getString("id"),j.getString("symbol"),j.getString("account"),j.getString("status"),j.getString("executed"),j.getString("exchangeId"),j.getString("detail"),j.optString("side"),j.optString("quantity"),j.optString("price"))
     }
     fun save(i:DemoIntent){
-        check(prefs.edit().putString("intent",JSONObject().put("id",i.id).put("symbol",i.symbol).put("account",i.account).put("status",i.status).put("executed",i.executed).put("exchangeId",i.exchangeId).put("detail",i.detail).toString()).commit()){"Не удалось сохранить журнал DEMO"}
+        check(prefs.edit().putString("intent",JSONObject().put("id",i.id).put("symbol",i.symbol).put("account",i.account).put("status",i.status).put("executed",i.executed).put("exchangeId",i.exchangeId).put("detail",i.detail).put("side",i.side).put("quantity",i.quantity).put("price",i.price).toString()).commit()){"Не удалось сохранить журнал DEMO"}
     }
 }
 /** All writes are hardwired to test environment. No automatic resend. */
-internal class DemoOrderClient(private val vault:DemoVault,private val journal:DemoIntentJournal){
+internal class DemoOrderClient(context:Context,private val journal:DemoIntentJournal){
+    private val vault=DemoVault(context.applicationContext,AccountEnvironment.DEMO)
+    companion object { private val operationLock=Any() }
     private val http=OkHttpClient.Builder().connectTimeout(10,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS).callTimeout(20,TimeUnit.SECONDS).retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false).build()
     private fun fingerprint(api:String)=MessageDigest.getInstance("SHA-256").digest(api.toByteArray()).joinToString(""){"%02x".format(it.toInt() and 255)}
     private fun request(method:String,path:String,query:String="",api:String?=null):String{
@@ -62,21 +64,21 @@ internal class DemoOrderClient(private val vault:DemoVault,private val journal:D
         check(j.getString("clientOrderId")==i.id && j.getString("symbol")==i.symbol){"Ответ не соответствует намерению"}
         return i.copy(status=j.getString("status"),executed=j.getString("executedQty"),exchangeId=j.getString("orderId"),detail="Статус подтверждён Binance").also(journal::save)
     }
-    suspend fun submit(d:DemoLimitDraft):DemoIntent=withContext(Dispatchers.IO){
+    suspend fun submit(d:DemoLimitDraft):DemoIntent=withContext(Dispatchers.IO){ synchronized(operationLock){
         val (api,key)=vault.read()
         try{
             val old=journal.read()
             check(old==null || DemoOrderProtocol.terminal(old.status)){"Сначала проверьте предыдущий ордер"}
             readRules(d.symbol).validate(d)
             verifyOneWay(api,key)
-            val i=DemoIntent("tc-"+UUID.randomUUID().toString().replace("-",""),d.symbol,fingerprint(api))
+            val i=DemoIntent("tc-"+UUID.randomUUID().toString().replace("-",""),d.symbol,fingerprint(api),side=d.side,quantity=d.quantity.toPlainString(),price=d.price.toPlainString())
             val query=DemoOrderProtocol.signedCreate(d,i.id,serverTime(),key)
             journal.save(i)
             // UNKNOWN is durable even if process dies between HTTP and parsing response.
             record(i,request("POST",DemoOrderProtocol.PATH,query,api))
         }finally{key.fill(0)}
-    }
-    suspend fun reconcile(cancel:Boolean=false):DemoIntent=withContext(Dispatchers.IO){
+    } }
+    suspend fun reconcile(cancel:Boolean=false):DemoIntent=withContext(Dispatchers.IO){ synchronized(operationLock){
         val i=checkNotNull(journal.read()){"Нет сохранённого ордера"}
         val (api,key)=vault.read()
         try{
@@ -85,5 +87,5 @@ internal class DemoOrderClient(private val vault:DemoVault,private val journal:D
             val q=DemoOrderProtocol.signedLookup(i.symbol,i.id,serverTime(),key)
             record(i,request(if(cancel)"DELETE" else "GET",DemoOrderProtocol.PATH,q,api))
         }finally{key.fill(0)}
-    }
+    } }
 }

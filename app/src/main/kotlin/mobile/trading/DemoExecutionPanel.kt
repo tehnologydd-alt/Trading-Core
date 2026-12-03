@@ -12,7 +12,7 @@ import kotlinx.coroutines.*
 @Composable internal fun DemoExecutionPanel(favorites:List<String>,onUpdated:()->Unit){
     val context=LocalContext.current.applicationContext
     val journal=remember{DemoIntentJournal(context)}
-    val client=remember{DemoOrderClient(DemoVault(context,AccountEnvironment.DEMO),journal)}
+    val client=remember{DemoOrderClient(context,journal)}
     var intent by remember{mutableStateOf(journal.read())}
     var symbol by remember{mutableStateOf(favorites.firstOrNull()?:"BTCUSDT")}
     var side by remember{mutableStateOf("BUY")}
@@ -56,6 +56,7 @@ import kotlinx.coroutines.*
                 HorizontalDivider()
                 Text("Последний ордер: "+i.symbol+" · "+i.status,style=MaterialTheme.typography.titleMedium)
                 Text("ID: "+i.id,style=MaterialTheme.typography.labelSmall)
+                if(i.side.isNotEmpty())Text(i.side+" · "+i.quantity+" "+i.symbol.removeSuffix("USDT")+" · "+i.price+" USDT")
                 Text("Исполнено: "+i.executed+" "+i.symbol.removeSuffix("USDT"))
                 if(i.exchangeId.isNotEmpty())Text("Биржевой ID: "+i.exchangeId,style=MaterialTheme.typography.labelSmall)
                 if(pending)Text("Новый ордер заблокирован до подтверждения завершения предыдущего. При UNKNOWN сначала запросите статус.",color=Amber,style=MaterialTheme.typography.bodySmall)

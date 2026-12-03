@@ -46,7 +46,7 @@ import core.AccountEnvironment
             if(autoRefresh)delay(retry)
         }while(autoRefresh && isActive)
     }
-    SectionHeading("Binance $mode",if(live)"USDⓈ-M Futures · реальный счёт · только чтение" else "USDⓈ-M Futures · чтение тестового счёта")
+    SectionHeading("Binance $mode",if(live)"USDⓈ-M Futures · реальный счёт · только чтение" else "USDⓈ-M Futures · ручное тестовое исполнение")
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             StatusPill(if(stale)"Данные устарели" else if(snapshot!=null)"Снимок получен" else if(busy)"Подключение" else if(configured)"Ключ сохранён" else "Не подключён",if(snapshot!=null&&!stale)Positive else Amber)
