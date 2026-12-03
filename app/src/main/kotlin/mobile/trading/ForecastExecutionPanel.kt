@@ -62,6 +62,7 @@ import org.json.JSONObject
             val label=if(plan.length()==1)"TP3" else "TP"+(i+1)
             Text(label+": "+when{status=="FILLED"->"исполнен";status.isEmpty()->"не подтверждён";recent->status;else->status+" · устарело"},style=MaterialTheme.typography.bodySmall,color=if(status=="FILLED"||recent&&status=="NEW")Positive else Amber)
         }}else Text("TP: не подтверждены",style=MaterialTheme.typography.bodySmall,color=Amber)
+        if(s.optBoolean("breakEven",false))Text("Безубыток: "+when(s.optString("beState")){"ACTIVE"->"новый SL подтверждён · "+s.optString("bePrice");"CONFIRMED"->"новый SL подтверждён, проверка отмены старого";"REJECTED"->"не принят, исходный SL сохранён";"PENDING"->"ожидание подтверждения, исходный SL сохранён";"NOT_NEEDED"->"исходный SL не хуже";else->"после исполнения TP1"},style=MaterialTheme.typography.bodySmall,color=if(s.optString("beState")=="ACTIVE")Positive else Amber)
         s.optString("lastError").takeIf{it.isNotBlank()}?.let{Text(it,color=Negative,style=MaterialTheme.typography.bodySmall)}
     }
     if(p!=null||s!=null)TextButton(onClick={expanded=!expanded}){Text(if(expanded)"Скрыть исполнение" else "Подробнее об исполнении")}

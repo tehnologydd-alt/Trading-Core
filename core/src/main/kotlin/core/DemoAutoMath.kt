@@ -3,6 +3,28 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 data class DemoTarget(val price:BigDecimal,val qty:BigDecimal)
 object DemoAutoMath {
+    fun feeAdjustedStop(entry:BigDecimal,fee:BigDecimal,tick:BigDecimal,long:Boolean):BigDecimal{
+        require(entry.signum()>0&&fee.signum()>=0&&fee<BigDecimal("0.01"))
+        val one=BigDecimal.ONE
+        // Use explicit precision rather than BigDecimal operator division's scale.
+        val precise=if(long)entry.multiply(one+fee).divide(one-fee,24,RoundingMode.CEILING)
+            else entry.multiply(one-fee).divide(one+fee,24,RoundingMode.FLOOR)
+        return round(precise,tick,long)
+    }
+    fun remainingDailyRisk(limit:BigDecimal,net:BigDecimal):BigDecimal{
+        require(limit.signum()>0)
+        return (limit+net.min(BigDecimal.ZERO)).max(BigDecimal.ZERO)
+    }
+    fun riskQuantity(entry:BigDecimal,stop:BigDecimal,fee:BigDecimal,balance:BigDecimal,available:BigDecimal,maxMargin:BigDecimal,riskPercent:BigDecimal,dailyRemaining:BigDecimal,leverage:Int,exchangeCap:BigDecimal,rules:DemoSymbolRules):BigDecimal{
+        require(leverage in 1..20&&entry.signum()>0&&stop.signum()>0&&entry!=stop&&fee.signum()>=0&&fee<BigDecimal("0.01"))
+        require(balance.signum()>0&&available.signum()>0&&maxMargin.signum()>0&&dailyRemaining.signum()>0&&exchangeCap.signum()>0)
+        val lev=BigDecimal(leverage)
+        val unitRisk=(entry-stop).abs()+(entry+stop)*fee
+        val budget=minOf(balance*riskPercent.divide(BigDecimal(100)),dailyRemaining)
+        val notional=minOf(BigDecimal("1000"),maxMargin*lev,exchangeCap)
+        val availableQty=available.multiply(BigDecimal("0.95")).divide(entry.multiply(BigDecimal.ONE.divide(lev,24,RoundingMode.CEILING)+fee),18,RoundingMode.DOWN)
+        return round(minOf(notional.divide(entry,18,RoundingMode.DOWN),budget.divide(unitRisk,18,RoundingMode.DOWN),availableQty,rules.maxQty),rules.step,false)
+    }
     fun round(value:BigDecimal,step:BigDecimal,up:Boolean):BigDecimal{
         require(value.signum()>0&&step.signum()>0)
         val v=value.divide(step,0,if(up)RoundingMode.CEILING else RoundingMode.FLOOR).multiply(step).stripTrailingZeros()
@@ -11,7 +33,7 @@ object DemoAutoMath {
     fun targets(qty:BigDecimal,prices:List<BigDecimal>,step:BigDecimal,minQty:BigDecimal,minNotional:BigDecimal):List<DemoTarget>{
         require(prices.size==3&&qty.signum()>0&&step.signum()>0&&qty.remainder(step).signum()==0)
         val third=qty.divide(BigDecimal(3),18,RoundingMode.DOWN)
-        val part=round(third,step,false);val last=qty-part-part
+        val part=if(third<step)BigDecimal.ZERO else round(third,step,false);val last=qty-part-part
         val split=listOf(DemoTarget(prices[0],part),DemoTarget(prices[1],part),DemoTarget(prices[2],last))
         if(split.all{it.qty>=minQty&&it.qty*it.price>=minNotional})return split
         require(qty>=minQty&&qty*prices.last()>=minNotional){"Объём недостаточен для выхода"}

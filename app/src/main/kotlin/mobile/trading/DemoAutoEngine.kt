@@ -42,9 +42,9 @@ private class DemoAutoApi(private val api:String,private val key:ByteArray){
         private val http=OkHttpClient.Builder().connectTimeout(8,TimeUnit.SECONDS).callTimeout(12,TimeUnit.SECONDS).retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false).build()
     }
     private fun raw(method:String,path:String,q:String="",signed:Boolean=true):String{
-        val allowed=setOf("/fapi/v1/time","/fapi/v1/exchangeInfo","/fapi/v1/positionSide/dual","/fapi/v3/account","/fapi/v3/positionRisk","/fapi/v1/openOrders","/fapi/v1/openAlgoOrders","/fapi/v1/order","/fapi/v1/algoOrder")
+        val allowed=setOf("/fapi/v1/time","/fapi/v1/exchangeInfo","/fapi/v1/positionSide/dual","/fapi/v3/account","/fapi/v3/positionRisk","/fapi/v1/openOrders","/fapi/v1/openAlgoOrders","/fapi/v1/order","/fapi/v1/algoOrder","/fapi/v1/leverage","/fapi/v1/symbolConfig","/fapi/v1/commissionRate","/fapi/v1/income")
         require(path in allowed)
-        require(method=="GET"||(path in setOf("/fapi/v1/order","/fapi/v1/algoOrder")&&method in setOf("POST","DELETE")))
+        require(method=="GET"||(path in setOf("/fapi/v1/order","/fapi/v1/algoOrder")&&method in setOf("POST","DELETE"))||(path=="/fapi/v1/leverage"&&method=="POST"))
         val url=DemoOrderProtocol.HOST+path+if(q.isNotEmpty()&&method!="POST")"?"+q else ""
         val b=Request.Builder().url(url)
         if(signed)b.header("X-MBX-APIKEY",api)
@@ -77,6 +77,33 @@ private class DemoAutoApi(private val api:String,private val key:ByteArray){
         fun d(j:JSONObject,k:String)=j.getString(k).toBigDecimal()
         return DemoSymbolRules(d(l,"minQty"),d(l,"maxQty"),d(l,"stepSize"),d(p,"minPrice"),d(p,"maxPrice"),d(p,"tickSize"),d(n,"notional"))
     }
+    fun symbolConfig(symbol:String)=list("/fapi/v1/symbolConfig","symbol="+symbol).single{it.getString("symbol")==symbol}
+    fun leverage(symbol:String,wanted:Int):JSONObject{
+        require(wanted in 1..20)
+        val before=symbolConfig(symbol)
+        if(before.getInt("leverage")!=wanted){
+            val changed=post("/fapi/v1/leverage","symbol="+symbol+"&leverage="+wanted)
+            check(changed.getString("symbol")==symbol&&changed.getInt("leverage")==wanted){"Биржа не подтвердила плечо"}
+        }
+        return symbolConfig(symbol).also{check(it.getInt("leverage")==wanted){"Не подтверждено плечо DEMO"}}
+    }
+    fun fee(symbol:String):BigDecimal{
+        val f=obj("/fapi/v1/commissionRate","symbol="+symbol)
+        check(f.getString("symbol")==symbol)
+        val rate=maxOf(f.getString("makerCommissionRate").toBigDecimal(),f.getString("takerCommissionRate").toBigDecimal(),BigDecimal.ZERO)
+        check(rate<BigDecimal("0.01")){"Неизвестная комиссия DEMO"}
+        return rate
+    }
+    fun dailyNet():BigDecimal{
+        val now=JSONObject(raw("GET","/fapi/v1/time",signed=false)).getLong("serverTime")
+        val start=now/86_400_000L*86_400_000L
+        val rows=list("/fapi/v1/income","startTime="+start+"&endTime="+now+"&limit=1000")
+        check(rows.size<1000){"Дневная история достигла лимита; новые входы заблокированы"}
+        val tradingTypes=setOf("REALIZED_PNL","COMMISSION","FUNDING_FEE","INSURANCE_CLEAR")
+        val relevant=rows.filter{it.getString("incomeType") in tradingTypes}
+        check(relevant.all{it.getString("asset")=="USDT"}){"Дневной P&L в нескольких валютах; новые входы заблокированы"}
+        return relevant.distinctBy{it.getString("incomeType") to it.getString("tranId")}.fold(BigDecimal.ZERO){a,j->a+j.getString("income").toBigDecimal()}
+    }
     fun positions()=list("/fapi/v3/positionRisk").filter{it.getString("positionAmt").toBigDecimal().signum()!=0}
     fun normal()=list("/fapi/v1/openOrders")
     fun algo()=list("/fapi/v1/openAlgoOrders")
@@ -102,7 +129,7 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
         if(filled.signum()>0)check(amount.abs()<=filled){"Объём позиции изменён извне"}
         s.put("remaining",plain(amount.abs())).put("positionCheckedAt",System.currentTimeMillis())
         val row=p.singleOrNull()
-        if(row!=null){s.put("positionPnl",row.optString("unRealizedProfit",""));s.put("positionEntry",row.optString("entryPrice",""));s.put("actualLeverage",row.optString("leverage",""))}
+        if(row!=null){s.put("positionPnl",row.optString("unRealizedProfit",""));s.put("positionEntry",row.optString("entryPrice",""));s.put("actualLeverage",row.optString("leverage",s.optString("actualLeverage")))}
         else{s.remove("positionPnl");s.remove("positionEntry")}
         store.save(s)
         return amount.abs()
@@ -156,15 +183,16 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
             val c=f.candidate;val long=c.key.side==Side.LONG
             val rules=api.rules(c.key.asset)
             val policy=PaperManager(runtime.ledger).risk()
+            val daily=api.dailyNet()
+            val remainingRisk=DemoAutoMath.remainingDailyRisk(BigDecimal.valueOf(policy.dailyLoss),daily)
+            if(remainingRisk.signum()==0){store.message("DEMO: дневной лимит убытка достигнут · UTC");return}
+            val fee=api.fee(c.key.asset)
+            val config=api.leverage(c.key.asset,policy.leverage)
             val entry=DemoAutoMath.round(BigDecimal.valueOf(f.entry!!),rules.tick,!long)
             val stop=DemoAutoMath.round(BigDecimal.valueOf(c.invalidation),rules.tick,long)
             val targets=c.targets.map{DemoAutoMath.round(BigDecimal.valueOf(it),rules.tick,!long)}
             check(if(long)stop<entry&&targets.first()>entry else stop>entry&&targets.first()<entry){"Уровни невалидны после округления"}
-            val risk=(entry-stop).abs()+entry.multiply(BigDecimal("0.001"))
-            // Conservative pilot: cap notional at the configured margin (1x basis), not at leverage.
-            val notional=minOf(BigDecimal("1000"),BigDecimal.valueOf(policy.maxNotional),available.multiply(BigDecimal("0.95")))
-            val riskQty=balance.multiply(BigDecimal.valueOf(policy.riskPercent/100)).divide(risk,18,RoundingMode.DOWN)
-            val qty=DemoAutoMath.round(minOf(notional.divide(entry,18,RoundingMode.DOWN),riskQty,rules.maxQty),rules.step,false)
+            val qty=DemoAutoMath.riskQuantity(entry,stop,fee,balance,available,BigDecimal.valueOf(policy.maxNotional),BigDecimal.valueOf(policy.riskPercent),remainingRisk,policy.leverage,config.getString("maxNotionalValue").toBigDecimal(),rules)
             val draft=DemoLimitDraft(c.key.asset,if(long)"BUY" else "SELL",qty,entry)
             rules.validate(draft)
             // Verify a feasible exit before recording the entry.
@@ -173,11 +201,16 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
                 .put("symbol",c.key.asset).put("side",draft.side).put("entry",plain(entry)).put("stop",plain(stop)).put("qty",plain(qty))
                 .put("targets",JSONArray(targets.map{plain(it)})).put("step",plain(rules.step)).put("minQty",plain(rules.minQty)).put("minNotional",plain(rules.minNotional))
                 .put("account",fingerprint(apiKey)).put("index",0)
+                .put("actualLeverage",config.getInt("leverage").toString()).put("marginType",config.optString("marginType"))
+                .put("tick",plain(rules.tick)).put("feeRate",plain(fee)).put("breakEven",policy.breakEven)
+                .put("dailyNetBefore",plain(daily)).put("beState","WAITING")
             // Preflight can take time: recheck the same forecast immediately before recording/sending.
             if(!store.enabled()||!runtime.wantsMonitoring())return
             val still=runtime.ledger.trackingTransaction{tracked(c.id)}
             val fresh=runtime.portfolio.status.value[c.key.asset]
             if(still?.status!=ForecastStatus.ACTIVE||still.hits!=0||System.currentTimeMillis()-f.enteredAt!! !in -2000..30_000||fresh?.flow==null||freshQuote(fresh.price,fresh.tradeAge,fresh.sampledElapsedMs,android.os.SystemClock.elapsedRealtime())==null){store.message("DEMO: прогноз устарел до отправки");return}
+            check(api.positions().isEmpty()&&api.normal().isEmpty()&&api.algo().isEmpty()){"Счёт изменился при подготовке входа"}
+            if(!store.enabled()||!runtime.wantsMonitoring()||System.currentTimeMillis()-f.enteredAt!! !in -2000..30_000)return
             store.begin(s,f.enteredAt!!)
             store.message("DEMO: отправка IOC · "+c.key.asset)
             val order=api.post("/fapi/v1/order","symbol="+draft.symbol+"&side="+draft.side+"&positionSide=BOTH&type=LIMIT&timeInForce=IOC&quantity="+plain(qty)+"&price="+plain(entry)+"&newClientOrderId="+id(s,"e")+"&newOrderRespType=RESULT")
@@ -195,10 +228,10 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
         if(!DemoOrderProtocol.terminal(j.getString("status")))return
         if(fill.signum()==0){phase(s,"DONE");store.message("DEMO: IOC не исполнен")}else phase(s,"NEED_STOP")
     }
-    private fun stopResult(s:JSONObject,j:JSONObject){
-        check(j.getString("clientAlgoId")==id(s,"s"))
+    private fun stopResult(s:JSONObject,j:JSONObject,suffix:String="s"){
+        check(j.getString("clientAlgoId")==id(s,suffix))
         s.put("slStatus",j.getString("algoStatus")).put("slCheckedAt",System.currentTimeMillis()).put("slAlgoId",j.optString("algoId",""))
-        j.optString("actualOrderId","").takeIf{it.isNotBlank()&&it!="0"}?.let{s.put("slOrderId",it)}
+        j.optString("actualOrderId","").takeIf{it.isNotBlank()&&it!="0"}?.let{s.put(if(suffix=="b")"beOrderId" else "slOrderId",it)}
         store.save(s)
     }
     private fun rememberTarget(s:JSONObject,i:Int,j:JSONObject){
@@ -206,6 +239,56 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
         val rows=s.optJSONObject("targetResults")?:JSONObject()
         rows.put(i.toString(),JSONObject().put("orderId",j.getString("orderId")).put("status",j.getString("status")).put("filled",j.optString("executedQty","")).put("checkedAt",System.currentTimeMillis()))
         s.put("targetResults",rows);store.save(s)
+    }
+    // Never remove the original stop until the replacement has been confirmed NEW.
+    private fun advanceBreakEven(api:DemoAutoApi,s:JSONObject){
+        val plan=s.optJSONArray("plan")?:return
+        if(!s.optBoolean("breakEven",false)||plan.length()!=3)return
+        val tp1=s.optJSONObject("targetResults")?.optJSONObject("0")
+        if(tp1?.optString("status")!="FILLED")return
+        val symbol=s.getString("symbol");val side=opposite(s.getString("side"))
+        when(s.optString("beState","WAITING")){
+            "WAITING"->{
+                val avg=s.optString("avgPrice").toBigDecimalOrNull()?:return
+                if(avg.signum()<=0||!s.has("tick")||!s.has("feeRate"))return
+                val long=s.getString("side")=="BUY"
+                val target=DemoAutoMath.feeAdjustedStop(avg,s.getString("feeRate").toBigDecimal(),s.getString("tick").toBigDecimal(),long)
+                val initial=s.getString("stop").toBigDecimal()
+                if(if(long)target<=initial else target>=initial){s.put("beState","NOT_NEEDED");store.save(s);return}
+                val m=runtime.portfolio.status.value[symbol]
+                val price=freshQuote(m?.price,m?.tradeAge,m?.sampledElapsedMs,android.os.SystemClock.elapsedRealtime())?:return
+                if(if(long)BigDecimal.valueOf(price)<=target else BigDecimal.valueOf(price)>=target)return
+                s.put("bePrice",plain(target)).put("beState","PENDING");store.save(s)
+                try{
+                    val j=api.post("/fapi/v1/algoOrder","algoType=CONDITIONAL&symbol="+symbol+"&side="+side+"&positionSide=BOTH&type=STOP_MARKET&triggerPrice="+plain(target)+"&workingType=CONTRACT_PRICE&closePosition=true&clientAlgoId="+id(s,"b"))
+                    check(j.getString("clientAlgoId")==id(s,"b"))
+                    if(j.getString("algoStatus")=="NEW"){s.put("beState","CONFIRMED");store.save(s)}
+                }catch(ex:AutoApiError){
+                    if(ex.status in 400..499&&ex.code !in setOf(-1006,-1007,-1008)){
+                        s.put("beState","REJECTED").put("beError",ex.message);store.save(s)
+                    }else throw ex
+                }
+            }
+            "PENDING"->{
+                try{
+                    val j=api.conditional(id(s,"b"))
+                    check(j.getString("clientAlgoId")==id(s,"b"))
+                    if(j.getString("algoStatus")=="NEW"){s.put("beState","CONFIRMED");store.save(s)}
+                    else if(j.getString("algoStatus") in setOf("CANCELED","EXPIRED","REJECTED")){s.put("beState","REJECTED");store.save(s)}
+                }catch(ex:AutoApiError){
+                    // An ambiguous submission is not repeated; original stop remains.
+                    if(ex.code !in setOf(-2011,-2013))throw ex
+                }
+            }
+            "CONFIRMED"->{
+                val j=api.conditional(id(s,"b"))
+                if(j.getString("algoStatus")!="NEW")return
+                val original=api.conditional(id(s,"s"))
+                if(original.getString("algoStatus")=="NEW")api.cancel("/fapi/v1/algoOrder","clientAlgoId="+id(s,"s"))
+                val open=api.algo().filter{it.getString("symbol")==symbol}.map{it.getString("clientAlgoId")}
+                if(id(s,"s") !in open&&id(s,"b") in open){s.put("beState","ACTIVE");stopResult(s,j,"b")}
+            }
+        }
     }
     private fun follow(api:DemoAutoApi,s:JSONObject){
         val symbol=s.getString("symbol");val side=opposite(s.getString("side"))
@@ -260,7 +343,8 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
                 }
                 "MONITOR"->{
                     if(positions(api,s).signum()==0){phase(s,"CLEANUP");return@repeat}
-                    val stop=api.conditional(id(s,"s"));stopResult(s,stop)
+                    val suffix=if(s.optString("beState") in setOf("ACTIVE","CONFIRMED"))"b" else "s"
+                    val stop=api.conditional(id(s,suffix));stopResult(s,stop,suffix)
                     if(stop.getString("algoStatus")!="NEW"){phase(s,"EMERGENCY");return@repeat}
                     val open=api.normal().filter{it.getString("symbol")==symbol}.associateBy{it.getString("clientOrderId")}
                     val count=s.getJSONArray("plan").length()
@@ -270,8 +354,9 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
                         rememberTarget(s,i,o)
                         if(target !in open&&o.getString("status")!="FILLED"){phase(s,"EMERGENCY");return@repeat}
                     }
+                    advanceBreakEven(api,s)
                     s.remove("lastError");store.save(s)
-                    store.message("DEMO "+symbol+" · SL и цели сверены")
+                    store.message("DEMO "+symbol+" · SL и цели сверены · BE "+s.optString("beState","не настроен"))
                     return
                 }
                 "EMERGENCY"->{
@@ -289,6 +374,10 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
                 }
                 "CLEANUP"->{
                     if(positions(api,s).signum()!=0){phase(s,"EMERGENCY");return@repeat}
+                    // Collect final exchange IDs before removing leftover orders; absence never means a fill.
+                    for(suffix in listOf("s","b")){
+                        try{stopResult(s,api.conditional(id(s,suffix)),suffix)}catch(_:Exception){}
+                    }
                     val prefix=s.getString("base")+"-"
                     api.normal().filter{it.getString("clientOrderId").startsWith(prefix)&&it.getString("symbol")==symbol}.forEach{
                         api.cancel("/fapi/v1/order","symbol="+symbol+"&origClientOrderId="+it.getString("clientOrderId"))

@@ -35,7 +35,7 @@ internal fun loadForecastExecutions(context:Context,ledger:SqlLedger,ids:Set<Str
         val s=archived[id]
         val fills=if(s==null)emptyList()else{
             val orderIds=mutableSetOf<String>()
-            for(k in listOf("entryOrderId","exitOrderId","slOrderId"))s.optString(k).takeIf{it.matches(Regex("[0-9]+"))&&it!="0"}?.let{orderIds.add(it)}
+            for(k in listOf("entryOrderId","exitOrderId","slOrderId","beOrderId"))s.optString(k).takeIf{it.matches(Regex("[0-9]+"))&&it!="0"}?.let{orderIds.add(it)}
             val targets=s.optJSONObject("targetResults")
             targets?.keys()?.forEach{k->targets.optJSONObject(k)?.optString("orderId")?.takeIf{it.matches(Regex("[0-9]+"))&&it!="0"}?.let{orderIds.add(it)}}
             db.fillsForOrders(s.getString("account"),s.getString("symbol"),orderIds)

@@ -31,7 +31,7 @@ import kotlinx.coroutines.*
             Text(status,color=if(active)Amber else MaterialTheme.colorScheme.onSurfaceVariant)
             cycle?.let{Text("Стадия: "+it,style=MaterialTheme.typography.labelSmall)}
             Text(if(monitor.running)"Фоновый сервис активен" else "Запустите наблюдение на Обзоре",color=if(monitor.running)Positive else Amber)
-            Text("Тестовый пилот: один цикл на пустом One-way DEMO счёте. IOC вход, биржевой SL, до трёх reduce-only целей. Размер ограничен маржой на базе 1× и риском. Безубыток и синхронизация плеча пока не подключены.",style=MaterialTheme.typography.bodySmall)
+            Text("Тестовый пилот: один цикл на пустом One-way DEMO счёте. IOC вход, биржевой SL, до трёх reduce-only целей. Плечо, маржа, риск и дневной лимит берутся из настроек риска. После подтверждённого TP1 перенос SL с оценкой комиссий; исходный стоп сохраняется до подтверждения нового. Пока один цикл.",style=MaterialTheme.typography.bodySmall)
             Text("Выключение прекращает новые входы; текущий цикл продолжает сверку при работающем сервисе. При ошибке проверяйте позиции и ордера на самой DEMO-бирже.",style=MaterialTheme.typography.labelSmall)
             error?.let{Text(it,color=Negative)}
         }
