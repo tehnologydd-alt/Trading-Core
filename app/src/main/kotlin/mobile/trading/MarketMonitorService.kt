@@ -35,28 +35,35 @@ internal class TradingRuntime private constructor(val context:Context) {
     val status=mutable.asStateFlow()
     val monitorLock=Mutex()
     fun wantsMonitoring()=prefs.getBoolean("enabled",true)
-    fun setWanted(value:Boolean){prefs.edit().putBoolean("enabled",value).apply()}
+    fun setWanted(value:Boolean){check(prefs.edit().putBoolean("enabled",value).commit())}
+    // Failure to read a trading journal is never evidence that execution is idle.
+    fun liveActive()=runCatching{LiveCycleDb(context).use{it.hasActive()}}.getOrDefault(true)
+    fun demoActive()=runCatching{DemoAutoStore(context).active()||DemoIntentJournal(context).read()?.let{!core.DemoOrderProtocol.terminal(it.status)}==true}.getOrDefault(true)
+    fun needsMonitoring()=wantsMonitoring()||liveActive()||demoActive()
+    fun canDrain()=!wantsMonitoring()&&!liveActive()&&!demoActive()&&!LiveEntryControl.inFlight.value
+    fun requestStop(){
+        LiveEntryControl.disarm()
+        setWanted(false)
+        setStatus(status.value.copy(detail="Новые входы LIVE выключены · ожидание завершения управляемых циклов"))
+    }
     fun setStatus(status:MonitorStatus){mutable.value=status}
     fun lastStopReason()=prefs.getString("last_stop_reason",null)
     fun lastStopTime()=prefs.getLong("last_stop_time",0)
     fun rememberStop(detail:String){prefs.edit().putString("last_stop_reason",detail.take(300)).putLong("last_stop_time",System.currentTimeMillis()).commit()}
     fun recordStop(detail:String){rememberStop(detail);setStatus(MonitorStatus(detail=detail))}
-    fun startIfIdle(activity:Activity){
+    fun startIfIdle(activity:Activity,enableMonitoring:Boolean=true){
         if(status.value.running||status.value.busy)return
         if(FullBackup.blocked(context)){setWanted(false);setStatus(MonitorStatus(detail="Сначала завершите откат в настройках"));return}
-        setWanted(true)
+        if(enableMonitoring)setWanted(true)
+        if(!needsMonitoring())return
         setStatus(MonitorStatus(busy=true,detail="Запуск наблюдения"))
         try { activity.startForegroundService(Intent(activity,MarketMonitorService::class.java)) }
         catch(e:Exception){recordStop("Не удалось запустить наблюдение: "+(e.message?:e.javaClass.simpleName))}
     }
     fun stop(){
-        LiveEntryControl.disarm()
-        if(runCatching{LiveCycleDb(context).use{it.hasActive()}}.getOrDefault(true)){
-            setStatus(status.value.copy(detail="Новые входы выключены; завершите управляемый цикл LIVE"))
-            return
-        }
-        setWanted(false)
-        if(!context.stopService(Intent(context,MarketMonitorService::class.java)))recordStop("Наблюдение остановлено пользователем")
+        // The service owns shutdown. Do not stop it between a durable entry reservation and dispatch.
+        requestStop()
+        if(!status.value.running&&!status.value.busy&&canDrain())recordStop("Наблюдение остановлено пользователем")
     }
     companion object{
         @Volatile private var instance:TradingRuntime?=null
@@ -72,12 +79,11 @@ class MarketMonitorService:Service(){
     override fun onCreate(){super.onCreate(); runtime=TradingRuntime.get(applicationContext);createChannels()}
     override fun onBind(intent:Intent?):IBinder?=null
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
-        if(intent?.action==STOP&&runCatching{LiveCycleDb(runtime.context).use{it.hasActive()}}.getOrDefault(true)){
-            LiveEntryControl.disarm()
-            runtime.setStatus(runtime.status.value.copy(detail="Новые входы выключены; LIVE сопровождается"))
-            return START_STICKY
+        if(intent?.action==STOP){
+            runtime.requestStop()
+            if(worker?.isActive==true)return START_STICKY
         }
-        if(intent?.action==STOP || !runtime.wantsMonitoring() || FullBackup.blocked(runtime.context)){
+        if(!runtime.needsMonitoring() || FullBackup.blocked(runtime.context)){
             runtime.setWanted(false)
             reason=if(FullBackup.blocked(runtime.context))"Сначала завершите откат в настройках" else "Наблюдение остановлено пользователем"
             stopSelf();return START_NOT_STICKY
@@ -89,25 +95,26 @@ class MarketMonitorService:Service(){
         if(worker?.isActive!=true){
             worker=scope.launch{
                 runtime.monitorLock.withLock{
-                    runtime.setStatus(MonitorStatus(running=true,detail="Наблюдение работает · Virtual"))
+                    runtime.setStatus(MonitorStatus(running=true,detail=if(runtime.wantsMonitoring())"Наблюдение работает · VIRTUAL / DEMO / LIVE" else "Восстановление управляемых циклов · новые входы LIVE выключены"))
                     try{
                         // A new process/service cannot prove events during downtime.
                         runtime.tracker.gap(System.currentTimeMillis())
                         runtime.demoTracker.gap(System.currentTimeMillis())
                         coroutineScope{
-                            launch{runtime.portfolio.run()}
-                            launch{runtime.demoPortfolio.run()}
-                            launch{dispatchEvents()}
-                            launch{DemoAutoEngine(runtime).run()}
-                            launch{runtime.demoObserver.run()}
-                            launch{runtime.liveObserver.run()}
-                            launch{syncDemoHistory()}
-                            launch{syncLiveHistory()}
-                            launch{LiveOrderObserver(runtime).run()}
-                            launch{LiveEntryCoordinator(runtime).run()}
-                            launch{DemoSettlementWorker(runtime.context).run()}
-                            launch{LiveSettlementWorker(runtime.context).run()}
-                            launch{VirtualFundingWorker(runtime.ledger).run()}
+                            launch{supervise("Рынок LIVE"){runtime.portfolio.run()}}
+                            launch{supervise("Рынок DEMO"){runtime.demoPortfolio.run()}}
+                            launch{supervise("Уведомления"){dispatchEvents()}}
+                            launch{supervise("Исполнитель DEMO"){DemoAutoEngine(runtime).run()}}
+                            launch{supervise("Счёт DEMO"){runtime.demoObserver.run()}}
+                            launch{supervise("Счёт LIVE"){runtime.liveObserver.run()}}
+                            launch{supervise("История DEMO"){syncDemoHistory()}}
+                            launch{supervise("История LIVE"){syncLiveHistory()}}
+                            launch{supervise("Ордера LIVE"){LiveOrderObserver(runtime).run()}}
+                            launch{supervise("Исполнитель LIVE"){LiveEntryCoordinator(runtime).run()}}
+                            launch{supervise("Расчёты DEMO"){DemoSettlementWorker(runtime.context).run()}}
+                            launch{supervise("Расчёты LIVE"){LiveSettlementWorker(runtime.context).run()}}
+                            launch{supervise("Funding VIRTUAL"){VirtualFundingWorker(runtime.ledger).run()}}
+                            launch{drainAndNotify()}
                         }
                     }catch(e:CancellationException){throw e}
                     catch(e:Exception){reason="Наблюдение остановлено: "+(e.message?:e.javaClass.simpleName);stopSelf()}
@@ -119,10 +126,47 @@ class MarketMonitorService:Service(){
                 }
             }.also{job->job.invokeOnCompletion{
                 // Also runs if the service was cancelled before the worker acquired monitorLock.
-                runtime.recordStop(if(!runtime.wantsMonitoring()&&!FullBackup.blocked(runtime.context))"Наблюдение остановлено пользователем" else reason)
+                runtime.recordStop(if(runtime.canDrain()&&!FullBackup.blocked(runtime.context))"Наблюдение остановлено пользователем" else reason)
             }}
         }
         return START_STICKY
+    }
+    private suspend fun supervise(name:String,block:suspend ()->Unit){
+        var retry=1000L
+        while(currentCoroutineContext().isActive){
+            val started=android.os.SystemClock.elapsedRealtime()
+            try{block();error("Рабочий цикл завершился")}
+            catch(e:CancellationException){throw e}
+            catch(e:Exception){
+                if(name=="Исполнитель LIVE")LiveEntryControl.disarm()
+                runtime.rememberStop(name+": "+(e.message?:e.javaClass.simpleName))
+                if(android.os.SystemClock.elapsedRealtime()-started>60_000)retry=1000
+                delay(retry);retry=(retry*2).coerceAtMost(30_000)
+            }
+        }
+    }
+    private suspend fun drainAndNotify(){
+        var warned=false
+        while(currentCoroutineContext().isActive){
+            if(runtime.canDrain()){
+                reason="Наблюдение остановлено после завершения управляемых циклов"
+                stopSelf();return
+            }
+            val active=runtime.liveActive()
+            val health=LiveEntryControl.health.value
+            val stale=active&&(health.lastChecked==0L||System.currentTimeMillis()-health.lastChecked !in 0..30_000L)
+            if(stale&&!warned){
+                publishLiveAlert("LIVE: сопровождение требует проверки","Нет свежей сверки торгового цикла. Откройте приложение и проверьте позицию и защиту.")
+                warned=true
+            }else if(!stale&&warned){notifications.cancel(LIVE_ALERT_ID);warned=false}
+            try{notifications.notify(FOREGROUND_ID,foregroundNotification())}catch(_:Exception){}
+            delay(5000)
+        }
+    }
+    private fun publishLiveAlert(title:String,detail:String){
+        val open=PendingIntent.getActivity(this,3,Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val n=Notification.Builder(this,LIVE_CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_alert).setContentTitle(title).setContentText(detail).setStyle(Notification.BigTextStyle().bigText(detail)).setContentIntent(open).setAutoCancel(true).build()
+        try{notifications.notify(LIVE_ALERT_ID,n)}catch(_:Exception){}
     }
     private suspend fun syncDemoHistory(){
         val vault=DemoVault(runtime.context)
@@ -171,22 +215,27 @@ class MarketMonitorService:Service(){
         notifications.createNotificationChannel(NotificationChannel(MONITOR_CHANNEL,"Фоновое наблюдение",NotificationManager.IMPORTANCE_LOW))
         notifications.createNotificationChannel(NotificationChannel(SIGNAL_CHANNEL,"Прогнозы и цели",NotificationManager.IMPORTANCE_DEFAULT))
         notifications.createNotificationChannel(NotificationChannel(TRADE_CHANNEL,"Виртуальные сделки",NotificationManager.IMPORTANCE_DEFAULT))
+        notifications.createNotificationChannel(NotificationChannel(LIVE_CHANNEL,"LIVE · состояние сопровождения",NotificationManager.IMPORTANCE_HIGH))
     }
     private fun foregroundNotification():Notification{
         val open=PendingIntent.getActivity(this,1,Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val stop=PendingIntent.getService(this,2,Intent(this,MarketMonitorService::class.java).setAction(STOP),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        return Notification.Builder(this,MONITOR_CHANNEL).setSmallIcon(android.R.drawable.ic_popup_sync).setContentTitle("Trading Core · Virtual").setContentText("Наблюдение за избранными активами").setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this,android.R.drawable.ic_media_pause),"Остановить",stop).build()).build()
+        val detail=if(runtime.liveActive())"LIVE · сопровождение · "+LiveEntryControl.health.value.detail else if(runtime.wantsMonitoring())"Наблюдение за избранными активами" else "Завершение рабочих циклов"
+        return Notification.Builder(this,MONITOR_CHANNEL).setSmallIcon(android.R.drawable.ic_popup_sync).setContentTitle("Trading Core").setContentText(detail.take(160)).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this,android.R.drawable.ic_media_pause),"Остановить",stop).build()).build()
     }
     override fun onTimeout(startId:Int,fgsType:Int){
         reason="Достигнут системный лимит фоновой работы Android. При открытии приложения наблюдение возобновится, если оно включено."
         // Persist before Android terminates the service; do not erase the user preference.
+        LiveEntryControl.disarm()
         runtime.rememberStop(reason)
+        // Do not attempt to evade the OS timeout. Alert separately from the foreground notification.
+        publishLiveAlert("Trading Core · системная остановка","Откройте приложение для возобновления. При активной сделке проверьте биржевой SL.")
         stopSelf()
     }
     override fun onDestroy(){
         worker?.cancel()
         scope.cancel()
-        if(worker==null)runtime.recordStop(if(!runtime.wantsMonitoring()&&!FullBackup.blocked(runtime.context))"Наблюдение остановлено пользователем" else reason)
+        if(worker==null)runtime.recordStop(if(runtime.canDrain()&&!FullBackup.blocked(runtime.context))"Наблюдение остановлено пользователем" else reason)
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
@@ -197,5 +246,7 @@ class MarketMonitorService:Service(){
         private const val MONITOR_CHANNEL="market_monitor"
         private const val SIGNAL_CHANNEL="forecast_alerts"
         private const val TRADE_CHANNEL="paper_alerts"
+        private const val LIVE_CHANNEL="live_supervision_alerts"
+        private const val LIVE_ALERT_ID=101
     }
 }

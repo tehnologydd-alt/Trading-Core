@@ -36,7 +36,7 @@ internal fun android.content.Context.monitorActivity():ComponentActivity?{
             Text(s.detail,style=MaterialTheme.typography.bodySmall)
             if(s.running)runtime.lastStopReason()?.let{r->Text("Предыдущая остановка: "+r+" · "+java.util.Date(runtime.lastStopTime()),style=MaterialTheme.typography.labelSmall)}
             if(s.running||s.busy) OutlinedButton(onClick={runtime.stop()},enabled=s.running){Text("Остановить")} else Button(onClick={context.monitorActivity()?.let{runtime.startIfIdle(it)}}){Text("Запустить")}
-            Text("Android 15+: системный лимит dataSync — до 6 часов за 24 ч в фоне. При возврате в приложение включённое наблюдение возобновляется. Ручная остановка сохраняется.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Остановка запрещает новые входы LIVE; активные циклы продолжают сопровождаться до завершения. Android 15+: dataSync — до 6 часов за 24 ч в фоне. При открытии приложения активные циклы восстанавливаются, авто LIVE остаётся выключенным после перезапуска.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -84,8 +84,8 @@ internal fun android.content.Context.monitorActivity():ComponentActivity?{
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text("Резервная копия",style=MaterialTheme.typography.titleMedium)
-            Text("ZIP: VIRTUAL, прогнозы DEMO, журнал исполнений и расчётов DEMO, завершённые циклы, риск, плечо и оба списка избранного. API-ключи не входят. SHA-256 для каждой части.")
-            Text("Для полной копии и восстановления завершите управляемые DEMO-циклы и остановите наблюдение. Копия не зашифрована. LIVE-история с биржи не сохраняется локально.",style=MaterialTheme.typography.bodySmall)
+            Text("ZIP: девять баз VIRTUAL, DEMO и LIVE, прогнозы, исполнения, расчёты, завершённые циклы, риск, плечо и избранное. API-ключи не входят. SHA-256 для каждой части.")
+            Text("Для полной копии и восстановления завершите управляемые DEMO/LIVE-циклы и остановите наблюдение. Копия не зашифрована.",style=MaterialTheme.typography.bodySmall)
             val recovery=FullBackup.blocked(runtime.context)
             if(recovery){Text("Прервано восстановление. Запуск наблюдения заблокирован.",color=Negative)
                 Button(onClick={busy=true;scope.launch{try{FullBackup.recover(runtime);message="Откат завершён"}catch(e:Exception){message=e.message}finally{busy=false}}},enabled=!busy&&!monitor.running&&!monitor.busy){Text("Восстановить данные до импорта")}

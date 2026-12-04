@@ -40,13 +40,13 @@ class MainActivity : ComponentActivity() {
     }
     override fun onResume() {
         super.onResume()
-        if(!runtime.wantsMonitoring())return
+        if(!runtime.needsMonitoring())return
         val s=runtime.status.value
-        if(!s.running&&!s.busy)runtime.startIfIdle(this)
+        if(!s.running&&!s.busy)runtime.startIfIdle(this,enableMonitoring=false)
         else lifecycleScope.launch{
             // Allow an old worker to finish stopping while the activity comes forward.
             kotlinx.coroutines.delay(1000)
-            if(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)&&runtime.wantsMonitoring())runtime.startIfIdle(this@MainActivity)
+            if(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)&&runtime.needsMonitoring())runtime.startIfIdle(this@MainActivity,enableMonitoring=false)
         }
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); notificationTarget.value=intent.getStringExtra(MarketMonitorService.FORECAST_ID) }
@@ -140,7 +140,7 @@ private enum class Screen(val title: String) {
                 when(settingsTab) {
                     0 -> FilterPanel(filters)
                     1 -> RiskPanel(paper)
-                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — отдельное реальное исполнение с явным включением."); InfoCard("Trading Core","Версия 0.18.20 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
+                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — отдельное реальное исполнение с явным включением."); InfoCard("Trading Core","Версия 0.18.21 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
                 }
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
