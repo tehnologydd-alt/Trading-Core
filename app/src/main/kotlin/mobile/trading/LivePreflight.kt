@@ -15,7 +15,7 @@ import java.util.concurrent.TimeUnit
 internal class LivePreparationStore(context:Context){
     private val prefs=context.applicationContext.getSharedPreferences("live_preparation_v1",Context.MODE_PRIVATE)
     fun mode()=prefs.getString("entry_mode","MANUAL")?.takeIf{it in setOf("MANUAL","AUTO")}?: "MANUAL"
-    fun saveMode(value:String){require(value in setOf("MANUAL","AUTO"));check(prefs.edit().putString("entry_mode",value).commit())}
+    fun saveMode(value:String){require(value in setOf("MANUAL","AUTO"));LiveEntryControl.disarm();check(prefs.edit().putString("entry_mode",value).commit())}
     val risk=DemoRiskStore(context,{RiskPolicy(maxNotional=10.0,riskPercent=1.0,dailyLoss=10.0,maxPositions=1,leverage=1)}, "live_risk_v1")
 }
 internal data class LiveCheckResult(val plan:LiveOrderPlan,val checked:Long,val dailyNet:BigDecimal,val balance:BigDecimal,val available:BigDecimal,val intentId:String)

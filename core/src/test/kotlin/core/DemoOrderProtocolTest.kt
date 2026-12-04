@@ -39,5 +39,9 @@ fun main(){
     check(LiveAlgoReconcile.matchesChild(finished,filled.copy(side="SELL")))
     check(LiveAlgoReconcile.matchesChild(finished,partial.copy(side="SELL")))
     check(LiveAlgoReconcile.lookup("abc&x=1",1000,secret).contains("clientAlgoId=abc%26x%3D1&timestamp="))
-    println("PASS: DEMO and LIVE normal/algo reconciliation with separate child execution")
+    check(LiveQueueTransition.allowed(LiveQueueState.RESERVED,LiveQueueState.TEST_ACCEPTED))
+    check(LiveQueueTransition.allowed(LiveQueueState.RESERVED,LiveQueueState.TEST_UNCONFIRMED))
+    check(!LiveQueueTransition.allowed(LiveQueueState.TEST_ACCEPTED,LiveQueueState.RESERVED))
+    check(!LiveQueueTransition.allowed(LiveQueueState.TEST_UNCONFIRMED,LiveQueueState.TEST_ACCEPTED))
+    println("PASS: DEMO and LIVE normal/algo reconciliation and entry queue transitions")
 }

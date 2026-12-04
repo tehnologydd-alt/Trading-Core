@@ -1,0 +1,133 @@
+package mobile.trading
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import core.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+internal data class LiveQueueRow(val signal:String,val mode:String,val state:LiveQueueState,val time:Long,val detail:String)
+internal class LiveEntryQueueDb(context:Context):SQLiteOpenHelper(context.applicationContext,"live_entry_queue.db",null,1){
+    override fun onCreate(db:SQLiteDatabase){
+        db.execSQL("CREATE TABLE queue (account TEXT NOT NULL,signal TEXT NOT NULL,mode TEXT NOT NULL,status TEXT NOT NULL,time INTEGER NOT NULL,detail TEXT NOT NULL,PRIMARY KEY(account,signal))")
+    }
+    override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int)=error("Unsupported migration")
+    fun reserve(account:String,signal:String,mode:String,now:Long):Boolean{
+        require(account.matches(Regex("[a-f0-9]{64}"))&&BookExecution.usesBook(signal)&&mode in setOf("MANUAL","AUTO")&&now>0)
+        return writableDatabase.insertWithOnConflict("queue",null,ContentValues().apply{
+            put("account",account);put("signal",signal);put("mode",mode);put("status",LiveQueueState.RESERVED.name);put("time",now);put("detail","Проверка зарезервирована")
+        },SQLiteDatabase.CONFLICT_IGNORE)!=-1L
+    }
+    fun seen(account:String,signal:String)=readableDatabase.rawQuery("SELECT 1 FROM queue WHERE account=? AND signal=?",arrayOf(account,signal)).use{it.moveToFirst()}
+    fun finish(account:String,signal:String,state:LiveQueueState,detail:String){
+        require(LiveQueueTransition.allowed(LiveQueueState.RESERVED,state))
+        check(writableDatabase.update("queue",ContentValues().apply{put("status",state.name);put("detail",detail.take(180))},"account=? AND signal=? AND status=?",arrayOf(account,signal,LiveQueueState.RESERVED.name))==1)
+    }
+    fun latest(account:String)=readableDatabase.rawQuery("SELECT signal,mode,status,time,detail FROM queue WHERE account=? ORDER BY time DESC LIMIT 20",arrayOf(account)).use{c->buildList{
+        while(c.moveToNext())add(LiveQueueRow(c.getString(0),c.getString(1),LiveQueueState.valueOf(c.getString(2)),c.getLong(3),c.getString(4)))
+    }}
+}
+internal data class LiveEntrySelection(val armedAt:Long=0,val account:String="",val manual:String?=null,val generation:Long=0,val detail:String="Автопроверка выключена")
+internal object LiveEntryControl{
+    private val mutable=MutableStateFlow(LiveEntrySelection())
+    val state=mutable.asStateFlow()
+    @Synchronized fun disarm(){mutable.value=LiveEntrySelection(generation=mutable.value.generation+1)}
+    @Synchronized fun auto(account:String){require(account.matches(Regex("[a-f0-9]{64}")));mutable.value=LiveEntrySelection(System.currentTimeMillis(),account,generation=mutable.value.generation+1,detail="Ожидание нового прогноза")}
+    @Synchronized fun manual(account:String,signal:String){require(account.matches(Regex("[a-f0-9]{64}")));mutable.value=LiveEntrySelection(account=account,manual=signal,generation=mutable.value.generation+1,detail="Ручная проверка поставлена в очередь")}
+    @Synchronized fun note(generation:Long,detail:String){if(mutable.value.generation==generation)mutable.value=mutable.value.copy(detail=detail)}
+    @Synchronized fun consume(generation:Long){if(mutable.value.generation==generation)mutable.value=mutable.value.copy(manual=null)}
+}
+internal class LiveEntryCoordinator(private val runtime:TradingRuntime){
+    private val context=runtime.context
+    private val vault=DemoVault(context,AccountEnvironment.LIVE)
+    suspend fun run(){
+        try{
+            while(currentCoroutineContext().isActive){
+                val selection=LiveEntryControl.state.value
+                if(selection.armedAt>0||selection.manual!=null){
+                    try{tick(selection)}catch(e:CancellationException){throw e}catch(e:Exception){LiveEntryControl.note(selection.generation,e.message?.take(180)?:"Проверка недоступна")}
+                }
+                delay(1500)
+            }
+        }finally{LiveEntryControl.disarm()}
+    }
+    private suspend fun tick(selection:LiveEntrySelection){
+        if(!runtime.status.value.running||!runtime.wantsMonitoring()||FullBackup.blocked(context)||!vault.exists()){LiveEntryControl.disarm();return}
+        val mode=LivePreparationStore(context).mode()
+        if((selection.manual!=null&&mode!="MANUAL")||(selection.armedAt>0&&mode!="AUTO")){LiveEntryControl.disarm();return}
+        val account=withContext(Dispatchers.IO){val (api,key)=vault.read();try{demoFingerprint(api)}finally{key.fill(0)}}
+        if(selection.account!=account){LiveEntryControl.disarm();return}
+        val now=System.currentTimeMillis()
+        val selected=withContext(Dispatchers.IO){
+            LiveEntryQueueDb(context).use{db->
+                val rows=runtime.tracker.list(limit=100).filter{LiveEntryQueuePolicy.eligible(it,now,selection.armedAt.takeIf{v->v>0})&&it.candidate.key.asset in runtime.portfolio.favorites.value}
+                if(selection.manual!=null)rows.singleOrNull{it.candidate.id==selection.manual&&!db.seen(account,it.candidate.id)}
+                else rows.filterNot{db.seen(account,it.candidate.id)}.maxByOrNull{it.enteredAt?:0}
+            }
+        }
+        if(selected==null){if(selection.manual!=null){LiveEntryControl.consume(selection.generation);LiveEntryControl.note(selection.generation,"Прогноз устарел или уже проверен")};return}
+        val signal=selected.candidate.id
+        if(LiveEntryControl.state.value.generation!=selection.generation)return
+        val reserved=withContext(Dispatchers.IO){LiveEntryQueueDb(context).use{it.reserve(account,signal,mode,now)}}
+        if(!reserved)return
+        LiveEntryControl.consume(selection.generation)
+        LiveEntryControl.note(selection.generation,"Проверка "+selected.candidate.key.asset)
+        try{
+            check(LiveEntryControl.state.value.generation==selection.generation&&runtime.wantsMonitoring()&&LivePreparationStore(context).mode()==mode){"Режим изменён до проверки"}
+            val result=LivePreflight(runtime).check(signal)
+            check(result.intentId==LiveIntentIdentity.forSignal(account,signal)){"Ключ LIVE изменён"}
+            withContext(Dispatchers.IO){LiveEntryQueueDb(context).use{it.finish(account,signal,LiveQueueState.TEST_ACCEPTED,"Тест принят · ордер не создан")}}
+            LiveEntryControl.note(selection.generation,"Тест принят · ордер не создан")
+        }catch(e:CancellationException){throw e}catch(e:Exception){
+            withContext(Dispatchers.IO){LiveEntryQueueDb(context).use{it.finish(account,signal,LiveQueueState.TEST_UNCONFIRMED,"Проверка не подтверждена")}}
+            LiveEntryControl.note(selection.generation,e.message?.take(180)?:"Проверка не подтверждена")
+        }
+    }
+}
+private suspend fun selectedAccount(context:Context):String=withContext(Dispatchers.IO){
+    val (api,key)=DemoVault(context,AccountEnvironment.LIVE).read()
+    try{demoFingerprint(api)}finally{key.fill(0)}
+}
+@Composable internal fun LiveEntryControlPanel(context:Context){
+    val runtime=remember{TradingRuntime.get(context)}
+    val control by LiveEntryControl.state.collectAsState()
+    val monitor by runtime.status.collectAsState()
+    val scope=rememberCoroutineScope()
+    var confirm by remember{mutableStateOf(false)}
+    var error by remember{mutableStateOf<String?>(null)}
+    var rows by remember{mutableStateOf<List<LiveQueueRow>>(emptyList())}
+    val auto=LivePreparationStore(context).mode()=="AUTO"
+    LaunchedEffect(context){
+        while(true){
+            rows=try{val account=selectedAccount(context);withContext(Dispatchers.IO){LiveEntryQueueDb(context).use{it.latest(account)}}}catch(e:CancellationException){throw e}catch(_:Exception){emptyList()}
+            delay(3000)
+        }
+    }
+    Text("LIVE · единый контур проверок",style=MaterialTheme.typography.titleSmall)
+    Text(control.detail,style=MaterialTheme.typography.bodySmall)
+    if(auto)Button(onClick={if(control.armedAt>0)LiveEntryControl.disarm()else confirm=true},enabled=monitor.running&&DemoVault(context,AccountEnvironment.LIVE).exists()){Text(if(control.armedAt>0)"Остановить автопроверку" else "Запустить автопроверку")}
+    if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("Автоматические проверки LIVE")},text={Text("Новые рабочие прогнозы будут проверяться на Binance методом /order/test. Реальные ордера не создаются.")},confirmButton={TextButton(onClick={confirm=false;scope.launch{try{val a=selectedAccount(context);check(runtime.status.value.running&&LivePreparationStore(context).mode()=="AUTO");LiveEntryControl.auto(a);error=null}catch(e:CancellationException){throw e}catch(e:Exception){error=e.message}}}){Text("Включить")}},dismissButton={TextButton(onClick={confirm=false}){Text("Отмена")}})
+    error?.let{Text(it,color=Amber)}
+    rows.take(5).forEach{r->Text(r.mode+" · "+r.state.name+" · "+r.detail,style=MaterialTheme.typography.labelSmall)}
+}
+@Composable internal fun LiveManualEntryPanel(f:TrackedForecast){
+    val context=LocalContext.current.applicationContext
+    val runtime=remember{TradingRuntime.get(context)}
+    val monitor by runtime.status.collectAsState()
+    val scope=rememberCoroutineScope()
+    var error by remember{mutableStateOf<String?>(null)}
+    var confirm by remember{mutableStateOf(false)}
+    if(LivePreparationStore(context).mode()!="MANUAL")return
+    OutlinedButton(onClick={confirm=true},enabled=monitor.running){Text("Ручной вход · тест без сделки")}
+    if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("Проверить ручной вход?")},text={Text("Заявка будет проверена без размещения реального ордера.")},confirmButton={TextButton(onClick={confirm=false;scope.launch{try{val a=selectedAccount(context);check(runtime.status.value.running&&LivePreparationStore(context).mode()=="MANUAL");LiveEntryControl.manual(a,f.candidate.id);error=null}catch(e:CancellationException){throw e}catch(e:Exception){error=e.message}}}){Text("Проверить")}},dismissButton={TextButton(onClick={confirm=false}){Text("Отмена")}})
+    error?.let{Text(it,color=Amber)}
+}

@@ -29,6 +29,7 @@ import java.math.BigDecimal
         if(showRisk)DemoRiskPanel(store.risk,"LIVE")
         error?.let{Text(it,color=Amber)}
         Text("Проверка заявки доступна в карточке свежего рабочего прогноза LIVE. Не создаёт биржевой ордер.",style=MaterialTheme.typography.labelSmall)
+        LiveEntryControlPanel(context)
         LiveValidationJournalPanel(context)
     }}
 }
@@ -43,6 +44,7 @@ import java.math.BigDecimal
     if(AccountEnvironment.forForecast(f.candidate.id)!=AccountEnvironment.LIVE||!BookExecution.usesBook(f.candidate.id))return
     if(!DemoVault(context,AccountEnvironment.LIVE).exists())return
     if(f.status!=ForecastStatus.ACTIVE||f.hits!=0||f.stored.route!=OutcomeMode.WORKING)return
+    LiveManualEntryPanel(f)
     OutlinedButton(onClick={confirm=true},enabled=!busy){Text("Проверить заявку LIVE · без сделки")}
     if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("Проверить параметры на Binance?")},text={Text("Будет выполнена проверка реального счёта и тестовый запрос /order/test. Средства не используются, ордера не создаются и плечо не меняется.")},confirmButton={TextButton(onClick={
         confirm=false;busy=true;result=null;error=null

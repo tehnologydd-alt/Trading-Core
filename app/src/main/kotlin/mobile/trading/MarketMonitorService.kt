@@ -50,6 +50,7 @@ internal class TradingRuntime private constructor(val context:Context) {
         catch(e:Exception){recordStop("Не удалось запустить наблюдение: "+(e.message?:e.javaClass.simpleName))}
     }
     fun stop(){
+        LiveEntryControl.disarm()
         setWanted(false)
         if(!context.stopService(Intent(context,MarketMonitorService::class.java)))recordStop("Наблюдение остановлено пользователем")
     }
@@ -94,6 +95,7 @@ class MarketMonitorService:Service(){
                             launch{syncDemoHistory()}
                             launch{syncLiveHistory()}
                             launch{LiveOrderObserver(runtime).run()}
+                            launch{LiveEntryCoordinator(runtime).run()}
                             launch{DemoSettlementWorker(runtime.context).run()}
                             launch{VirtualFundingWorker(runtime.ledger).run()}
                         }
