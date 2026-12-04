@@ -151,6 +151,7 @@ internal class LiveExchangeExecutor(private val runtime:TradingRuntime){
                     val e=exchange.evidence(current)
                     val result=driver.step(current,e,false)
                     val next=checkNotNull(db.get(r.account,r.state.plan.signal))
+                    TradingAlerts.liveProgress(context,current,next,e)
                     if(next.state.phase==LiveCyclePhase.DONE)return@withContext true
                     if(result!=LiveDriverResult.DISPATCHED&&next.state.phase==current.state.phase)return@withContext true
                     if(next.state.phase==current.state.phase)return@withContext true

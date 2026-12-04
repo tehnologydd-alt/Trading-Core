@@ -73,14 +73,7 @@ internal fun android.content.Context.monitorActivity():ComponentActivity?{
         }){Text("Восстановить")}},dismissButton={TextButton(onClick={restoreUri=null}){Text("Отмена")}})
     }
     MonitorPanel(runtime)
-    Card(Modifier.fillMaxWidth()){
-        Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            Text("Уведомления",style=MaterialTheme.typography.titleMedium)
-            Text("Новые рабочие прогнозы, вход, TP1–TP3, завершение, открытие и закрытие виртуальных позиций. Нажатие открывает карточку прогноза.")
-            if(Build.VERSION.SDK_INT>=33&&!permitted) Button(onClick={permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)}){Text("Разрешить уведомления")}
-            OutlinedButton(onClick={context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,context.packageName))}){Text("Каналы уведомлений")}
-        }
-    }
+    Text("Выбор отдельных уведомлений — в разделе «Настройки → Уведомления».",style=MaterialTheme.typography.bodySmall)
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text("Резервная копия",style=MaterialTheme.typography.titleMedium)

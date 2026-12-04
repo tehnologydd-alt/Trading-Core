@@ -50,7 +50,9 @@ internal class DemoAutoStore(private val context:Context){
     fun save(s:JSONObject){
         val rows=states()
         check(rows.any{it.getString("signal")==s.getString("signal")}){"Цикл DEMO отсутствует"}
+        val previous=rows.first{it.getString("signal")==s.getString("signal")}
         write(rows.map{if(it.getString("signal")==s.getString("signal"))s else it})
+        TradingAlerts.demoProgress(context,previous,s)
     }
     fun begin(s:JSONObject,at:Long){
         val rows=states()

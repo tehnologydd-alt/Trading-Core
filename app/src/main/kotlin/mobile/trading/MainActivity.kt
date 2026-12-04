@@ -137,10 +137,12 @@ private enum class Screen(val title: String) {
             if (error != null) { InfoCard("Хранилище", error!!); OutlinedButton(onClick = { refresh++ }) { Text("Повторить") } }
             if (settings) {
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Фильтр","Риск","Система").forEachIndexed { i,label -> FilterChip(selected=settingsTab==i,onClick={settingsTab=i},label={Text(label)}) } }
+                OutlinedButton(onClick={settingsTab=3},modifier=Modifier.fillMaxWidth()){Text("Уведомления")}
                 when(settingsTab) {
                     0 -> FilterPanel(filters)
                     1 -> RiskPanel(paper)
-                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — отдельное реальное исполнение с явным включением."); InfoCard("Trading Core","Версия 0.18.21 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
+                    3 -> NotificationSettingsPanel()
+                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — отдельное реальное исполнение с явным включением."); InfoCard("Trading Core","Версия 0.18.22 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
                 }
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {

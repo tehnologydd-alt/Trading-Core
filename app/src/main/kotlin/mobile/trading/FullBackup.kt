@@ -61,6 +61,7 @@ internal object FullBackup {
             .put("cycles",JSONArray(store.states())).put("attempt",store.lastAttempt())
             .put("liveMode",LivePreparationStore(c).mode()).put("liveRisk",LivePreparationStore(c).risk.read().let{v->JSONObject().put("margin",v.maxNotional).put("risk",v.riskPercent).put("daily",v.dailyLoss).put("positions",v.maxPositions).put("leverage",v.leverage)})
             .put("manual",DemoIntentJournal(c).read()?.let(::intentJson)?:JSONObject.NULL)
+            .put("alerts",TradingAlerts.exportSettings(c))
     }
     private fun cycles(j:JSONObject):List<JSONObject>{
         val a=j.getJSONArray("cycles")
@@ -152,6 +153,7 @@ internal object FullBackup {
         }
         DemoRiskStore(c,{PaperManager(r.ledger).risk()}).save(policy(j.getJSONObject("risk")))
         j.optJSONObject("liveRisk")?.let{LivePreparationStore(c).risk.save(policy(it))}
+        j.optJSONObject("alerts")?.let{TradingAlerts.restoreSettings(c,it)}
         LivePreparationStore(c).saveMode("MANUAL")
         DemoAutoStore(c).restoreCompleted(cycles(j),j.getLong("attempt"))
         DemoIntentJournal(c).restoreTerminal(j.optJSONObject("manual")?.let(::intent))

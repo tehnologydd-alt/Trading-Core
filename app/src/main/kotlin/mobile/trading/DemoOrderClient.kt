@@ -14,7 +14,7 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 internal data class DemoIntent(val id:String,val symbol:String,val account:String,val status:String="UNKNOWN",val executed:String="0",val exchangeId:String="",val detail:String="Записан перед отправкой",val side:String="",val quantity:String="",val price:String="")
-internal class DemoIntentJournal(context:Context){
+internal class DemoIntentJournal(private val context:Context){
     private val prefs=context.getSharedPreferences("demo_order_journal",Context.MODE_PRIVATE)
     fun read():DemoIntent?=prefs.getString("intent",null)?.let{raw->
         val j=JSONObject(raw)
@@ -26,7 +26,10 @@ internal class DemoIntentJournal(context:Context){
         if(i==null)check(prefs.edit().remove("intent").commit())else save(i)
     }
     fun save(i:DemoIntent){
+        val previous=read()
         check(prefs.edit().putString("intent",JSONObject().put("id",i.id).put("symbol",i.symbol).put("account",i.account).put("status",i.status).put("executed",i.executed).put("exchangeId",i.exchangeId).put("detail",i.detail).put("side",i.side).put("quantity",i.quantity).put("price",i.price).toString()).commit()){"Не удалось сохранить журнал DEMO"}
+        if(previous?.id==i.id&&i.executed.toBigDecimalOrNull()?.signum()==1&&i.status in setOf("FILLED","PARTIALLY_FILLED")&&previous.status!=i.status)
+            TradingAlerts.once(context,AlertGroup.DEMO,AlertType.ENTRY,i.symbol,"Ручной ордер DEMO: "+i.status+" · исполнено "+i.executed,null,"demo-manual:"+i.id+":"+i.status)
     }
 }
 /** All writes are hardwired to test environment. No automatic resend. */

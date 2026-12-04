@@ -19,7 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-internal data class MonitorEvent(val seq:Long,val forecastId:String,val asset:String,val kind:String,val time:Long,val message:String)
+internal data class MonitorEvent(val seq:Long,val forecastId:String,val asset:String,val kind:String,val time:Long,val message:String,val eventKey:String="")
 internal data class MonitorStatus(val running:Boolean=false,val busy:Boolean=false,val detail:String="Наблюдение остановлено")
 internal class TradingRuntime private constructor(val context:Context) {
     val ledger=SqlLedger(context)
@@ -140,6 +140,7 @@ class MarketMonitorService:Service(){
             catch(e:Exception){
                 if(name=="Исполнитель LIVE")LiveEntryControl.disarm()
                 runtime.rememberStop(name+": "+(e.message?:e.javaClass.simpleName))
+                TradingAlerts.send(this,AlertGroup.SYSTEM,AlertType.ERROR,name,"Рабочий модуль перезапускается: "+e.javaClass.simpleName,null,"worker:"+name+":"+System.currentTimeMillis()/300_000)
                 if(android.os.SystemClock.elapsedRealtime()-started>60_000)retry=1000
                 delay(retry);retry=(retry*2).coerceAtMost(30_000)
             }
@@ -164,9 +165,7 @@ class MarketMonitorService:Service(){
         }
     }
     private fun publishLiveAlert(title:String,detail:String){
-        val open=PendingIntent.getActivity(this,3,Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val n=Notification.Builder(this,LIVE_CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_alert).setContentTitle(title).setContentText(detail).setStyle(Notification.BigTextStyle().bigText(detail)).setContentIntent(open).setAutoCancel(true).build()
-        try{notifications.notify(LIVE_ALERT_ID,n)}catch(_:Exception){}
+        TradingAlerts.send(this,if(title.startsWith("LIVE:"))AlertGroup.LIVE else AlertGroup.SYSTEM,AlertType.ERROR,title,detail,null,"system:"+title+":"+System.currentTimeMillis(),fixedId=LIVE_ALERT_ID)
     }
     private suspend fun syncDemoHistory(){
         val vault=DemoVault(runtime.context)
@@ -196,16 +195,10 @@ class MarketMonitorService:Service(){
     private suspend fun dispatchEvents(){
         while(currentCoroutineContext().isActive){
             for(ledger in listOf(runtime.ledger,runtime.demoLedger))for(e in ledger.pendingEvents()){
-                val channel=if(e.kind=="TRADE") TRADE_CHANNEL else SIGNAL_CHANNEL
-                val allowed=notifications.areNotificationsEnabled() && (Build.VERSION.SDK_INT<33 || checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED) && notifications.getNotificationChannel(channel)?.importance!=NotificationManager.IMPORTANCE_NONE
-                // Keep journal entries even if alerts disabled. Do not flood on next permission grant.
-                if(allowed && System.currentTimeMillis()-e.time<=15*60_000L){
-                    val i=Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(FORECAST_ID,e.forecastId)
-                    val id=(e.seq%900_000_000L).toInt()+if(ledger===runtime.demoLedger)1_000_001_000 else 1000
-                    val click=PendingIntent.getActivity(this,id,i,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-                    val note=Notification.Builder(this,channel).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(e.asset+" · "+if(e.kind=="TRADE")"Virtual" else if(ledger===runtime.demoLedger)"Прогноз DEMO" else "Прогноз LIVE").setContentText(e.message).setStyle(Notification.BigTextStyle().bigText(e.message)).setContentIntent(click).setAutoCancel(true).build()
-                    try{notifications.notify(id,note)}catch(_:SecurityException){}
-                }
+                val group=if(e.kind=="TRADE")AlertGroup.VIRTUAL else if(ledger===runtime.demoLedger)AlertGroup.DEMO_FORECAST else AlertGroup.LIVE_FORECAST
+                val type=AlertType.fromEvent(e.eventKey,e.kind)
+                if(System.currentTimeMillis()-e.time in 0..15*60_000L)
+                    TradingAlerts.send(this,group,type,e.asset,e.message,e.forecastId,"ledger:"+group.name+":"+e.eventKey)
                 ledger.markEventHandled(e.seq)
             }
             delay(1000)
@@ -215,7 +208,7 @@ class MarketMonitorService:Service(){
         notifications.createNotificationChannel(NotificationChannel(MONITOR_CHANNEL,"Фоновое наблюдение",NotificationManager.IMPORTANCE_LOW))
         notifications.createNotificationChannel(NotificationChannel(SIGNAL_CHANNEL,"Прогнозы и цели",NotificationManager.IMPORTANCE_DEFAULT))
         notifications.createNotificationChannel(NotificationChannel(TRADE_CHANNEL,"Виртуальные сделки",NotificationManager.IMPORTANCE_DEFAULT))
-        notifications.createNotificationChannel(NotificationChannel(LIVE_CHANNEL,"LIVE · состояние сопровождения",NotificationManager.IMPORTANCE_HIGH))
+        TradingAlerts.createChannels(this)
     }
     private fun foregroundNotification():Notification{
         val open=PendingIntent.getActivity(this,1,Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)

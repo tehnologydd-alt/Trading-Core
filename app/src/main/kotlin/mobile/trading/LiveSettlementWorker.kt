@@ -31,7 +31,11 @@ internal class LiveSettlementWorker(private val context:Context){
         catch(e:CancellationException){throw e}
         catch(e:Exception){JSONObject().put("status","PENDING").put("checked",System.currentTimeMillis()).put("symbol",candidate.state.plan.symbol).put("reason",if(e is IllegalStateException)e.message?.take(180) else e.javaClass.simpleName)}
         finally{client.close()}
-        withContext(Dispatchers.IO){LiveCycleDb(context).use{it.saveSettlement(candidate,result)}}
+        withContext(Dispatchers.IO){
+            LiveCycleDb(context).use{it.saveSettlement(candidate,result)}
+            if(result.optString("status")=="VERIFIED")
+                TradingAlerts.once(context,AlertGroup.LIVE,AlertType.RESULT,candidate.state.plan.symbol,"Подтверждённый чистый результат: "+result.optString("net")+" USDT",candidate.state.plan.signal,"live-settlement:"+candidate.state.identity)
+        }
     }
 }
 @Composable internal fun LiveVerifiedResults(context:Context){

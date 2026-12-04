@@ -99,8 +99,8 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         trigger("event_paper_close","UPDATE","paper_position","OLD.status!='CLOSED' AND NEW.status='CLOSED'","'PAPER_CLOSE'","TRADE","NEW.ended","'Virtual · '||COALESCE(NEW.close_reason,'CLOSED')||' · '||printf('%.2f',NEW.realized)||' USDT'",false)
     }
     @Synchronized internal fun pendingEvents(limit:Int=50):List<MonitorEvent> =
-        writableDatabase.rawQuery("SELECT seq,forecast_id,asset,kind,happened,message FROM monitor_event WHERE handled=0 ORDER BY seq LIMIT ?",arrayOf(limit.coerceIn(1,100).toString())).use { c -> buildList {
-            while(c.moveToNext()) add(MonitorEvent(c.getLong(0),c.getString(1),c.getString(2),c.getString(3),c.getLong(4),c.getString(5)))
+        writableDatabase.rawQuery("SELECT seq,forecast_id,asset,kind,happened,message,event_key FROM monitor_event WHERE handled=0 ORDER BY seq LIMIT ?",arrayOf(limit.coerceIn(1,100).toString())).use { c -> buildList {
+            while(c.moveToNext()) add(MonitorEvent(c.getLong(0),c.getString(1),c.getString(2),c.getString(3),c.getLong(4),c.getString(5),c.getString(6)))
         } }
     @Synchronized internal fun markEventHandled(seq:Long) {
         writableDatabase.update("monitor_event",ContentValues().apply{put("handled",1)},"seq=?",arrayOf(seq.toString()))
@@ -304,11 +304,24 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         override fun paperPosition(id: String) = db.rawQuery("SELECT * FROM paper_position WHERE id=?",arrayOf(id)).use { if(it.moveToFirst()) it.readPaper() else null }
         private fun paperValues(p:PaperPosition)=ContentValues().apply { put("id",p.id); put("asset",p.asset); put("side",p.side.name); put("opened",p.openedAt); put("entry",p.entry); put("qty",p.quantity); put("fee_rate",p.feeRate); put("hits",p.hits); put("remaining",p.remaining); put("realized",p.realized); put("fees",p.fees); put("status",p.status.name); put("ended",p.endedAt); put("exit",p.exit); put("break_even",if(p.breakEven)1 else 0); put("close_reason",p.closeReason); put("leverage",p.leverage) }
         override fun savePaperPosition(p:PaperPosition){
+            val old=paperPosition(p.id)
             val v=paperValues(p)
             if(db.update("paper_position",v,"id=?",arrayOf(p.id))==0) { v.put("account_id",accountId()); db.insertOrThrow("paper_position",null,v);startJournal(p) }
             saveTargetPlan(p)
             finishJournal(p)
             recordVirtual(p,OutcomeMode.WORKING)
+            if(old!=null){
+                fun event(key:String,message:String){
+                    db.insertWithOnConflict("monitor_event",null,ContentValues().apply{
+                        put("event_key",p.id+":"+key);put("forecast_id",p.id);put("asset",p.asset);put("kind","TRADE")
+                        put("happened",System.currentTimeMillis());put("message",message)
+                    },SQLiteDatabase.CONFLICT_IGNORE)
+                }
+                for(i in old.hits+1..p.hits)if(i in 1..3)event("PAPER_TP"+i,"Виртуальная цель TP"+i+" исполнена")
+                if(p.stopStage>old.stopStage)event("PAPER_SL_MOVE"+p.stopStage,"Виртуальный SL: "+(if(p.stopStage>=2)"уровень TP1" else "безубыток"))
+                if(p.status==PaperStatus.CLOSED&&old.status!=PaperStatus.CLOSED&&p.closeReason in setOf("STOP","BREAK_EVEN","TRAIL_TP1","MODEL_LIQUIDATION"))
+                    event("PAPER_SL","Виртуальное закрытие по защите · "+p.closeReason)
+            }
         }
         override fun shadowPosition(id:String)=db.rawQuery("SELECT * FROM shadow_position WHERE id=?",arrayOf(id)).use{if(it.moveToFirst())it.readPaper() else null}
         override fun shadowPositions():List<PaperPosition> = db.rawQuery("SELECT * FROM shadow_position WHERE status!=\'CLOSED\' ORDER BY opened,id",null).use{c->buildList{while(c.moveToNext())add(c.readPaper())}}

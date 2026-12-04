@@ -132,6 +132,11 @@ internal class LiveOrderObserver(private val runtime:TradingRuntime){
                     check(v.symbol==symbol&&v.orderId==id&&v.updated<=now+30_000L)
                     if(algo!=null)check(LiveAlgoReconcile.matchesChild(algo,v))
                     sameKey();db.save(account,v,System.currentTimeMillis())
+                    if(algo!=null&&algo.type=="STOP_MARKET"&&v.executed.signum()>0&&v.terminal){
+                        val cycle=LiveCycleDb(runtime.context).use{it.latest(account)}.firstOrNull{r->r.state.plan.symbol==symbol&&algo.clientId in (0..2).map{r.state.child("s"+it)}}
+                        if(cycle!=null&&System.currentTimeMillis()-v.updated in 0..15*60_000L)
+                            TradingAlerts.once(runtime.context,AlertGroup.LIVE,AlertType.SL,symbol,"SL: подтверждено исполнение "+v.executed.toPlainString(),cycle.state.plan.signal,"live-sl-fill:"+account+":"+algo.clientId)
+                    }
                 }
                 for((symbol,id) in requests){
                     try{normal(symbol,id)}catch(e:CancellationException){throw e}catch(_:Exception){}
