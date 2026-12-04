@@ -18,7 +18,7 @@ internal class LivePreparationStore(context:Context){
     fun saveMode(value:String){require(value in setOf("MANUAL","AUTO"));LiveEntryControl.disarm();check(prefs.edit().putString("entry_mode",value).commit())}
     val risk=DemoRiskStore(context,{RiskPolicy(maxNotional=10.0,riskPercent=1.0,dailyLoss=10.0,maxPositions=1,leverage=1)}, "live_risk_v1")
 }
-internal data class LiveCheckResult(val plan:LiveOrderPlan,val checked:Long,val dailyNet:BigDecimal,val balance:BigDecimal,val available:BigDecimal,val intentId:String,val rules:VirtualSymbolRules)
+internal data class LiveCheckResult(val plan:LiveOrderPlan,val checked:Long,val dailyNet:BigDecimal,val balance:BigDecimal,val available:BigDecimal,val intentId:String,val rules:VirtualSymbolRules,val profile:RiskPolicy)
 
 /** Dedicated LIVE validator. Whitelist rejects every real order, cancellation and account mutation. */
 internal class LivePreflight(private val runtime:TradingRuntime){
@@ -113,7 +113,7 @@ internal class LivePreflight(private val runtime:TradingRuntime){
                     check(response.length()==0||response.optInt("code",0)==200){"Неожиданный ответ тестового метода"}
                     val checked=System.currentTimeMillis()
                     journal.finish(attempt,LiveValidationStatus.TEST_ACCEPTED,checked,"Тест принят Binance; ордер не создан")
-                    LiveCheckResult(plan,checked,daily,balance,available,id,rules)
+                    LiveCheckResult(plan,checked,daily,balance,available,id,rules,profile)
                 }catch(e:Exception){
                     journal.finish(attempt,LiveValidationStatus.TEST_UNCONFIRMED,System.currentTimeMillis(),"Тест не подтверждён; реальные заявки не отправлялись")
                     throw e

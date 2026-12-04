@@ -51,6 +51,10 @@ internal class TradingRuntime private constructor(val context:Context) {
     }
     fun stop(){
         LiveEntryControl.disarm()
+        if(runCatching{LiveCycleDb(context).use{it.hasActive()}}.getOrDefault(true)){
+            setStatus(status.value.copy(detail="Новые входы выключены; завершите управляемый цикл LIVE"))
+            return
+        }
         setWanted(false)
         if(!context.stopService(Intent(context,MarketMonitorService::class.java)))recordStop("Наблюдение остановлено пользователем")
     }
@@ -68,6 +72,11 @@ class MarketMonitorService:Service(){
     override fun onCreate(){super.onCreate(); runtime=TradingRuntime.get(applicationContext);createChannels()}
     override fun onBind(intent:Intent?):IBinder?=null
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
+        if(intent?.action==STOP&&runCatching{LiveCycleDb(runtime.context).use{it.hasActive()}}.getOrDefault(true)){
+            LiveEntryControl.disarm()
+            runtime.setStatus(runtime.status.value.copy(detail="Новые входы выключены; LIVE сопровождается"))
+            return START_STICKY
+        }
         if(intent?.action==STOP || !runtime.wantsMonitoring() || FullBackup.blocked(runtime.context)){
             runtime.setWanted(false)
             reason=if(FullBackup.blocked(runtime.context))"Сначала завершите откат в настройках" else "Наблюдение остановлено пользователем"

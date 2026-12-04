@@ -16,7 +16,8 @@ data class LiveCycleEvidence(
     val avgEntry:BigDecimal?=null,val stops:Map<String,LiveProtectionOrder> = emptyMap(),
     val targets:Map<String,LiveOrderObservation> = emptyMap(),val exit:LiveOrderObservation?=null,
     val quote:BigDecimal?=null,val quoteTime:Long?=null,val reachedStage:Int=0,
-    val openOwned:Set<String>?=null,val overlappingStopsSupported:Boolean=false
+    val openOwned:Set<String>?=null,val overlappingStopsSupported:Boolean=false,
+    val missingStops:Set<String> = emptySet(),val missingTargets:Set<String> = emptySet()
 )
 data class LiveCycleState(
     val plan:LiveOrderPlan,val identity:String,val rules:VirtualSymbolRules,
@@ -81,7 +82,11 @@ object LiveCycle{
         return change(s,LiveCyclePhase.DONE,"Позиция отсутствует, собственные ордера отсутствуют")
     }
     fun decide(s:LiveCycleState,e:LiveCycleEvidence,allowEntry:Boolean=false):LiveCycleDecision{
-        if(s.phase in setOf(LiveCyclePhase.DONE,LiveCyclePhase.REVIEW))return LiveCycleDecision(s)
+        if(s.phase==LiveCyclePhase.DONE)return LiveCycleDecision(s)
+        if(s.phase==LiveCyclePhase.REVIEW){
+            if(e.ownedOnly&&e.position?.signum()==0&&e.openOwned!=null)return flat(s,e)
+            return hold(s,"Требуется ручная сверка позиции")
+        }
         if(!e.ownedOnly)return hold(s,"Сторонняя позиция или ордер; автоматические изменения заблокированы")
         if(s.phase==LiveCyclePhase.READY){
             if(!allowEntry||e.position?.signum()!=0||e.openOwned?.isNotEmpty()!=false)return hold(s,"Вход не разрешён или счёт не пуст")
@@ -89,7 +94,7 @@ object LiveCycle{
         }
         if(s.phase==LiveCyclePhase.ENTRY_PENDING){
             val o=e.entry?:return LiveCycleDecision(s,LiveCommand(LiveCommandKind.LOOKUP_ENTRY,s.entryId))
-            if(!validOrder(s,o,s.entryId,s.plan.side,false)||o.quantity.compareTo(s.plan.quantity)!=0)return change(s,LiveCyclePhase.REVIEW,"Ответ входа не соответствует намерению")
+            if(!validOrder(s,o,s.entryId,s.plan.side,false)||o.type!="LIMIT"||o.quantity.compareTo(s.plan.quantity)!=0)return change(s,LiveCyclePhase.REVIEW,"Ответ входа не соответствует намерению")
             if(!o.terminal)return LiveCycleDecision(s,LiveCommand(LiveCommandKind.LOOKUP_ENTRY,s.entryId))
             if(o.executed.signum()==0){
                 if(e.position?.signum()==0&&e.openOwned?.isEmpty()==true)return change(s,LiveCyclePhase.DONE,"IOC без исполнения")
@@ -109,7 +114,7 @@ object LiveCycle{
             LiveCyclePhase.NEED_STOP->change(s.copy(pendingStop=s.child("s0"),pendingPrice=s.plan.stop),LiveCyclePhase.STOP_PENDING,"Первичный SL",LiveCommand(LiveCommandKind.STOP,s.child("s0"),price=s.plan.stop))
             LiveCyclePhase.STOP_PENDING->{
                 val id=checkNotNull(s.pendingStop);val price=checkNotNull(s.pendingPrice)
-                val p=e.stops[id]?:return LiveCycleDecision(s,LiveCommand(LiveCommandKind.LOOKUP_STOP,id))
+                val p=e.stops[id]?:return if(id in e.missingStops)emergency(s,qty)else LiveCycleDecision(s,LiveCommand(LiveCommandKind.LOOKUP_STOP,id))
                 if(!stopMatches(s,p,id,price))return change(s,LiveCyclePhase.REVIEW,"SL не соответствует намерению")
                 when(p.status){
                     "NEW"->change(s.copy(activeStop=id,activePrice=price,pendingStop=null,pendingPrice=null),LiveCyclePhase.NEED_TARGET,"Первичный SL подтверждён")
@@ -118,7 +123,11 @@ object LiveCycle{
                 }
             }
             LiveCyclePhase.NEED_TARGET->{
-                if(!currentStop(s,e))return hold(s,"TP заблокированы: нет свежего подтверждения SL")
+                if(!currentStop(s,e)){
+                    val active=s.activeStop
+                    if(active in e.missingStops||e.stops[active]?.status in setOf("REJECTED","CANCELED","EXPIRED","FINISHED"))return emergency(s,qty)
+                    return hold(s,"TP заблокированы: нет свежего подтверждения SL")
+                }
                 if(s.allocation.isEmpty())return emergency(s,qty)
                 if(s.targetIndex>=s.allocation.size)return change(s,LiveCyclePhase.MONITOR,"Цели выставлены")
                 val t=s.allocation[s.targetIndex]
@@ -127,14 +136,14 @@ object LiveCycle{
             }
             LiveCyclePhase.TARGET_PENDING->{
                 val id=s.child("t"+s.targetIndex)
-                val o=e.targets[id]?:return LiveCycleDecision(s,LiveCommand(LiveCommandKind.LOOKUP_TARGET,id))
+                val o=e.targets[id]?:return if(id in e.missingTargets)emergency(s,qty)else LiveCycleDecision(s,LiveCommand(LiveCommandKind.LOOKUP_TARGET,id))
                 if(!validOrder(s,o,id,s.opposite,true)||o.quantity.compareTo(s.allocation[s.targetIndex].qty)!=0)return change(s,LiveCyclePhase.REVIEW,"Ответ TP не соответствует намерению")
                 if(o.status in setOf("NEW","PARTIALLY_FILLED","FILLED"))change(s.copy(targetIndex=s.targetIndex+1),LiveCyclePhase.NEED_TARGET,"Цель подтверждена")
                 else emergency(s,qty)
             }
             LiveCyclePhase.MONITOR->{
                 val active=checkNotNull(s.activeStop)
-                val stop=e.stops[active]?:return LiveCycleDecision(s,LiveCommand(LiveCommandKind.LOOKUP_STOP,active))
+                val stop=e.stops[active]?:return if(active in e.missingStops)emergency(s,qty)else LiveCycleDecision(s,LiveCommand(LiveCommandKind.LOOKUP_STOP,active))
                 if(!stopMatches(s,stop,active,checkNotNull(s.activePrice)))return change(s,LiveCyclePhase.REVIEW,"Защита изменена извне")
                 if(stop.status!="NEW")return if(stop.status in setOf("REJECTED","EXPIRED","CANCELED"))emergency(s,qty)else hold(s,"Срабатывание SL: проверка фактического остатка")
                 val known=(0 until s.targetIndex).map{i->
@@ -148,6 +157,7 @@ object LiveCycle{
                 if((s.filled-observedClosed).compareTo(qty)!=0)return hold(s,"Остаток и исполнения целей не совпадают")
                 val reached=e.reachedStage.coerceIn(0,2)
                 if(reached<=s.stage)return hold(s,"SL и цели подтверждены")
+                if(reached<=s.pendingStage)return hold(s,"Попытка переноса не подтверждена; старый SL сохранён")
                 val quote=e.quote?.takeIf{it.signum()>0}?:return hold(s,"Нет актуальной цены")
                 if(e.quoteTime==null||e.now-e.quoteTime !in 0..2000L)return hold(s,"Цена устарела")
                 val long=s.plan.side=="BUY"
@@ -160,7 +170,12 @@ object LiveCycle{
             }
             LiveCyclePhase.REPLACE_PENDING->{
                 val id=checkNotNull(s.pendingStop);val price=checkNotNull(s.pendingPrice)
-                val p=e.stops[id]?:return LiveCycleDecision(s,LiveCommand(LiveCommandKind.LOOKUP_STOP,id))
+                val p=e.stops[id]
+                if(p==null||p.status in setOf("REJECTED","CANCELED","EXPIRED")){
+                    if(p==null&&id !in e.missingStops)return LiveCycleDecision(s,LiveCommand(LiveCommandKind.LOOKUP_STOP,id))
+                    if(!currentStop(s,e))return hold(s,"Ни одна защита не подтверждена")
+                    return change(s.copy(pendingStop=null,pendingPrice=null),LiveCyclePhase.MONITOR,"Перенос отклонён; прежний SL сохранён")
+                }
                 if(!stopMatches(s,p,id,price))return change(s,LiveCyclePhase.REVIEW,"Новая защита не соответствует запросу")
                 if(p.status!="NEW")return hold(s,"Перенос не подтверждён; старый SL не отменяется")
                 if(!currentStop(s,e))return change(s,LiveCyclePhase.REVIEW,"Прежняя защита изменилась при переносе")

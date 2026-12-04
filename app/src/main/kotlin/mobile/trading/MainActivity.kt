@@ -140,7 +140,7 @@ private enum class Screen(val title: String) {
                 when(settingsTab) {
                     0 -> FilterPanel(filters)
                     1 -> RiskPanel(paper)
-                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — чтение счёта и проверка заявок без размещения."); InfoCard("Trading Core","Версия 0.18.18 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
+                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — отдельное реальное исполнение с явным включением."); InfoCard("Trading Core","Версия 0.18.19 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
                 }
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
@@ -205,7 +205,7 @@ private enum class Screen(val title: String) {
                         TextButton(onClick={historyMode="VIRTUAL";tab=Screen.HISTORY.name}){Text("История закрытых сделок")}
                     }
                     }
-                    Text("DEMO: автоматический тестовый контур. LIVE: только чтение.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("DEMO: автоматический тестовый контур. LIVE: реальные входы только по разрешению.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Screen.HISTORY -> {
                     SectionHeading("История","Независимые результаты каждого режима")

@@ -49,13 +49,16 @@ internal object LiveEntryControl{
 internal class LiveEntryCoordinator(private val runtime:TradingRuntime){
     private val context=runtime.context
     private val vault=DemoVault(context,AccountEnvironment.LIVE)
+    private val executor=LiveExchangeExecutor(runtime)
     suspend fun run(){
         try{
             while(currentCoroutineContext().isActive){
                 val selection=LiveEntryControl.state.value
-                if(selection.armedAt>0||selection.manual!=null){
-                    try{tick(selection)}catch(e:CancellationException){throw e}catch(e:Exception){LiveEntryControl.note(selection.generation,e.message?.take(180)?:"Проверка недоступна")}
-                }
+                try{
+                    // Existing cycles are always serviced, regardless of entry mode or arming.
+                    val active=executor.follow()
+                    if(!active&&(selection.armedAt>0||selection.manual!=null))tick(selection)
+                }catch(e:CancellationException){throw e}catch(e:Exception){LiveEntryControl.note(selection.generation,e.message?.take(180)?:"LIVE: требуется сверка")}
                 delay(1500)
             }
         }finally{LiveEntryControl.disarm()}
@@ -86,12 +89,13 @@ internal class LiveEntryCoordinator(private val runtime:TradingRuntime){
             val result=LivePreflight(runtime).check(signal)
             check(result.intentId==LiveIntentIdentity.forSignal(account,signal)){"Ключ LIVE изменён"}
             withContext(Dispatchers.IO){
-                LiveCycleDb(context).use{it.prepare(LiveCycleRecord(account,mode,0,LiveCycleState(result.plan,result.intentId,result.rules)),result.checked)}
-                LiveEntryQueueDb(context).use{it.finish(account,signal,LiveQueueState.TEST_ACCEPTED,"Тест принят · цикл подготовлен, ордер не создан")}
+                check(LiveCycleDb(context).use{it.prepare(LiveCycleRecord(account,mode,0,LiveCycleState(result.plan,result.intentId,result.rules)),result.checked)}){"Цикл уже существует"}
+                LiveEntryQueueDb(context).use{it.finish(account,signal,LiveQueueState.TEST_ACCEPTED,"Проверка пройдена; отдельная сверка реального цикла")}
             }
-            LiveEntryControl.note(selection.generation,"Тест принят · ордер не создан")
+            executor.enter(account,signal,result,selection,mode)
+            LiveEntryControl.note(selection.generation,"LIVE: состояние заявки в торговом цикле")
         }catch(e:CancellationException){throw e}catch(e:Exception){
-            withContext(Dispatchers.IO){LiveEntryQueueDb(context).use{it.finish(account,signal,LiveQueueState.TEST_UNCONFIRMED,"Проверка не подтверждена")}}
+            withContext(Dispatchers.IO){runCatching{LiveEntryQueueDb(context).use{it.finish(account,signal,LiveQueueState.TEST_UNCONFIRMED,"Проверка не подтверждена")}}}
             LiveEntryControl.note(selection.generation,e.message?.take(180)?:"Проверка не подтверждена")
         }
     }
@@ -115,10 +119,10 @@ private suspend fun selectedAccount(context:Context):String=withContext(Dispatch
             delay(3000)
         }
     }
-    Text("LIVE · единый контур проверок",style=MaterialTheme.typography.titleSmall)
+    Text("LIVE · реальное исполнение",style=MaterialTheme.typography.titleSmall)
     Text(control.detail,style=MaterialTheme.typography.bodySmall)
-    if(auto)Button(onClick={if(control.armedAt>0)LiveEntryControl.disarm()else confirm=true},enabled=monitor.running&&DemoVault(context,AccountEnvironment.LIVE).exists()){Text(if(control.armedAt>0)"Остановить автопроверку" else "Запустить автопроверку")}
-    if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("Автоматические проверки LIVE")},text={Text("Новые рабочие прогнозы будут проверяться на Binance методом /order/test. Реальные ордера не создаются.")},confirmButton={TextButton(onClick={confirm=false;scope.launch{try{val a=selectedAccount(context);check(runtime.status.value.running&&LivePreparationStore(context).mode()=="AUTO");LiveEntryControl.auto(a);error=null}catch(e:CancellationException){throw e}catch(e:Exception){error=e.message}}}){Text("Включить")}},dismissButton={TextButton(onClick={confirm=false}){Text("Отмена")}})
+    if(auto)Button(onClick={if(control.armedAt>0)LiveEntryControl.disarm()else confirm=true},enabled=monitor.running&&DemoVault(context,AccountEnvironment.LIVE).exists()){Text(if(control.armedAt>0)"Остановить новые входы" else "Включить автоторговлю LIVE")}
+    if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("Включить реальные сделки LIVE?")},text={Text("Приложение будет открывать реальные позиции Binance по новым рабочим прогнозам с текущим профилем риска. Одна управляемая позиция за раз. Остановка новых входов не прекращает сопровождение.")},confirmButton={TextButton(onClick={confirm=false;scope.launch{try{val a=selectedAccount(context);check(runtime.status.value.running&&LivePreparationStore(context).mode()=="AUTO");LiveEntryControl.auto(a);error=null}catch(e:CancellationException){throw e}catch(e:Exception){error=e.message}}}){Text("Включить LIVE")}},dismissButton={TextButton(onClick={confirm=false}){Text("Отмена")}})
     error?.let{Text(it,color=Amber)}
     rows.take(5).forEach{r->Text(r.mode+" · "+r.state.name+" · "+r.detail,style=MaterialTheme.typography.labelSmall)}
 }
@@ -130,7 +134,7 @@ private suspend fun selectedAccount(context:Context):String=withContext(Dispatch
     var error by remember{mutableStateOf<String?>(null)}
     var confirm by remember{mutableStateOf(false)}
     if(LivePreparationStore(context).mode()!="MANUAL")return
-    OutlinedButton(onClick={confirm=true},enabled=monitor.running){Text("Ручной вход · тест без сделки")}
-    if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("Проверить ручной вход?")},text={Text("Заявка будет проверена без размещения реального ордера.")},confirmButton={TextButton(onClick={confirm=false;scope.launch{try{val a=selectedAccount(context);check(runtime.status.value.running&&LivePreparationStore(context).mode()=="MANUAL");LiveEntryControl.manual(a,f.candidate.id);error=null}catch(e:CancellationException){throw e}catch(e:Exception){error=e.message}}}){Text("Проверить")}},dismissButton={TextButton(onClick={confirm=false}){Text("Отмена")}})
+    OutlinedButton(onClick={confirm=true},enabled=monitor.running){Text("Ручной вход LIVE")}
+    if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("Открыть реальную позицию "+f.candidate.key.asset+"?")},text={Text("После актуальной проверки параметров приложение может отправить реальный IOC-ордер Binance согласно профилю риска LIVE. Сопровождение выполняется автоматически.")},confirmButton={TextButton(onClick={confirm=false;scope.launch{try{val a=selectedAccount(context);check(runtime.status.value.running&&LivePreparationStore(context).mode()=="MANUAL");LiveEntryControl.manual(a,f.candidate.id);error=null}catch(e:CancellationException){throw e}catch(e:Exception){error=e.message}}}){Text("Разрешить реальный вход")}},dismissButton={TextButton(onClick={confirm=false}){Text("Отмена")}})
     error?.let{Text(it,color=Amber)}
 }

@@ -38,6 +38,7 @@ internal object FullBackup {
         check(!r.status.value.running&&!r.status.value.busy&&!r.wantsMonitoring()){"Остановите наблюдение после завершения управляемых сделок"}
     }
     private fun safeCycles(c:Context){
+        check(!LiveCycleDb(c).use{it.hasActive()}){"Есть незавершённый цикл LIVE; резервирование и восстановление заблокированы"}
         check(!DemoAutoStore(c).active()){"Есть незавершённые циклы DEMO; резервирование и восстановление заблокированы"}
         check(DemoIntentJournal(c).read()?.let{DemoOrderProtocol.terminal(it.status)}!=false){"Есть незавершённый ручной ордер DEMO"}
     }

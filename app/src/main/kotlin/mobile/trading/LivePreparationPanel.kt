@@ -17,14 +17,14 @@ import java.math.BigDecimal
     var showRisk by remember{mutableStateOf(false)}
     var error by remember{mutableStateOf<String?>(null)}
     Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-        Text("Настройки будущего исполнения LIVE",style=MaterialTheme.typography.titleMedium)
-        Text("Выбранный режим сохраняется; реальные входы пока заблокированы.",color=Amber,style=MaterialTheme.typography.bodySmall)
+        Text("Настройки исполнения LIVE",style=MaterialTheme.typography.titleMedium)
+        Text("Реальные входы только после явного подтверждения. Автовход после перезапуска выключен.",color=Amber,style=MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
             listOf("MANUAL" to "Ручной","AUTO" to "Авто").forEach{(v,label)->
                 FilterChip(selected=mode==v,onClick={try{store.saveMode(v);mode=v;error=null}catch(e:Exception){error=e.message}},label={Text(label)})
             }
         }
-        Text("Сопровождение: обязательная ступенчатая защита после подключения исполнителя.",style=MaterialTheme.typography.bodySmall)
+        Text("Сопровождение независимо от режима входа: биржевой SL, TP, контроль остатка.",style=MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick={showRisk=!showRisk}){Text(if(showRisk)"Скрыть настройки" else "Настройки сделок LIVE")}
         if(showRisk)DemoRiskPanel(store.risk,"LIVE")
         error?.let{Text(it,color=Amber)}

@@ -68,12 +68,20 @@ internal class LiveCycleDb(context:Context,databaseName:String="live_cycles.db")
         }}
     override fun get(account:String,signal:String)=rows("account=? AND signal=?",arrayOf(account,signal)).singleOrNull()
     fun latest(account:String)=rows("account=?",arrayOf(account)," ORDER BY updated DESC LIMIT 10")
+    fun active()=rows("phase NOT IN ('READY','DONE')",emptyArray())
+    fun hasActive()=readableDatabase.rawQuery("SELECT 1 FROM cycles WHERE phase NOT IN ('READY','DONE') LIMIT 1",null).use{it.moveToFirst()}
     override fun commit(previous:LiveCycleRecord,next:LiveCycleState):Boolean{
         require(previous.state.plan==next.plan&&previous.state.rules==next.rules&&previous.state.identity==next.identity&&previous.revision<Long.MAX_VALUE)
         val db=writableDatabase
-        return db.update("cycles",ContentValues().apply{
-            put("revision",previous.revision+1);put("state",LiveCycleCodec.encode(next));put("phase",next.phase.name);put("updated",System.currentTimeMillis())
-        },"account=? AND signal=? AND mode=? AND revision=? AND state=?",arrayOf(previous.account,previous.state.plan.signal,previous.mode,previous.revision.toString(),LiveCycleCodec.encode(previous.state)))==1
+        db.beginTransaction()
+        try{
+            if(previous.state.phase==LiveCyclePhase.READY&&next.phase==LiveCyclePhase.ENTRY_PENDING&&hasActive())return false
+            val ok=db.update("cycles",ContentValues().apply{
+                put("revision",previous.revision+1);put("state",LiveCycleCodec.encode(next));put("phase",next.phase.name);put("updated",System.currentTimeMillis())
+            },"account=? AND signal=? AND mode=? AND revision=? AND state=?",arrayOf(previous.account,previous.state.plan.signal,previous.mode,previous.revision.toString(),LiveCycleCodec.encode(previous.state)))==1
+            if(ok)db.setTransactionSuccessful()
+            return ok
+        }finally{db.endTransaction()}
     }
 }
 @Composable internal fun LiveCycleStatusPanel(context:Context){
@@ -92,7 +100,7 @@ internal class LiveCycleDb(context:Context,databaseName:String="live_cycles.db")
             delay(3000)
         }
     }
-    OutlinedButton(onClick={expanded=!expanded}){Text(if(expanded)"Скрыть циклы" else "Подготовленные циклы LIVE")}
+    OutlinedButton(onClick={expanded=!expanded}){Text(if(expanded)"Скрыть циклы" else "Торговые циклы LIVE")}
     if(expanded){
         Text("READY — проверен план, реальный вход не отправлен.",style=MaterialTheme.typography.labelSmall)
         if(error)Text("Нет доступа к циклам текущего аккаунта",color=Amber)
@@ -102,6 +110,8 @@ internal class LiveCycleDb(context:Context,databaseName:String="live_cycles.db")
             HorizontalDivider()
             Text(p.symbol+" · "+r.mode+" · "+r.state.phase.name,style=MaterialTheme.typography.titleSmall)
             Text("Вход "+p.entry.toPlainString()+" · SL "+p.stop.toPlainString()+" · объём "+p.quantity.toPlainString(),style=MaterialTheme.typography.bodySmall)
+            Text("Исполнено "+r.state.filled.toPlainString()+" · ступень SL "+r.state.stage,style=MaterialTheme.typography.bodySmall)
+            Text(r.state.message,style=MaterialTheme.typography.bodySmall)
             Text("Client ID "+r.state.identity+" · revision "+r.revision,style=MaterialTheme.typography.labelSmall)
         }
     }
