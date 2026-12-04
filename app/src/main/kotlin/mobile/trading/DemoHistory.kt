@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
 internal data class DemoFill(val symbol:String,val id:String,val orderId:String,val time:Long,val side:String,val price:String,val qty:String,val commission:String,val commissionAsset:String,val pnl:String,val maker:Boolean)
 internal data class DemoFunding(val symbol:String,val id:String,val time:Long,val amount:String,val asset:String)
 internal data class DemoJournalSnapshot(val fills:List<DemoFill>,val funding:List<DemoFunding>,val coverage:String,val truncated:Boolean,val syncedAt:Long)
-internal class DemoHistoryDb(context:Context):SQLiteOpenHelper(context.applicationContext,"demo_history.db",null,1){
+internal class DemoHistoryDb(context:Context,environment:AccountEnvironment=AccountEnvironment.DEMO):SQLiteOpenHelper(context.applicationContext,HistoryReadProtocol.database(environment),null,1){
     override fun onCreate(db:SQLiteDatabase){
         db.execSQL("CREATE TABLE fills (account TEXT NOT NULL,symbol TEXT NOT NULL,id TEXT NOT NULL,order_id TEXT NOT NULL,time INTEGER NOT NULL,side TEXT NOT NULL,price TEXT NOT NULL,qty TEXT NOT NULL,fee TEXT NOT NULL,fee_asset TEXT NOT NULL,pnl TEXT NOT NULL,maker INTEGER NOT NULL,PRIMARY KEY(account,symbol,id))")
         db.execSQL("CREATE TABLE funding (account TEXT NOT NULL,symbol TEXT NOT NULL,id TEXT NOT NULL,time INTEGER NOT NULL,amount TEXT NOT NULL,asset TEXT NOT NULL,PRIMARY KEY(account,id))")
@@ -57,18 +57,19 @@ internal class DemoHistoryDb(context:Context):SQLiteOpenHelper(context.applicati
         }finally{db.endTransaction()}
     }
 }
-internal class DemoHistoryClient(context:Context){
-    private val vault=DemoVault(context,AccountEnvironment.DEMO)
-    private val db=DemoHistoryDb(context)
+internal class DemoHistoryClient(context:Context,private val environment:AccountEnvironment=AccountEnvironment.DEMO){
+    private val vault=DemoVault(context,environment)
+    private val db=DemoHistoryDb(context,environment)
     private val http=OkHttpClient.Builder().connectTimeout(10,TimeUnit.SECONDS).callTimeout(20,TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
     private fun get(path:String,query:String="",api:String?=null):String{
-        require(path in setOf("/fapi/v1/time","/fapi/v1/userTrades","/fapi/v1/income","/fapi/v1/order","/fapi/v1/algoOrder"))
-        val req=Request.Builder().url(DemoProtocol.HOST+path+if(query.isEmpty())"" else "?"+query).apply{if(api!=null)header("X-MBX-APIKEY",api)}.get().build()
+        val url=HistoryReadProtocol.url(environment,path,query,api!=null)
+        val req=Request.Builder().url(url).apply{if(api!=null)header("X-MBX-APIKEY",api)}.get().build()
+        check(req.url.scheme=="https"&&req.url.host==environment.hostname)
         return try{http.newCall(req).execute().use{r->
-            val raw=r.body?.string()?:error("Пустой ответ DEMO")
-            check(r.isSuccessful){"DEMO HTTP "+r.code+" · Binance "+runCatching{JSONObject(raw).optInt("code")}.getOrDefault(0)}
+            val raw=r.body?.string()?:error("Пустой ответ "+environment.name)
+            check(r.isSuccessful){environment.name+" HTTP "+r.code+" · Binance "+runCatching{JSONObject(raw).optInt("code")}.getOrDefault(0)}
             raw
-        }}catch(e:java.io.IOException){error("Сеть DEMO: "+e.javaClass.simpleName)}
+        }}catch(e:java.io.IOException){error("Сеть "+environment.name+": "+e.javaClass.simpleName)}
     }
     suspend fun cached(assets:List<String>):DemoJournalSnapshot=withContext(Dispatchers.IO){
         val (api,key)=vault.read()
@@ -105,12 +106,20 @@ internal class DemoHistoryClient(context:Context){
             val funding=List(rows.length()){i->val j=rows.getJSONObject(i);DemoFunding(j.getString("symbol"),j.getString("tranId"),j.getLong("time"),j.getString("income"),j.getString("asset"))}.filter{it.symbol in symbols}
             val unique=fills.distinctBy{it.symbol to it.id}
             val uf=funding.distinctBy{it.id}
+            if(environment==AccountEnvironment.LIVE){
+                check(unique.size==fills.size&&uf.size==funding.size){"Дубли в ответе LIVE"}
+                check(unique.all{it.time in from..server&&it.side in setOf("BUY","SELL")&&it.id.matches(Regex("[0-9]+"))&&it.orderId.matches(Regex("[0-9]+"))&&it.price.toBigDecimal().signum()>0&&it.qty.toBigDecimal().signum()>0})
+                check(uf.all{it.time in from..server&&it.id.matches(Regex("[0-9]+"))})
+                val current=vault.read()
+                try{check(current.first==api&&current.second.contentEquals(key)){"Ключ LIVE изменён"}}finally{current.second.fill(0)}
+            }
             db.store(account,unique,uf)
             DemoJournalSnapshot(unique.sortedByDescending{it.time},uf.sortedByDescending{it.time},symbols.joinToString(", "),truncated,System.currentTimeMillis())
         }finally{key.fill(0)}
     }
     // Read-only, targeted reconciliation independent of the rolling 24h journal.
     suspend fun settle(cycle:JSONObject):JSONObject=withContext(Dispatchers.IO){
+        check(environment==AccountEnvironment.DEMO){"Сверка DEMO-цикла запрещена для LIVE"}
         val (api,key)=vault.read()
         try{
             val account=demoFingerprint(api)

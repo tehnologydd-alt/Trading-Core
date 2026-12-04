@@ -92,6 +92,7 @@ class MarketMonitorService:Service(){
                             launch{runtime.demoObserver.run()}
                             launch{runtime.liveObserver.run()}
                             launch{syncDemoHistory()}
+                            launch{syncLiveHistory()}
                             launch{DemoSettlementWorker(runtime.context).run()}
                             launch{VirtualFundingWorker(runtime.ledger).run()}
                         }
@@ -120,6 +121,19 @@ class MarketMonitorService:Service(){
                 try{client.load(symbols)}catch(e:CancellationException){throw e}catch(_:Exception){}finally{client.close()}
             }
             delay(60_000)
+        }
+    }
+    private suspend fun syncLiveHistory(){
+        val vault=DemoVault(runtime.context,core.AccountEnvironment.LIVE)
+        while(currentCoroutineContext().isActive){
+            if(vault.exists()){
+                val observed=runtime.liveObserver.state.value
+                val symbols=(observed.snapshot?.positions.orEmpty().map{it.symbol}+runtime.portfolio.favorites.value)
+                    .filter{it.matches(Regex("[A-Z0-9]{1,20}USDT"))}.distinct().take(10)
+                val client=DemoHistoryClient(runtime.context,core.AccountEnvironment.LIVE)
+                try{client.load(symbols)}catch(e:CancellationException){throw e}catch(_:Exception){}finally{client.close()}
+            }
+            delay(120_000)
         }
     }
     private suspend fun dispatchEvents(){

@@ -33,3 +33,14 @@ object DemoProtocol {
         return "${environment.host}$path?$query&signature=${hmac(secret,query)}"
     }
 }
+
+/** History GET routing is environment-specific; LIVE cannot enter DEMO cycle lookup paths. */
+object HistoryReadProtocol {
+    fun database(environment:AccountEnvironment)=if(environment==AccountEnvironment.LIVE)"live_history.db" else "demo_history.db"
+    fun url(environment:AccountEnvironment,path:String,query:String,authenticated:Boolean):String {
+        val allowed=if(environment==AccountEnvironment.LIVE)setOf("/fapi/v1/userTrades","/fapi/v1/income") else setOf("/fapi/v1/userTrades","/fapi/v1/income","/fapi/v1/order","/fapi/v1/algoOrder")
+        require(if(authenticated)path in allowed&&query.isNotEmpty() else path=="/fapi/v1/time"&&query.isEmpty())
+        require(query.none{it=='#'||it=='\n'||it=='\r'})
+        return environment.host+path+if(query.isEmpty())"" else "?"+query
+    }
+}

@@ -8,10 +8,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import java.math.BigDecimal
+import core.AccountEnvironment
 
-@Composable internal fun DemoJournalPanel(assets:List<String>){
+@Composable internal fun DemoJournalPanel(assets:List<String>,environment:AccountEnvironment=AccountEnvironment.DEMO){
     val context=LocalContext.current.applicationContext
-    val client=remember{DemoHistoryClient(context)}
+    val client=remember(environment){DemoHistoryClient(context,environment)}
     DisposableEffect(client){onDispose{client.close()}}
     var expanded by remember{mutableStateOf(false)}
     var request by remember{mutableIntStateOf(0)}
@@ -21,15 +22,16 @@ import java.math.BigDecimal
     var show by remember{mutableIntStateOf(20)}
     LaunchedEffect(expanded,request,assets){
         if(!expanded)return@LaunchedEffect
-        busy=true;error=null
+        busy=true;error=null;result=null
         try{result=client.cached(assets);result=client.load(assets)}
         catch(e:CancellationException){throw e}
-        catch(e:Exception){error=e.message?:"Журнал DEMO недоступен"}
+        catch(e:Exception){error=e.message?:"Журнал "+environment.name+" недоступен"}
         finally{busy=false}
     }
     Card(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        Text("Журнал исполнений DEMO",style=MaterialTheme.typography.titleMedium)
-        DemoVerifiedResults()
+        Text("Журнал исполнений "+environment.name,style=MaterialTheme.typography.titleMedium)
+        if(environment==AccountEnvironment.DEMO)DemoVerifiedResults()
+        else Text("Фактические исполнения счёта Binance, отдельный локальный журнал. Не подтверждение принадлежности к прогнозу.",style=MaterialTheme.typography.bodySmall)
         Text("Последние 24 часа · выбранные активы и активы открытых позиций. Комиссии по фактическим исполнениям Binance.",style=MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
             Button(onClick={expanded=!expanded},enabled=!busy){Text(if(expanded)"Скрыть" else "Открыть журнал")}
@@ -48,10 +50,10 @@ import java.math.BigDecimal
                 Text("Реализованный P&L: "+sum(s.fills.map{it.pnl})+" USDT")
                 fees.forEach{(asset,fs)->Text("Комиссии: "+sum(fs.map{it.commission})+" "+asset)}
                 funding.forEach{(asset,fs)->Text("Funding: "+sum(fs.map{it.amount})+" "+asset)}
-                if(fees.keys.all{it=="USDT"}&&funding.keys.all{it=="USDT"}){
+                if((environment==AccountEnvironment.DEMO||!s.truncated)&&fees.keys.all{it=="USDT"}&&funding.keys.all{it=="USDT"}){
                     val net=s.fills.sumOf{it.pnl.toBigDecimal()}-s.fills.sumOf{it.commission.toBigDecimal()}+s.funding.sumOf{it.amount.toBigDecimal()}
                     Text("Итог по полученным записям: "+net.stripTrailingZeros().toPlainString()+" USDT",color=if(net.signum()>=0)Positive else Negative,style=MaterialTheme.typography.titleMedium)
-                }else Text("Итог в одной валюте не рассчитан: комиссии или funding в других активах.",style=MaterialTheme.typography.labelSmall)
+                }else Text("Итог не рассчитан: неполнота истории или разные валюты.",style=MaterialTheme.typography.labelSmall)
                 Text("Исполнений: "+s.fills.size+" · funding: "+s.funding.size)
                 s.fills.take(show).forEach{f->
                     HorizontalDivider()

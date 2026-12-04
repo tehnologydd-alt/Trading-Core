@@ -24,5 +24,16 @@ fun main(){
         check(runCatching{DemoProtocol.signedReadUrl(env,"/fapi/v1/order",1,secret)}.isFailure)
         check(runCatching{DemoProtocol.signedReadUrl(env,"https://example.com",1,secret)}.isFailure)
     }
+    check(HistoryReadProtocol.database(AccountEnvironment.LIVE)=="live_history.db")
+    check(HistoryReadProtocol.database(AccountEnvironment.DEMO)=="demo_history.db")
+    for(env in AccountEnvironment.entries){
+        check(HistoryReadProtocol.url(env,"/fapi/v1/time","",false)==env.host+"/fapi/v1/time")
+        check(HistoryReadProtocol.url(env,"/fapi/v1/userTrades","symbol=BTCUSDT&signature=abc",true).startsWith(env.host+"/fapi/v1/userTrades?"))
+        check(runCatching{HistoryReadProtocol.url(env,"/fapi/v1/userTrades","",false)}.isFailure)
+        check(runCatching{HistoryReadProtocol.url(env,"/fapi/v1/order/test","x=1",true)}.isFailure)
+    }
+    check(runCatching{HistoryReadProtocol.url(AccountEnvironment.LIVE,"/fapi/v1/order","x=1",true)}.isFailure)
+    check(runCatching{HistoryReadProtocol.url(AccountEnvironment.LIVE,"/fapi/v1/algoOrder","x=1",true)}.isFailure)
+    check(HistoryReadProtocol.url(AccountEnvironment.DEMO,"/fapi/v1/order","x=1",true).startsWith(AccountEnvironment.DEMO.host))
     println("PASS LIVE host isolation and read-only endpoint allowlist")
 }
