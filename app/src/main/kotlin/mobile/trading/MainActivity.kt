@@ -220,7 +220,10 @@ private enum class Screen(val title: String) {
                             LiveIncomeHistory(runtime.context)
                             val observed=runtime.liveObserver.state.collectAsState().value
                             val symbols=(observed.snapshot?.positions.orEmpty().map{it.symbol}+favorites).filter{it.matches(Regex("[A-Z0-9]{1,20}USDT"))}.distinct().take(10)
-                            key(observed.account){DemoJournalPanel(symbols,AccountEnvironment.LIVE)}
+                            key(observed.account){
+                                LiveOrderJournalPanel(runtime.context,observed.account)
+                                DemoJournalPanel(symbols,AccountEnvironment.LIVE)
+                            }
                         }
                         else->{
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){listOf("LIVE","DEMO").forEach{source->FilterChip(selected=forecastSource==source,onClick={forecastSource=source},label={Text(source)})}}

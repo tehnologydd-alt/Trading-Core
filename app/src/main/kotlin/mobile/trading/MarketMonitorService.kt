@@ -93,6 +93,7 @@ class MarketMonitorService:Service(){
                             launch{runtime.liveObserver.run()}
                             launch{syncDemoHistory()}
                             launch{syncLiveHistory()}
+                            launch{LiveOrderObserver(runtime).run()}
                             launch{DemoSettlementWorker(runtime.context).run()}
                             launch{VirtualFundingWorker(runtime.ledger).run()}
                         }
