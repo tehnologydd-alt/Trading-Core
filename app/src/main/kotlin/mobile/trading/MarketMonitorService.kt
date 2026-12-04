@@ -31,23 +31,29 @@ internal class TradingRuntime private constructor(val context:Context) {
     val demoObserver=DemoAccountObserver(context)
     val liveObserver=DemoAccountObserver(context,core.AccountEnvironment.LIVE)
     private val prefs=context.getSharedPreferences("monitor",Context.MODE_PRIVATE)
-    private val mutable=MutableStateFlow(MonitorStatus())
+    private val mutable=MutableStateFlow(MonitorStatus(detail=prefs.getString("last_stop_reason","Наблюдение остановлено")?: "Наблюдение остановлено"))
     val status=mutable.asStateFlow()
     val monitorLock=Mutex()
     fun wantsMonitoring()=prefs.getBoolean("enabled",true)
     fun setWanted(value:Boolean){prefs.edit().putBoolean("enabled",value).apply()}
     fun setStatus(status:MonitorStatus){mutable.value=status}
+    fun lastStopReason()=prefs.getString("last_stop_reason",null)
+    fun lastStopTime()=prefs.getLong("last_stop_time",0)
+    fun recordStop(detail:String){
+        prefs.edit().putString("last_stop_reason",detail.take(300)).putLong("last_stop_time",System.currentTimeMillis()).apply()
+        setStatus(MonitorStatus(detail=detail))
+    }
     fun startIfIdle(activity:Activity){
         if(status.value.running||status.value.busy)return
         if(FullBackup.blocked(context)){setWanted(false);setStatus(MonitorStatus(detail="Сначала завершите откат в настройках"));return}
         setWanted(true)
         setStatus(MonitorStatus(busy=true,detail="Запуск наблюдения"))
         try { activity.startForegroundService(Intent(activity,MarketMonitorService::class.java)) }
-        catch(e:Exception){setWanted(false);setStatus(MonitorStatus(detail="Не удалось запустить: "+(e.message?:e.javaClass.simpleName)))}
+        catch(e:Exception){recordStop("Не удалось запустить наблюдение: "+(e.message?:e.javaClass.simpleName))}
     }
     fun stop(){
         setWanted(false)
-        context.stopService(Intent(context,MarketMonitorService::class.java))
+        if(!context.stopService(Intent(context,MarketMonitorService::class.java)))recordStop("Наблюдение остановлено пользователем")
     }
     companion object{
         @Volatile private var instance:TradingRuntime?=null
@@ -58,16 +64,20 @@ class MarketMonitorService:Service(){
     private lateinit var runtime:TradingRuntime
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
     private var worker:Job?=null
-    private var reason="Наблюдение остановлено"
+    @Volatile private var reason="Наблюдение остановлено системой или завершён сервис"
     private val notifications get()=getSystemService(NotificationManager::class.java)
     override fun onCreate(){super.onCreate(); runtime=TradingRuntime.get(applicationContext);createChannels()}
     override fun onBind(intent:Intent?):IBinder?=null
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
-        if(intent?.action==STOP || !runtime.wantsMonitoring() || FullBackup.blocked(runtime.context)){runtime.setWanted(false);stopSelf();return START_NOT_STICKY}
+        if(intent?.action==STOP || !runtime.wantsMonitoring() || FullBackup.blocked(runtime.context)){
+            runtime.setWanted(false)
+            reason=if(FullBackup.blocked(runtime.context))"Сначала завершите откат в настройках" else "Наблюдение остановлено пользователем"
+            stopSelf();return START_NOT_STICKY
+        }
         try{
             val n=foregroundNotification()
             if(Build.VERSION.SDK_INT>=29)startForeground(FOREGROUND_ID,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) else startForeground(FOREGROUND_ID,n)
-        }catch(e:Exception){runtime.setWanted(false);reason="Ошибка foreground service: "+(e.message?:e.javaClass.simpleName);runtime.setStatus(MonitorStatus(detail=reason));stopSelf();return START_NOT_STICKY}
+        }catch(e:Exception){reason="Ошибка foreground service: "+(e.message?:e.javaClass.simpleName);runtime.recordStop(reason);stopSelf();return START_NOT_STICKY}
         if(worker?.isActive!=true){
             worker=scope.launch{
                 runtime.monitorLock.withLock{
@@ -88,13 +98,17 @@ class MarketMonitorService:Service(){
                             launch{VirtualFundingWorker(runtime.ledger).run()}
                         }
                     }catch(e:CancellationException){throw e}
-                    catch(e:Exception){reason="Наблюдение остановлено: "+(e.message?:e.javaClass.simpleName);runtime.setWanted(false);stopSelf()}
+                    catch(e:Exception){reason="Наблюдение остановлено: "+(e.message?:e.javaClass.simpleName);stopSelf()}
                     finally{
-                        try{runtime.tracker.gap(System.currentTimeMillis());runtime.demoTracker.gap(System.currentTimeMillis())}
-                        finally{runtime.setStatus(MonitorStatus(detail=reason))}
+                        // Each ledger is reconciled even if the other one fails.
+                        try{runtime.tracker.gap(System.currentTimeMillis())}catch(e:Exception){reason+=" · LIVE: "+e.javaClass.simpleName}
+                        try{runtime.demoTracker.gap(System.currentTimeMillis())}catch(e:Exception){reason+=" · DEMO: "+e.javaClass.simpleName}
                     }
                 }
-            }
+            }.also{job->job.invokeOnCompletion{
+                // Also runs if the service was cancelled before the worker acquired monitorLock.
+                runtime.recordStop(if(!runtime.wantsMonitoring()&&!FullBackup.blocked(runtime.context))"Наблюдение остановлено пользователем" else reason)
+            }}
         }
         return START_STICKY
     }
@@ -139,13 +153,14 @@ class MarketMonitorService:Service(){
         return Notification.Builder(this,MONITOR_CHANNEL).setSmallIcon(android.R.drawable.ic_popup_sync).setContentTitle("Trading Core · Virtual").setContentText("Наблюдение за избранными активами").setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this,android.R.drawable.ic_media_pause),"Остановить",stop).build()).build()
     }
     override fun onTimeout(startId:Int,fgsType:Int){
-        reason="Достигнут системный лимит фоновой работы. Откройте приложение и запустите наблюдение."
-        runtime.setWanted(false);stopSelf()
+        reason="Достигнут системный лимит фоновой работы Android. При открытии приложения наблюдение возобновится, если оно включено."
+        // Do not turn a system-imposed pause into an explicit user stop.
+        stopSelf()
     }
     override fun onDestroy(){
         worker?.cancel()
         scope.cancel()
-        if(worker==null)runtime.setStatus(MonitorStatus(detail=reason))
+        if(worker==null)runtime.recordStop(if(!runtime.wantsMonitoring()&&!FullBackup.blocked(runtime.context))"Наблюдение остановлено пользователем" else reason)
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }

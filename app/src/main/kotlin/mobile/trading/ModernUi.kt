@@ -64,15 +64,21 @@ private fun reasonLabel(reason:String)=when(reason){
         }
     }
 }
-@Composable internal fun MarketDashboard(m:FeedStatus){
-    val online=m.flow!=null && m.price!=null
+@Composable internal fun MarketDashboard(m:FeedStatus,runtime:TradingRuntime){
+    val monitor by runtime.status.collectAsState()
+    val context=androidx.compose.ui.platform.LocalContext.current
+    val online=monitor.running&&m.flow!=null && m.price!=null
     Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
                 Column(Modifier.weight(1f)){Text(m.symbol,style=MaterialTheme.typography.titleLarge);Text("Binance Futures · "+m.environment.name+" · M1",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}
                 StatusPill(if(online)"Поток активен" else "Прогнозы на паузе",if(online)Positive else Amber)
             }
-            Text(m.price?.let{price(it)+" USDT"}?:"—",style=MaterialTheme.typography.headlineMedium)
+            if(!monitor.running){
+                Text(monitor.detail,color=Amber,style=MaterialTheme.typography.bodySmall)
+                if(!monitor.busy)Button(onClick={context.monitorActivity()?.let{runtime.startIfIdle(it)}}){Text("Возобновить получение цен")}
+            }
+            Text(if(monitor.running)m.price?.let{price(it)+" USDT"}?:"—" else "—",style=MaterialTheme.typography.headlineMedium)
             if(m.candles.isNotEmpty()){
                 CandleChart(m.candles)
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("Закрытые свечи · ${m.candles.size}",style=MaterialTheme.typography.labelSmall);Text("M1",style=MaterialTheme.typography.labelSmall)}

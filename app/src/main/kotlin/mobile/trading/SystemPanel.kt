@@ -16,6 +16,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 
+internal fun android.content.Context.monitorActivity():ComponentActivity?{
+    var c:android.content.Context=this
+    while(c is android.content.ContextWrapper){
+        if(c is ComponentActivity)return c
+        val next=c.baseContext;if(next===c)break;c=next
+    }
+    return c as? ComponentActivity
+}
 @Composable internal fun MonitorPanel(runtime:TradingRuntime){
     val s by runtime.status.collectAsState()
     val context=LocalContext.current
@@ -26,8 +34,9 @@ import kotlinx.coroutines.*
                 StatusPill(if(s.running)"Активно" else if(s.busy)"Запуск" else "Остановлено",if(s.running)Positive else Amber)
             }
             Text(s.detail,style=MaterialTheme.typography.bodySmall)
-            if(s.running||s.busy) OutlinedButton(onClick={runtime.stop()},enabled=s.running){Text("Остановить")} else Button(onClick={(context as? ComponentActivity)?.let{runtime.startIfIdle(it)}}){Text("Запустить")}
-            Text("Android 15+: системный лимит dataSync — до 6 часов за 24 ч в фоне. После принудительной остановки нужен запуск из приложения.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            if(s.running)runtime.lastStopReason()?.let{r->Text("Предыдущая остановка: "+r+" · "+java.util.Date(runtime.lastStopTime()),style=MaterialTheme.typography.labelSmall)}
+            if(s.running||s.busy) OutlinedButton(onClick={runtime.stop()},enabled=s.running){Text("Остановить")} else Button(onClick={context.monitorActivity()?.let{runtime.startIfIdle(it)}}){Text("Запустить")}
+            Text("Android 15+: системный лимит dataSync — до 6 часов за 24 ч в фоне. При возврате в приложение включённое наблюдение возобновляется. Ручная остановка сохраняется.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

@@ -38,7 +38,18 @@ class MainActivity : ComponentActivity() {
         notificationTarget.value=intent.getStringExtra(MarketMonitorService.FORECAST_ID)
         setContent { MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF73B4FF), onPrimary = Color(0xFF08213C), background = Color(0xFF0B111B), surface = Color(0xFF151E2C), surfaceVariant = Color(0xFF202D40), onSurfaceVariant = Color(0xFFB3C0D2), secondaryContainer = Color(0xFF243E60), onSecondaryContainer = Color(0xFFB6D7FF), outline = Color(0xFF394A60))) { TradingShell(coordinator, feed, tracker, filters, PaperManager(runtime.ledger), StatisticsManager(runtime.ledger),runtime,notificationTarget) } }
     }
-    override fun onResume() { super.onResume(); if(runtime.wantsMonitoring()) runtime.startIfIdle(this) }
+    override fun onResume() {
+        super.onResume()
+        // A previous service may still be completing its cancellation when the UI resumes.
+        lifecycleScope.launch{
+            if(runtime.wantsMonitoring()){
+                if(!runtime.status.value.running&&runtime.status.value.busy){
+                    kotlinx.coroutines.delay(500)
+                }
+                if(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)&&runtime.wantsMonitoring())runtime.startIfIdle(this@MainActivity)
+            }
+        }
+    }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); notificationTarget.value=intent.getStringExtra(MarketMonitorService.FORECAST_ID) }
 }
 private enum class Screen(val title: String) {
@@ -130,7 +141,7 @@ private enum class Screen(val title: String) {
                 when(settingsTab) {
                     0 -> FilterPanel(filters)
                     1 -> RiskPanel(paper)
-                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — чтение счёта и проверка заявок без размещения."); InfoCard("Trading Core","Версия 0.18.7 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
+                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — чтение счёта и проверка заявок без размещения."); InfoCard("Trading Core","Версия 0.18.8 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
                 }
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
@@ -139,7 +150,7 @@ private enum class Screen(val title: String) {
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){ Text("Избранное · ${overviewFavorites.size}/3",style=MaterialTheme.typography.titleMedium); TextButton(onClick={selectAssets=true}){Text("Выбрать активы")} }
                     overviewFavorites.forEach { asset -> AssetTile(asset,overviewMarkets[asset],market.symbol==asset){ selected=asset } }
                     if(selectAssets) key(marketSource){AssetPicker(overviewFeed,onClose={selectAssets=false})}
-                    MarketDashboard(market)
+                    MarketDashboard(market,runtime)
                     if(marketSource=="LIVE")AccountDashboard(account?.first,account?.third)
                     val sourceSummary=if(marketSource=="DEMO")demoSummary else summary
                     SectionHeading("Прогнозы · "+marketSource,"Независимый журнал")
