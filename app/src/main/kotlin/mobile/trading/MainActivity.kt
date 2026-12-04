@@ -140,7 +140,7 @@ private enum class Screen(val title: String) {
                 when(settingsTab) {
                     0 -> FilterPanel(filters)
                     1 -> RiskPanel(paper)
-                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — отдельное реальное исполнение с явным включением."); InfoCard("Trading Core","Версия 0.18.19 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
+                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — отдельное реальное исполнение с явным включением."); InfoCard("Trading Core","Версия 0.18.20 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
                 }
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
@@ -218,6 +218,7 @@ private enum class Screen(val title: String) {
                         "DEMO"->DemoClosedHistory(runtime.context)
                         "LIVE"->{
                             LiveIncomeHistory(runtime.context)
+                            LiveVerifiedResults(runtime.context)
                             val observed=runtime.liveObserver.state.collectAsState().value
                             val symbols=(observed.snapshot?.positions.orEmpty().map{it.symbol}+favorites).filter{it.matches(Regex("[A-Z0-9]{1,20}USDT"))}.distinct().take(10)
                             key(observed.account){

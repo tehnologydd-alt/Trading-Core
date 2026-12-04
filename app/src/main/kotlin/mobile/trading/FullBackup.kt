@@ -18,11 +18,19 @@ import java.util.zip.ZipOutputStream
 
 /** Full local snapshot, never a replay of exchange requests. No credential store access. */
 internal object FullBackup {
-    private const val FORMAT="trading-core-backup-v2"
+    private const val FORMAT="trading-core-backup-v3"
+    private const val LEGACY_FORMAT="trading-core-backup-v2"
     private const val MAX=512L*1024*1024
     private const val META_MAX=4L*1024*1024
     private val dbNames=listOf("trading.db","demo_forecast.db","demo_execution_archive.db","demo_history.db")
-    private val names=dbNames+"settings.json"
+    private val liveNames=listOf("live_history.db","live_order_journal.db","live_validation.db","live_entry_queue.db","live_cycles.db")
+    private val legacyNames=dbNames+"settings.json"
+    private val names=legacyNames+liveNames
+    private fun archiveNames(dir:File):List<String>{
+        val present=liveNames.filter{File(dir,it).isFile}
+        check(present.isEmpty()||present==liveNames){"Неполный комплект LIVE"}
+        return if(present.isEmpty())legacyNames else names
+    }
     private fun rollback(c:Context)=File(c.filesDir,"full-backup-rollback")
     private fun ready(c:Context)=File(rollback(c),"ready")
     fun blocked(c:Context)=ready(c).exists()
@@ -90,11 +98,26 @@ internal object FullBackup {
         synchronized(r.demoTracker){r.demoLedger.snapshotTo(File(dir,dbNames[1]))}
         DemoExecutionArchive(r.context).use{snapshot(it,File(dir,dbNames[2]),2)}
         DemoHistoryDb(r.context).use{snapshot(it,File(dir,dbNames[3]),1)}
+        DemoHistoryDb(r.context,AccountEnvironment.LIVE).use{snapshot(it,File(dir,liveNames[0]),1)}
+        LiveOrderJournal(r.context).use{snapshot(it,File(dir,liveNames[1]),2)}
+        LiveValidationJournal(r.context).use{snapshot(it,File(dir,liveNames[2]),1)}
+        LiveEntryQueueDb(r.context).use{snapshot(it,File(dir,liveNames[3]),1)}
+        LiveCycleDb(r.context).use{snapshot(it,File(dir,liveNames[4]),2)}
         val j=settings(r);verifySettings(j);File(dir,"settings.json").writeText(j.toString())
         names.forEach{f->java.io.RandomAccessFile(File(dir,f),"rw").use{it.fd.sync()}}
     }
     private fun validate(dir:File):JSONObject{
         dbNames.zip(listOf(11,11,2,1)).forEach{(n,v)->checkDb(File(dir,n),v)}
+        if(archiveNames(dir)==names){
+            liveNames.zip(listOf(1,2,1,1,2)).forEach{(n,v)->checkDb(File(dir,n),v)}
+            SQLiteDatabase.openDatabase(File(dir,liveNames[4]).absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{db->
+                db.rawQuery("SELECT account,signal,mode,revision,state,phase FROM cycles",null).use{c->while(c.moveToNext()){
+                    val state=LiveCycleCodec.decode(c.getString(4))
+                    LiveCycleRecord(c.getString(0),c.getString(2),c.getLong(3),state)
+                    check(state.plan.signal==c.getString(1)&&state.phase.name==c.getString(5)&&state.phase in setOf(LiveCyclePhase.READY,LiveCyclePhase.DONE)){"Архив содержит активный цикл LIVE"}
+                }}
+            }
+        }
         val j=JSONObject(File(dir,"settings.json").readText());verifySettings(j)
         return j
     }
@@ -120,6 +143,13 @@ internal object FullBackup {
         synchronized(r.demoTracker){r.demoLedger.restoreSnapshot(File(dir,dbNames[1]),demo.toSet()){r.demoPortfolio.restoreSelection(demo)}}
         DemoExecutionArchive(c).use{replaceRows(it,File(dir,dbNames[2]),listOf("cycles","settlements"))}
         DemoHistoryDb(c).use{replaceRows(it,File(dir,dbNames[3]),listOf("fills","funding"))}
+        if(archiveNames(dir)==names){
+            DemoHistoryDb(c,AccountEnvironment.LIVE).use{replaceRows(it,File(dir,liveNames[0]),listOf("fills","funding"))}
+            LiveOrderJournal(c).use{replaceRows(it,File(dir,liveNames[1]),listOf("orders","algo_orders"))}
+            LiveValidationJournal(c).use{replaceRows(it,File(dir,liveNames[2]),listOf("validation"))}
+            LiveEntryQueueDb(c).use{replaceRows(it,File(dir,liveNames[3]),listOf("queue"))}
+            LiveCycleDb(c).use{replaceRows(it,File(dir,liveNames[4]),listOf("cycles","settlements"))}
+        }
         DemoRiskStore(c,{PaperManager(r.ledger).risk()}).save(policy(j.getJSONObject("risk")))
         j.optJSONObject("liveRisk")?.let{LivePreparationStore(c).risk.save(policy(it))}
         LivePreparationStore(c).saveMode("MANUAL")
@@ -132,7 +162,7 @@ internal object FullBackup {
         if(z.nextEntry?.name!="manifest.json")false else {
             val out=java.io.ByteArrayOutputStream();val b=ByteArray(4096)
             while(true){val n=z.read(b);if(n<0)break;check(out.size()+n<=65536);out.write(b,0,n)}
-            JSONObject(out.toString("UTF-8")).optString("format")==FORMAT
+            JSONObject(out.toString("UTF-8")).optString("format") in setOf(FORMAT,LEGACY_FORMAT)
         }
     }
     private fun writeZip(dir:File,out:java.io.OutputStream):Long{
@@ -157,9 +187,11 @@ internal object FullBackup {
                 z.closeEntry()
             }
         }
-        val m=checkNotNull(manifest);check(m.getString("format")==FORMAT&&seen== (names+"manifest.json").toSet())
-        val entries=m.getJSONObject("files");check(entries.keys().asSequence().toSet()==names.toSet())
-        names.forEach{n->val f=File(dir,n);val x=entries.getJSONObject(n);check(f.length()==x.getLong("bytes")&&hash(f)==x.getString("sha256")){"Контрольная сумма "+n+" не совпадает"}}
+        val m=checkNotNull(manifest)
+        val expected=when(m.getString("format")){FORMAT->names;LEGACY_FORMAT->legacyNames;else->error("Несовместимый архив")}
+        check(seen==(expected+"manifest.json").toSet())
+        val entries=m.getJSONObject("files");check(entries.keys().asSequence().toSet()==expected.toSet())
+        expected.forEach{n->val f=File(dir,n);val x=entries.getJSONObject(n);check(f.length()==x.getLong("bytes")&&hash(f)==x.getString("sha256")){"Контрольная сумма "+n+" не совпадает"}}
         validate(dir)
     }
     suspend fun export(r:TradingRuntime,destination:Uri):Long=withContext(Dispatchers.IO){

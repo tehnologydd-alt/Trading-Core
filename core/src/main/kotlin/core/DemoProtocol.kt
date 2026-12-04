@@ -38,7 +38,12 @@ object DemoProtocol {
 object HistoryReadProtocol {
     fun database(environment:AccountEnvironment)=if(environment==AccountEnvironment.LIVE)"live_history.db" else "demo_history.db"
     fun url(environment:AccountEnvironment,path:String,query:String,authenticated:Boolean):String {
-        val allowed=if(environment==AccountEnvironment.LIVE)setOf("/fapi/v1/userTrades","/fapi/v1/income") else setOf("/fapi/v1/userTrades","/fapi/v1/income","/fapi/v1/order","/fapi/v1/algoOrder")
+        val allowed=setOf("/fapi/v1/userTrades","/fapi/v1/income","/fapi/v1/order","/fapi/v1/algoOrder")
+        if(environment==AccountEnvironment.LIVE&&path in setOf("/fapi/v1/order","/fapi/v1/algoOrder")){
+            val fields=query.split("&")
+            val id=if(path.endsWith("/algoOrder"))"clientAlgoId=" else "origClientOrderId="
+            require(fields.count{it.startsWith(id)}==1&&fields.single{it.startsWith(id)}.substringAfter("=").matches(Regex("lv-[a-f0-9]{28}(-[a-z0-9]{1,3}|[a-f0-9]{4})")))
+        }
         require(if(authenticated)path in allowed&&query.isNotEmpty() else path=="/fapi/v1/time"&&query.isEmpty())
         require(query.none{it=='#'||it=='\n'||it=='\r'})
         return environment.host+path+if(query.isEmpty())"" else "?"+query

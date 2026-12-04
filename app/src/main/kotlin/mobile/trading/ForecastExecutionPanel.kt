@@ -78,8 +78,27 @@ import org.json.JSONObject
     }
     if(p?.status==PaperStatus.OPEN)Text("VIRTUAL · SL "+price(virtualProtectiveStop(p,candidate))+" · "+when{p.stopStage>=2->"TP1";p.stopStage>=1->"безубыток";else->"исходный"},style=MaterialTheme.typography.bodySmall)
     if(p!=null)Text("VIRTUAL · исполнено целей "+p.hits+" / "+p.targetCount,style=MaterialTheme.typography.labelSmall)
-    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("LIVE");Text("Ручной/авто вход · отдельное сопровождение",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}
-    Text("Статус реального цикла — в настройках LIVE. Касание цены не является исполнением.",style=MaterialTheme.typography.labelSmall)
+    val live=info?.live?.state
+    val liveResult=info?.liveSettlement
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("LIVE");Text(when{
+        info==null->"Загрузка"
+        live==null->"Нет связанного цикла"
+        live.phase==LiveCyclePhase.READY->"Вход не отправлен"
+        live.phase==LiveCyclePhase.ENTRY_PENDING->"Сверка входа"
+        live.phase==LiveCyclePhase.DONE&&live.filled.signum()==0->"Без исполнения"
+        liveResult?.optString("status")=="VERIFIED"->"Результат подтверждён"
+        live.phase==LiveCyclePhase.DONE->"Закрыт · сверка результата"
+        else->live.phase.name
+    },style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+    if(live!=null){
+        Text("LIVE · объём входа "+live.filled.toPlainString()+" · средняя цена "+(live.average?.toPlainString()?:"—"),style=MaterialTheme.typography.bodySmall)
+        if(live.phase!=LiveCyclePhase.DONE)Text("Последний SL "+(live.activePrice?.toPlainString()?:"не подтверждён")+" · ступень "+live.stage+" · "+live.message,style=MaterialTheme.typography.bodySmall)
+        if(liveResult?.optString("status")=="VERIFIED"){
+            val netLive=liveResult.getString("net").toBigDecimal()
+            Text("Чистый LIVE P&L: "+netLive.stripTrailingZeros().toPlainString()+" USDT",color=if(netLive.signum()>0)Positive else if(netLive.signum()<0)Negative else MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("P&L "+liveResult.getString("pnl")+" · комиссия "+liveResult.getString("fees")+" · funding "+liveResult.getString("funding")+" USDT",style=MaterialTheme.typography.labelSmall)
+        }else if(live.phase==LiveCyclePhase.DONE&&live.filled.signum()>0)Text("LIVE · "+(liveResult?.optString("reason")?.ifBlank{"Ожидается сверка"}?:"Ожидается сверка"),color=Amber,style=MaterialTheme.typography.bodySmall)
+    }
     if(s!=null&&phase!="DONE"){
         val slAt=s.optLong("slCheckedAt",0)
         val slFresh=slAt>0&&now-slAt in 0..30_000

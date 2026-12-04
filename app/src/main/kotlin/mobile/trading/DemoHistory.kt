@@ -118,29 +118,38 @@ internal class DemoHistoryClient(context:Context,private val environment:Account
         }finally{key.fill(0)}
     }
     // Read-only, targeted reconciliation independent of the rolling 24h journal.
-    suspend fun settle(cycle:JSONObject):JSONObject=withContext(Dispatchers.IO){
-        check(environment==AccountEnvironment.DEMO){"Сверка DEMO-цикла запрещена для LIVE"}
+    suspend fun settleLive(record:LiveCycleRecord):JSONObject{
+        check(environment==AccountEnvironment.LIVE&&record.state.phase==LiveCyclePhase.DONE&&record.state.filled.signum()>0)
+        val s=record.state
+        val cycle=JSONObject().put("account",record.account).put("symbol",s.plan.symbol).put("side",s.plan.side)
+            .put("base",s.identity).put("filled",s.filled.toPlainString())
+        return settle(cycle,record)
+    }
+    suspend fun settle(cycle:JSONObject,live:LiveCycleRecord?=null):JSONObject=withContext(Dispatchers.IO){
+        check((environment==AccountEnvironment.LIVE)==(live!=null)){"Неверный контур сверки"}
         val (api,key)=vault.read()
         try{
             val account=demoFingerprint(api)
-            check(cycle.getString("account")==account){"Другой DEMO ключ"}
+            check(cycle.getString("account")==account){"Другой ключ "+environment.name}
             val symbol=cycle.getString("symbol");val base=cycle.getString("base")
-            require(symbol.matches(Regex("[A-Z0-9]{1,20}USDT"))&&base.matches(Regex("ta-[a-f0-9]{26}")))
+            require(symbol.matches(Regex("[A-Z0-9]{1,20}USDT"))&&(if(live==null)base.matches(Regex("ta-[a-f0-9]{26}")) else LiveIntentIdentity.valid(base)))
+            fun clientId(suffix:String)=if(live==null)base+"-"+suffix else if(suffix=="e")live.state.entryId else live.state.child(suffix)
             val server=JSONObject(get("/fapi/v1/time")).getLong("serverTime");val anchor=android.os.SystemClock.elapsedRealtime()
             fun signed(path:String,args:String):String{
                 val q=args+"&timestamp="+(server+android.os.SystemClock.elapsedRealtime()-anchor)+"&recvWindow=5000"
                 return get(path,q+"&signature="+DemoProtocol.hmac(key,q),api)
             }
             fun order(suffix:String):JSONObject? {
-                return try{JSONObject(signed("/fapi/v1/order","symbol="+symbol+"&origClientOrderId="+base+"-"+suffix)).also{
-                    check(it.getString("symbol")==symbol&&it.getString("clientOrderId")==base+"-"+suffix)
+                return try{JSONObject(signed("/fapi/v1/order","symbol="+symbol+"&origClientOrderId="+clientId(suffix))).also{
+                    check(it.getString("symbol")==symbol&&it.getString("clientOrderId")==clientId(suffix))
                 }}catch(e:IllegalStateException){
                     if(e.message?.endsWith("Binance -2013")==true)null else throw e
                 }
             }
             fun actualStop(suffix:String):String? {
-                return try{JSONObject(signed("/fapi/v1/algoOrder","clientAlgoId="+base+"-"+suffix)).let{
-                    check(it.getString("clientAlgoId")==base+"-"+suffix&&it.getString("symbol")==symbol)
+                return try{JSONObject(signed("/fapi/v1/algoOrder","clientAlgoId="+clientId(suffix))).let{
+                    check(it.getString("clientAlgoId")==clientId(suffix)&&it.getString("symbol")==symbol)
+                    if(live!=null)check(it.getString("orderType")=="STOP_MARKET"&&it.getBoolean("closePosition")&&it.getString("side")==live.state.opposite&&it.getString("positionSide")=="BOTH")
                     it.optString("actualOrderId").takeIf{v->v.matches(Regex("[0-9]+"))&&v!="0"}
                 }}catch(e:IllegalStateException){
                     if(e.message?.endsWith("Binance -2013")==true||e.message?.endsWith("Binance -2011")==true)null else throw e
@@ -151,15 +160,21 @@ internal class DemoHistoryClient(context:Context,private val environment:Account
             val executed=entry?.getString("executedQty")?.toBigDecimalOrNull()?:cycle.optString("filled").toBigDecimalOrNull()
             check(entryId.matches(Regex("[0-9]+"))&&entryId!="0"&&executed!=null&&executed.signum()>0){"Вход не подтверждён"}
             if(entry!=null)check(DemoOrderProtocol.terminal(entry.getString("status"))){"Вход ещё не завершён"}
+            if(live!=null){
+                check(entry!=null&&executed.compareTo(live.state.filled)==0&&entry.getString("side")==live.state.plan.side&&entry.getString("positionSide")=="BOTH"&&!entry.getBoolean("reduceOnly")&&entry.getString("timeInForce")=="IOC"){"Вход LIVE не совпадает с циклом"}
+            }
             val exitIds=mutableSetOf<String>()
             for(k in listOf("exitOrderId","slOrderId","beOrderId","trailOrderId","stopOrder_r1","stopOrder_r2","stopOrder_f1","stopOrder_f2"))cycle.optString(k).takeIf{it.matches(Regex("[0-9]+"))&&it!="0"}?.let{exitIds.add(it)}
             val targets=cycle.optJSONObject("targetResults")
             targets?.keys()?.forEach{k->targets.optJSONObject(k)?.optString("orderId")?.takeIf{it.matches(Regex("[0-9]+"))&&it!="0"}?.let{exitIds.add(it)}}
             // Restore IDs of final fills that happened while the application was stopped.
             for(suffix in listOf("t0","t1","t2","x")){
-                order(suffix)?.let{if(it.getString("executedQty").toBigDecimal().signum()>0)exitIds.add(it.getString("orderId"))}
+                order(suffix)?.let{
+                    if(live!=null)check(it.getBoolean("reduceOnly")&&it.getString("side")==live.state.opposite&&it.getString("positionSide")=="BOTH"&&DemoOrderProtocol.terminal(it.getString("status"))){"Выход LIVE не подтверждён"}
+                    if(it.getString("executedQty").toBigDecimal().signum()>0)exitIds.add(it.getString("orderId"))
+                }
             }
-            for(suffix in listOf("s","b","c","r1","r2","f1","f2"))actualStop(suffix)?.let{exitIds.add(it)}
+            for(suffix in (if(live==null)listOf("s","b","c","r1","r2","f1","f2")else listOf("s0","s1","s2")))actualStop(suffix)?.let{exitIds.add(it)}
             check(exitIds.isNotEmpty()&&exitIds.size<=12&&entryId !in exitIds){"Выходы не связаны с прогнозом"}
             fun trades(args:String):List<DemoFill>{
                 val rows=JSONArray(signed("/fapi/v1/userTrades","symbol="+symbol+"&"+args+"&limit=1000"))
@@ -186,6 +201,10 @@ internal class DemoHistoryClient(context:Context,private val environment:Account
             }
             db.store(account,interval,funding)
             fun convert(f:DemoFill)=SettlementFill(f.id,f.orderId,f.time,f.side,f.qty.toBigDecimal(),f.pnl.toBigDecimal(),f.commission.toBigDecimal(),f.commissionAsset)
+            if(live!=null){
+                val current=vault.read()
+                try{check(current.first==api&&current.second.contentEquals(key)){"Ключ LIVE изменён"}}finally{current.second.fill(0)}
+            }
             val result=DemoSettlementMath.calculate(entryId,exitIds,cycle.getString("side"),executed,fills.map(::convert),interval.map(::convert),funding.map{SettlementFunding(it.id,it.time,it.amount.toBigDecimal(),it.asset)})
                 ?:error("Не совпали объёмы, валюты или принадлежность исполнений")
             JSONObject().put("status","VERIFIED").put("checked",System.currentTimeMillis()).put("symbol",symbol).put("pnl",result.pnl.toPlainString()).put("fees",result.fees.toPlainString()).put("funding",result.funding.toPlainString()).put("net",result.net.toPlainString()).put("opened",result.opened).put("closed",result.closed).put("fills",result.fills).put("entryOrderId",entryId).put("exitOrderIds",JSONArray(exitIds.toList()))

@@ -46,11 +46,34 @@ internal object LiveCycleCodec{
             j.getInt("targetIndex"),j.os("activeStop"),j.od("activePrice"),j.os("pendingStop"),j.od("pendingPrice"),j.getInt("pendingStage"),j.getInt("stage"),j.ol("flatSince"),j.getString("message"))
     }
 }
-internal class LiveCycleDb(context:Context,databaseName:String="live_cycles.db"):SQLiteOpenHelper(context.applicationContext,databaseName,null,1),LiveCyclePersistence{
+internal class LiveCycleDb(context:Context,databaseName:String="live_cycles.db"):SQLiteOpenHelper(context.applicationContext,databaseName,null,2),LiveCyclePersistence{
     override fun onCreate(db:SQLiteDatabase){
         db.execSQL("CREATE TABLE cycles (account TEXT NOT NULL,signal TEXT NOT NULL,mode TEXT NOT NULL,revision INTEGER NOT NULL,state TEXT NOT NULL,phase TEXT NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(account,signal))")
+        createSettlements(db)
     }
-    override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int)=error("Unsupported migration")
+    private fun createSettlements(db:SQLiteDatabase){
+        db.execSQL("CREATE TABLE settlements (account TEXT NOT NULL,signal TEXT NOT NULL,checked INTEGER NOT NULL,status TEXT NOT NULL,result TEXT NOT NULL,PRIMARY KEY(account,signal))")
+    }
+    override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int){
+        require(oldVersion==1&&newVersion==2);createSettlements(db)
+    }
+    fun settlements(account:String):Map<String,JSONObject> = readableDatabase.rawQuery("SELECT signal,result FROM settlements WHERE account=?",arrayOf(account)).use{c->buildMap{
+        while(c.moveToNext())put(c.getString(0),JSONObject(c.getString(1)))
+    }}
+    fun nextSettlement(account:String):LiveCycleRecord?=rows("account=? AND phase='DONE' AND NOT EXISTS (SELECT 1 FROM settlements a WHERE a.account=cycles.account AND a.signal=cycles.signal AND a.status='VERIFIED')",arrayOf(account)," ORDER BY COALESCE((SELECT checked FROM settlements a WHERE a.account=cycles.account AND a.signal=cycles.signal),0) ASC").firstOrNull{it.state.filled.signum()>0}
+    fun saveSettlement(record:LiveCycleRecord,result:JSONObject){
+        val status=result.getString("status")
+        require(record.state.phase==LiveCyclePhase.DONE&&record.state.filled.signum()>0&&status in setOf("PENDING","VERIFIED"))
+        val db=writableDatabase;db.beginTransaction()
+        try{
+            check(get(record.account,record.state.plan.signal)==record){"Цикл изменён"}
+            val existing=db.rawQuery("SELECT status FROM settlements WHERE account=? AND signal=?",arrayOf(record.account,record.state.plan.signal)).use{if(it.moveToFirst())it.getString(0)else null}
+            if(existing!="VERIFIED")check(db.insertWithOnConflict("settlements",null,ContentValues().apply{
+                put("account",record.account);put("signal",record.state.plan.signal);put("checked",result.getLong("checked"));put("status",status);put("result",result.toString())
+            },SQLiteDatabase.CONFLICT_REPLACE)!=-1L)
+            db.setTransactionSuccessful()
+        }finally{db.endTransaction()}
+    }
     fun prepare(record:LiveCycleRecord,now:Long):Boolean{
         require(record.revision==0L&&record.state.phase==LiveCyclePhase.READY&&now>0)
         return writableDatabase.insertWithOnConflict("cycles",null,ContentValues().apply{
@@ -68,6 +91,11 @@ internal class LiveCycleDb(context:Context,databaseName:String="live_cycles.db")
         }}
     override fun get(account:String,signal:String)=rows("account=? AND signal=?",arrayOf(account,signal)).singleOrNull()
     fun latest(account:String)=rows("account=?",arrayOf(account)," ORDER BY updated DESC LIMIT 10")
+    fun forSignals(account:String,ids:Set<String>):Map<String,LiveCycleRecord>{
+        if(ids.isEmpty())return emptyMap()
+        require(ids.size<=501)
+        return rows("account=? AND signal IN ("+ids.joinToString(","){"?"}+")",(listOf(account)+ids).toTypedArray()).associateBy{it.state.plan.signal}
+    }
     fun active()=rows("phase NOT IN ('READY','DONE')",emptyArray())
     fun hasActive()=readableDatabase.rawQuery("SELECT 1 FROM cycles WHERE phase NOT IN ('READY','DONE') LIMIT 1",null).use{it.moveToFirst()}
     override fun commit(previous:LiveCycleRecord,next:LiveCycleState):Boolean{

@@ -106,6 +106,7 @@ class MarketMonitorService:Service(){
                             launch{LiveOrderObserver(runtime).run()}
                             launch{LiveEntryCoordinator(runtime).run()}
                             launch{DemoSettlementWorker(runtime.context).run()}
+                            launch{LiveSettlementWorker(runtime.context).run()}
                             launch{VirtualFundingWorker(runtime.ledger).run()}
                         }
                     }catch(e:CancellationException){throw e}

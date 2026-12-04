@@ -34,6 +34,8 @@ fun main(){
     }
     check(runCatching{HistoryReadProtocol.url(AccountEnvironment.LIVE,"/fapi/v1/order","x=1",true)}.isFailure)
     check(runCatching{HistoryReadProtocol.url(AccountEnvironment.LIVE,"/fapi/v1/algoOrder","x=1",true)}.isFailure)
+    check(HistoryReadProtocol.url(AccountEnvironment.LIVE,"/fapi/v1/order","symbol=BTCUSDT&origClientOrderId=lv-"+"a".repeat(32)+"&signature=x",true).startsWith(AccountEnvironment.LIVE.host))
+    check(HistoryReadProtocol.url(AccountEnvironment.LIVE,"/fapi/v1/algoOrder","clientAlgoId=lv-"+"a".repeat(28)+"-s0&signature=x",true).startsWith(AccountEnvironment.LIVE.host))
     check(HistoryReadProtocol.url(AccountEnvironment.DEMO,"/fapi/v1/order","x=1",true).startsWith(AccountEnvironment.DEMO.host))
     println("PASS LIVE host isolation and read-only endpoint allowlist")
 }
