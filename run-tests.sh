@@ -38,3 +38,5 @@ java -cp "$jar" core.TargetObservationTestKt
 java -cp "$jar" core.ExchangePositionMathTestKt
 
 java -cp "$jar" core.BookExecutionTestKt
+
+java -cp "$jar" core.LiveCycleTestKt
