@@ -11,7 +11,7 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 import android.os.SystemClock
 
-data class FeedStatus(val message: String = "Остановлен", val symbol: String = "BTCUSDT", val price: Double? = null, val flow: Flow? = null, val bars: Int = 0, val phase: Phase? = null, val reason: String = "", val candles: List<Candle> = emptyList(), val tradeAge:Long?=null, val depthAge:Long?=null, val reconnects:Int=0, val lastError:String?=null, val sampledElapsedMs:Long?=null,val environment:AccountEnvironment=AccountEnvironment.LIVE,val executionBook:BookSnapshot?=null,val marketEventAge:Long?=null)
+data class FeedStatus(val message: String = "Остановлен", val symbol: String = "BTCUSDT", val price: Double? = null, val flow: Flow? = null, val bars: Int = 0, val phase: Phase? = null, val reason: String = "", val candles: List<Candle> = emptyList(), val tradeAge:Long?=null, val depthAge:Long?=null, val reconnects:Int=0, val lastError:String?=null, val sampledElapsedMs:Long?=null,val environment:AccountEnvironment=AccountEnvironment.LIVE,val executionBook:BookSnapshot?=null,val marketEventAge:Long?=null,val recoveryStatus:String?=null)
 /** Foreground-only public USD-M data; no keys, no order submission. */
 class BinanceFeed(private val tracker: ForecastTracker,private val environment:AccountEnvironment=AccountEnvironment.LIVE) {
     private val client=OkHttpClient.Builder().connectTimeout(10,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS).pingInterval(20,TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build()
@@ -30,17 +30,30 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
             d("MARKET_LOT_SIZE","stepSize"),d("MARKET_LOT_SIZE","minQty"),d("MARKET_LOT_SIZE","maxQty"),
             d("MIN_NOTIONAL","notional"))
     }
+    private fun closedCandles(symbol:String,cutoff:Long):List<Candle>{
+        val rows=JSONArray(rest("/fapi/v1/klines?symbol=$symbol&interval=1m&limit=121"))
+        return (0 until rows.length()).mapNotNull{i->
+            val k=rows.getJSONArray(i);val end=k.getLong(6)
+            if(end<cutoff)Candle(end,k.getDouble(1),k.getDouble(2),k.getDouble(3),k.getDouble(4))else null
+        }
+    }
+    private fun latestTrade(symbol:String):MarketTrade?{
+        val rows=JSONArray(rest("/fapi/v1/aggTrades?symbol=$symbol&limit=1"))
+        if(rows.length()!=1)return null
+        val e=rows.getJSONObject(0)
+        return MarketTrade(e.getLong("a"),e.getLong("T"),e.getDouble("p"),e.getDouble("q"),e.getBoolean("m"))
+    }
     private fun levels(a: JSONArray)=List(a.length()) { i -> a.getJSONArray(i).let { Level(it.getDouble(0),it.getDouble(1)) } }
     suspend fun run(symbol: String) = withContext(Dispatchers.IO) {
         require(symbol.matches(Regex("[A-Z0-9]{1,20}USDT")))
         var delayMs=1000L; var reconnects=0; var lastError:String?=null
         try { while(isActive) {
-            mutable.value=mutable.value.copy(message="Подключение",symbol=symbol,price=null,flow=null,tradeAge=null,depthAge=null,reconnects=reconnects,lastError=lastError,sampledElapsedMs=null,executionBook=null,marketEventAge=null)
+            mutable.value=mutable.value.copy(message="Подключение",symbol=symbol,price=null,flow=null,tradeAge=null,depthAge=null,reconnects=reconnects,lastError=lastError,sampledElapsedMs=null,executionBook=null,marketEventAge=null,recoveryStatus=null)
             val connectedAt=SystemClock.elapsedRealtime()
             try { tracker.gap(System.currentTimeMillis(),symbol); session(symbol,reconnects,lastError); delayMs=1000 }
-            catch(e: TimeoutCancellationException) { if(SystemClock.elapsedRealtime()-connectedAt>=60_000)delayMs=1000; reconnects++; lastError="TIMEOUT"; mutable.value=mutable.value.copy(message="Тайм-аут потока",price=null,flow=null,tradeAge=null,depthAge=null,reconnects=reconnects,lastError=lastError,sampledElapsedMs=null,executionBook=null,marketEventAge=null); delay(delayMs); delayMs=(delayMs*2).coerceAtMost(30_000) }
+            catch(e: TimeoutCancellationException) { if(SystemClock.elapsedRealtime()-connectedAt>=60_000)delayMs=1000; reconnects++; lastError="TIMEOUT"; mutable.value=mutable.value.copy(message="Тайм-аут потока",price=null,flow=null,tradeAge=null,depthAge=null,reconnects=reconnects,lastError=lastError,sampledElapsedMs=null,executionBook=null,marketEventAge=null,recoveryStatus=null); delay(delayMs); delayMs=(delayMs*2).coerceAtMost(30_000) }
             catch(e: CancellationException) { throw e }
-            catch(e: Exception) { if(SystemClock.elapsedRealtime()-connectedAt>=60_000)delayMs=1000; reconnects++; lastError=e.message?.take(100)?:e.javaClass.simpleName; mutable.value=mutable.value.copy(message="Переподключение",price=null,flow=null,tradeAge=null,depthAge=null,reconnects=reconnects,lastError=lastError,sampledElapsedMs=null,executionBook=null,marketEventAge=null); delay(delayMs); delayMs=(delayMs*2).coerceAtMost(30_000) }
+            catch(e: Exception) { if(SystemClock.elapsedRealtime()-connectedAt>=60_000)delayMs=1000; reconnects++; lastError=e.message?.take(100)?:e.javaClass.simpleName; mutable.value=mutable.value.copy(message="Переподключение",price=null,flow=null,tradeAge=null,depthAge=null,reconnects=reconnects,lastError=lastError,sampledElapsedMs=null,executionBook=null,marketEventAge=null,recoveryStatus=null); delay(delayMs); delayMs=(delayMs*2).coerceAtMost(30_000) }
         } } finally { mutable.value=FeedStatus(symbol=symbol,environment=environment); tracker.gap(System.currentTimeMillis(),symbol) }
     }
     private suspend fun session(symbol: String,reconnects:Int,lastError:String?):Unit = coroutineScope {
@@ -66,8 +79,7 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
         try {
             val book=TopBook(); val trades=TradeWindow(); val bars=sortedMapOf<Long,Candle>(); val core=MarketCore()
             val loadedAt=now()
-            val history=JSONArray(rest("/fapi/v1/klines?symbol=$symbol&interval=1m&limit=121"))
-            for(i in 0 until history.length()) { val k=history.getJSONArray(i); val end=k.getLong(6); if(end<loadedAt) bars[end]=Candle(end,k.getDouble(1),k.getDouble(2),k.getDouble(3),k.getDouble(4)) }
+            MarketRecovery.mergeClosed(bars,closedCandles(symbol,loadedAt),loadedAt)
             var lastMarketEvent=0L
             fun consume(e: JSONObject) {
                 check(e.getString("s")==symbol)
@@ -92,6 +104,15 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
             var recovered=false
             var lastBookId=0L
             val initializedAt=now()
+            var tradeProbe:Deferred<MarketTrade?>?=null
+            var candleProbe:Deferred<List<Candle>?>?=null
+            var candleCutoff=0L
+            var nextTradeProbe=initializedAt+10_000L
+            var nextCandleProbe=initializedAt+2000L
+            var pendingTrade:MarketTrade?=null
+            var pendingUntil=0L
+            var tradeDiagnostic:String?=null
+            var candleDiagnostic:String?=null
             while(isActive) {
                 val raw=withTimeoutOrNull(500) { JSONObject(inbox.receive()) }; if(raw!=null) consume(raw.optJSONObject("data")?:raw)
                 val now=now()
@@ -104,7 +125,47 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
                     val b=book.totals(now); val t=trades.totals(now); val latest=trades.latest()
                     val tradeAge=latest?.let{now-it.time}
                     val tradeFresh=FeedWatchdog.tradeFresh(tradeAge)
-                    val flow=if(b!=null && t!=null && latest!=null && tradeFresh && kotlin.math.abs(book.time-latest.time)<=2000) OrderFlow.calculate(minOf(book.time,latest.time),b.first,b.second,t.first,t.second) else null
+                    val finishedTrade=tradeProbe
+                    if(finishedTrade!=null&&finishedTrade.isCompleted){
+                        val observed=finishedTrade.await();tradeProbe=null
+                        if(observed==null){
+                            tradeDiagnostic="REST сделок недоступен";nextTradeProbe=now+120_000L
+                        }else when(MarketRecovery.compareTrade(latest,observed,loadedAt,now)){
+                            TradeProbeResult.AHEAD->{pendingTrade=observed;pendingUntil=now+3000L;tradeDiagnostic="REST впереди WS · сверка"}
+                            TradeProbeResult.CAUGHT_UP->tradeDiagnostic="REST и WS согласованы"
+                            TradeProbeResult.UNKNOWN->tradeDiagnostic="REST: недостаточно данных для сверки"
+                        }
+                    }
+                    pendingTrade?.let{observed->
+                        if(latest!=null&&latest.id>=observed.id){pendingTrade=null;tradeDiagnostic="WS догнал REST"}
+                        else if(now>=pendingUntil)error("TRADE_WS_MISSING")
+                    }
+                    if(tradeProbe==null&&pendingTrade==null&&now>=nextTradeProbe&&(tradeAge==null||tradeAge>10_000L)){
+                        nextTradeProbe=now+60_000L
+                        tradeDiagnostic="Сверка сделок REST"
+                        tradeProbe=async(Dispatchers.IO){
+                            try{latestTrade(symbol)}catch(e:CancellationException){throw e}catch(_:Exception){null}
+                        }
+                    }
+                    val finishedCandles=candleProbe
+                    if(finishedCandles!=null&&finishedCandles.isCompleted){
+                        val rows=finishedCandles.await();candleProbe=null
+                        if(rows==null){candleDiagnostic="REST свечей недоступен";nextCandleProbe=now+120_000L}
+                        else{
+                            val added=MarketRecovery.mergeClosed(bars,rows,candleCutoff)
+                            candleDiagnostic=if(added>0)"REST восстановлено свечей: $added" else "REST свечи сверены"
+                        }
+                    }
+                    val candleGap=MarketRecovery.candleGap(bars.values.toList(),now)
+                    if(candleProbe==null&&candleGap&&now>=nextCandleProbe){
+                        nextCandleProbe=now+15_000L;candleCutoff=now
+                        val cutoff=candleCutoff
+                        candleDiagnostic="Восстановление свечей REST"
+                        candleProbe=async(Dispatchers.IO){
+                            try{closedCandles(symbol,cutoff)}catch(e:CancellationException){throw e}catch(_:Exception){null}
+                        }
+                    }
+                    val flow=if(pendingTrade==null&&!candleGap&&b!=null && t!=null && latest!=null && tradeFresh && kotlin.math.abs(book.time-latest.time)<=2000) OrderFlow.calculate(minOf(book.time,latest.time),b.first,b.second,t.first,t.second) else null
                     if(!recovered && flow!=null && latest!=null && now-latest.time in 0..2000) { recovered=tracker.recoverPaper(symbol,latest) }
                     val analysis=core.analyze(symbol,60_000,bars.values.toList(),flow,now)
                     analysis.candidates.forEach { c ->
@@ -112,6 +173,8 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
                         else tracker.publish(c.copy(id=environment.forecastId(c.id)),now)
                     }
                     val message=when {
+                        pendingTrade!=null -> "Сверка пропущенных сделок"
+                        candleGap -> "Ожидание восстановления свечей"
                         flow!=null -> "Синхронизирован"
                         b==null -> "Стакан не готов или устарел"
                         !FeedWatchdog.marketFresh(marketAge) -> "Ожидание рыночного потока"
@@ -119,7 +182,7 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
                         t==null -> "Прогрев окна сделок 30 секунд"
                         else -> "Потоки не согласованы"
                     }
-                    mutable.value=FeedStatus(message,symbol,latest?.takeIf { tradeFresh }?.price,flow,bars.size,analysis.state.phase,if(environment==AccountEnvironment.LIVE&&rules==null)"Нет торговых фильтров Binance · новые входы заблокированы" else analysis.reason,bars.values.toList().takeLast(60),tradeAge,depthAge,reconnects,lastError,SystemClock.elapsedRealtime(),environment,snapshot,marketAge)
+                    mutable.value=FeedStatus(message,symbol,latest?.takeIf { tradeFresh }?.price,flow,bars.size,analysis.state.phase,if(environment==AccountEnvironment.LIVE&&rules==null)"Нет торговых фильтров Binance · новые входы заблокированы" else analysis.reason,bars.values.toList().takeLast(60),tradeAge,depthAge,reconnects,lastError,SystemClock.elapsedRealtime(),environment,snapshot,marketAge,listOfNotNull(tradeDiagnostic,candleDiagnostic).joinToString(" · ").ifEmpty{null})
                     lastUi=now
                 }
             }

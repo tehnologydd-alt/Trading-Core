@@ -95,6 +95,7 @@ private fun reasonLabel(reason:String)=when(reason){
             else Text(m.message,style=MaterialTheme.typography.bodySmall,color=Amber)
             Text("Сделки: ${m.tradeAge?.let{it.toString()+" мс"}?:"нет"} · стакан: ${m.depthAge?.let{it.toString()+" мс"}?:"нет"}",style=MaterialTheme.typography.labelSmall)
             Text("Рыночный WS: ${m.marketEventAge?.let{it.toString()+" мс"}?:"нет"}",style=MaterialTheme.typography.labelSmall)
+            m.recoveryStatus?.let{Text(it,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
             Text("Переподключений: ${m.reconnects}",style=MaterialTheme.typography.labelSmall)
             m.lastError?.let{Text("Причина последнего переподключения: $it",style=MaterialTheme.typography.labelSmall,color=Amber)}
         }

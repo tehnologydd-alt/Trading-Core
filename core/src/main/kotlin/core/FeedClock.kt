@@ -35,3 +35,29 @@ object FeedWatchdog {
         return null
     }
 }
+
+/** REST is evidence for feed repair, never an executable price or a synthetic fill. */
+enum class TradeProbeResult { CAUGHT_UP, AHEAD, UNKNOWN }
+object MarketRecovery {
+    fun compareTrade(ws:MarketTrade?,rest:MarketTrade,sessionStart:Long,now:Long):TradeProbeResult {
+        if(rest.time>now+3000L)return TradeProbeResult.UNKNOWN
+        if(ws==null)return if(rest.time>=sessionStart)TradeProbeResult.AHEAD else TradeProbeResult.UNKNOWN
+        if(rest.id<ws.id)return TradeProbeResult.UNKNOWN
+        if(rest.id==ws.id)return if(rest.time==ws.time&&rest.price==ws.price)TradeProbeResult.CAUGHT_UP else TradeProbeResult.UNKNOWN
+        return if(rest.time>=ws.time)TradeProbeResult.AHEAD else TradeProbeResult.UNKNOWN
+    }
+    fun candleGap(bars:List<Candle>,now:Long):Boolean {
+        val tail=bars.takeLast(60)
+        if(tail.size<60||tail.zipWithNext().any{(a,b)->b.closeTime-a.closeTime!=60_000L})return true
+        val expected=(now/60_000L)*60_000L-1L
+        return now%60_000L>=2000L&&tail.last().closeTime<expected
+    }
+    fun mergeClosed(bars:java.util.SortedMap<Long,Candle>,incoming:List<Candle>,cutoff:Long):Int {
+        var added=0
+        for(c in incoming){
+            if(c.closeTime<cutoff&&c.closeTime%60_000L==59_999L&&!bars.containsKey(c.closeTime)){bars[c.closeTime]=c;added++}
+        }
+        while(bars.size>120)bars.remove(bars.firstKey())
+        return added
+    }
+}
