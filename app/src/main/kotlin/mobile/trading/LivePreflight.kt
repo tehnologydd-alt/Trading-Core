@@ -18,7 +18,7 @@ internal class LivePreparationStore(context:Context){
     fun saveMode(value:String){require(value in setOf("MANUAL","AUTO"));check(prefs.edit().putString("entry_mode",value).commit())}
     val risk=DemoRiskStore(context,{RiskPolicy(maxNotional=10.0,riskPercent=1.0,dailyLoss=10.0,maxPositions=1,leverage=1)}, "live_risk_v1")
 }
-internal data class LiveCheckResult(val plan:LiveOrderPlan,val checked:Long,val dailyNet:BigDecimal,val balance:BigDecimal,val available:BigDecimal)
+internal data class LiveCheckResult(val plan:LiveOrderPlan,val checked:Long,val dailyNet:BigDecimal,val balance:BigDecimal,val available:BigDecimal,val intentId:String)
 
 /** Dedicated LIVE validator. Whitelist rejects every real order, cancellation and account mutation. */
 internal class LivePreflight(private val runtime:TradingRuntime){
@@ -100,11 +100,25 @@ internal class LivePreflight(private val runtime:TradingRuntime){
             check(forecast().candidate==c&&LivePreparationStore(context).risk.read()==profile){"Прогноз или настройки изменились"}
             val current=vault.read()
             try{check(current.first==api&&current.second.contentEquals(secret)){"Ключ LIVE изменён"}}finally{current.second.fill(0)}
-            val elapsed=SystemClock.elapsedRealtime()-anchor
-            check(elapsed in 0..2000&&book.fresh(time+elapsed)){"Котировка устарела до теста"}
-            val response=JSONObject(request(LiveOrderCheck.TEST_PATH,LiveOrderCheck.testQuery(plan,time+elapsed,secret),api,true))
-            check(response.length()==0||response.optInt("code",0)==200){"Неожиданный ответ тестового метода"}
-            LiveCheckResult(plan,System.currentTimeMillis(),daily,balance,available)
+            val account=demoFingerprint(api)
+            val mode=LivePreparationStore(context).mode()
+            val id=LiveIntentIdentity.forSignal(account,plan.signal)
+            LiveValidationJournal(context).use{journal->
+                // An immutable record precedes network I/O. A crash leaves TEST_PENDING, never a fill.
+                val attempt=journal.begin(account,id,plan,mode,System.currentTimeMillis())
+                try{
+                    val elapsed=SystemClock.elapsedRealtime()-anchor
+                    check(elapsed in 0..2000&&book.fresh(time+elapsed)){"Котировка устарела до теста"}
+                    val response=JSONObject(request(LiveOrderCheck.TEST_PATH,LiveOrderCheck.testQuery(plan,time+elapsed,secret,id),api,true))
+                    check(response.length()==0||response.optInt("code",0)==200){"Неожиданный ответ тестового метода"}
+                    val checked=System.currentTimeMillis()
+                    journal.finish(attempt,LiveValidationStatus.TEST_ACCEPTED,checked,"Тест принят Binance; ордер не создан")
+                    LiveCheckResult(plan,checked,daily,balance,available,id)
+                }catch(e:Exception){
+                    journal.finish(attempt,LiveValidationStatus.TEST_UNCONFIRMED,System.currentTimeMillis(),"Тест не подтверждён; реальные заявки не отправлялись")
+                    throw e
+                }
+            }
         }finally{secret.fill(0)}
     }
 }

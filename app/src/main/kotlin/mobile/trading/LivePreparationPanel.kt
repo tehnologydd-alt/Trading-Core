@@ -29,6 +29,7 @@ import java.math.BigDecimal
         if(showRisk)DemoRiskPanel(store.risk,"LIVE")
         error?.let{Text(it,color=Amber)}
         Text("Проверка заявки доступна в карточке свежего рабочего прогноза LIVE. Не создаёт биржевой ордер.",style=MaterialTheme.typography.labelSmall)
+        LiveValidationJournalPanel(context)
     }}
 }
 @Composable internal fun LiveForecastCheck(f:TrackedForecast){
@@ -54,6 +55,7 @@ import java.math.BigDecimal
         val p=r.plan
         Text("Тестовая заявка принята · "+java.util.Date(r.checked),color=Positive,style=MaterialTheme.typography.titleSmall)
         Text("Снимок проверки, не активная сделка. "+p.side+" "+p.symbol+" · "+p.leverage+"×",style=MaterialTheme.typography.bodySmall)
+        Text("Client ID: "+r.intentId,style=MaterialTheme.typography.labelSmall)
         Text("Цена "+fmt(p.entry)+" · объём "+fmt(p.quantity)+" · маржа "+fmt(p.margin)+" USDT")
         Text("Номинал "+fmt(p.notional)+" USDT · расчётный риск "+fmt(p.risk)+" USDT")
         Text("SL "+fmt(p.stop)+" · комиссия "+fmt(p.fee.movePointRight(2))+"% (оценка)")

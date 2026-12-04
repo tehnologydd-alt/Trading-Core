@@ -43,9 +43,24 @@ object LiveOrderCheck{
         require(result.quantity<=wanted&&result.notional<=cap&&result.risk<=budget){"Округление превысило лимит"}
         return result
     }
-    fun testQuery(p:LiveOrderPlan,time:Long,secret:ByteArray):String{
+    fun testQuery(p:LiveOrderPlan,time:Long,secret:ByteArray,clientId:String?=null):String{
         require(p.symbol.matches(Regex("[A-Z0-9]{1,20}USDT"))&&p.side in setOf("BUY","SELL")&&p.quantity.signum()>0&&p.entry.signum()>0&&time>0)
-        val q="symbol="+p.symbol+"&side="+p.side+"&positionSide=BOTH&type=LIMIT&timeInForce=IOC&quantity="+p.quantity.toPlainString()+"&price="+p.entry.toPlainString()+"&timestamp="+time+"&recvWindow=5000"
+        require(clientId==null||LiveIntentIdentity.valid(clientId))
+        val q="symbol="+p.symbol+"&side="+p.side+"&positionSide=BOTH&type=LIMIT&timeInForce=IOC&quantity="+p.quantity.toPlainString()+"&price="+p.entry.toPlainString()+(clientId?.let{"&newClientOrderId="+it}?:"")+"&timestamp="+time+"&recvWindow=5000"
         return q+"&signature="+DemoProtocol.hmac(secret,q)
     }
+}
+
+/** Stable identity of one entry intention. Validation never implies submission. */
+object LiveIntentIdentity{
+    fun valid(id:String)=id.matches(Regex("lv-[a-f0-9]{32}"))
+    fun forSignal(account:String,signal:String):String{
+        require(account.matches(Regex("[a-f0-9]{64}"))&&BookExecution.usesBook(signal)&&signal.length<=512)
+        val bytes=java.security.MessageDigest.getInstance("SHA-256").digest(("LIVE:"+account+":"+signal).toByteArray(Charsets.UTF_8))
+        return "lv-"+bytes.take(16).joinToString(""){"%02x".format(it.toInt() and 255)}
+    }
+}
+enum class LiveValidationStatus { TEST_PENDING, TEST_ACCEPTED, TEST_UNCONFIRMED }
+object LiveValidationLifecycle{
+    fun transition(old:LiveValidationStatus,next:LiveValidationStatus)=old==LiveValidationStatus.TEST_PENDING&&next in setOf(LiveValidationStatus.TEST_ACCEPTED,LiveValidationStatus.TEST_UNCONFIRMED)
 }
