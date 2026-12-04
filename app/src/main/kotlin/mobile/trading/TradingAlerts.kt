@@ -116,9 +116,11 @@ internal object TradingAlerts{
             val r=rows?.optJSONObject(i.toString())
             if(r?.optString("status")=="FILLED"&&old.optJSONObject("targetResults")?.optJSONObject(i.toString())?.optString("status")!="FILLED"){
                 val plan=s.optJSONArray("plan");val price=r.optString("price").toBigDecimalOrNull()
-                // DEMO allocation may compress targets. Label the actual order level rather than invent a model target.
+                // A single DEMO target may be TP3. Match the actual price to the original target levels.
                 val planned=plan?.optJSONObject(i)?.optString("p")?.toBigDecimalOrNull()
-                if(price!=null&&planned!=null&&price.compareTo(planned)==0)emit(AlertType.tp(i)!!,"Целевой ордер DEMO "+(i+1)+" исполнен · цена "+r.optString("price"),"target:"+i)
+                val levels=s.optJSONArray("targets")
+                val goal=(0 until minOf(3,levels?.length()?:0)).singleOrNull{k->price!=null&&levels?.optString(k)?.toBigDecimalOrNull()?.compareTo(price)==0}
+                if(price!=null&&planned!=null&&price.compareTo(planned)==0&&goal!=null)emit(AlertType.tp(goal)!!,"TP"+(goal+1)+" DEMO исполнен · цена "+r.optString("price"),"target:"+goal)
             }
         }
         val sl=s.optString("slStatus")
