@@ -38,6 +38,7 @@ import org.json.JSONObject
     }
     val virtualText=when{
         info==null->"Загрузка"
+        p==null&&info.virtualEntry==VirtualEntryResult.SHADOW_OPENED->"Теневой контроль"
         p==null->"Не открывалась"
         p.status==PaperStatus.OPEN->"Открыта · симуляция"
         p.status==PaperStatus.UNVERIFIED->"Разрыв данных"
@@ -50,6 +51,30 @@ import org.json.JSONObject
     }
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
         Text("DEMO");Text(demoText,color=if(open&&phase!="DONE")Positive else if(s!=null&&phase!="DONE")Amber else MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.labelMedium)
+    }
+    if(p==null&&info!=null&&AccountEnvironment.forForecast(candidate.id)==AccountEnvironment.LIVE){
+        val reason=when(info.virtualEntry){
+            VirtualEntryResult.OPENED,VirtualEntryResult.ALREADY_OPEN->"Вход зарегистрирован · позиция недоступна"
+            VirtualEntryResult.SHADOW_OPENED->"Фильтр: отдельная контрольная симуляция без влияния на баланс"
+            VirtualEntryResult.DISABLED->"Виртуальный автовход выключен"
+            VirtualEntryResult.FILTER_SHADOW->"Фильтр направил прогноз в контроль"
+            VirtualEntryResult.NO_FRESH_BOOK->"Стакан устарел"
+            VirtualEntryResult.NO_RULES_OR_BOOK->"Нет свежего стакана или торговых фильтров Binance"
+            VirtualEntryResult.INVALID_FORECAST->"Прогноз не допущен к входу"
+            VirtualEntryResult.BOOK_AFTER_TRADE_OR_OLD->"Нет синхронного снимка стакана на момент входа"
+            VirtualEntryResult.NO_LEVEL->"Нет цены на нужной стороне стакана"
+            VirtualEntryResult.IOC_PRICE->"BID/ASK вне допустимого диапазона входа"
+            VirtualEntryResult.UNCERTAIN_POSITION->"Есть позиция с неподтверждённым состоянием"
+            VirtualEntryResult.ASSET_BUSY->"Уже есть позиция по активу"
+            VirtualEntryResult.POSITION_LIMIT->"Достигнут лимит позиций"
+            VirtualEntryResult.DAILY_LOSS->"Достигнут дневной лимит убытка"
+            VirtualEntryResult.INSUFFICIENT_BALANCE->"Недостаточно свободных средств"
+            VirtualEntryResult.EXCHANGE_MINIMUM->"Объём не проходит фильтры Binance или недостаточна видимая ликвидность"
+            VirtualEntryResult.INVALID_QUANTITY->"Недопустимый объём"
+            VirtualEntryResult.SHADOW_LIMIT->"Достигнут лимит контрольных позиций"
+            null->"Причина не записана (старый прогноз или попытки входа ещё не было)"
+        }
+        Text("VIRTUAL · "+reason,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if(p?.status==PaperStatus.OPEN)Text("VIRTUAL · SL "+price(virtualProtectiveStop(p,candidate))+" · "+when{p.stopStage>=2->"TP1";p.stopStage>=1->"безубыток";else->"исходный"},style=MaterialTheme.typography.bodySmall)
     if(p!=null)Text("VIRTUAL · исполнено целей "+p.hits+" / "+p.targetCount,style=MaterialTheme.typography.labelSmall)

@@ -19,15 +19,17 @@ object VirtualEvidence {
         if(!risk.isFinite()||risk<=0||!p.realized.isFinite())return null
         return Outcome(p.id,time,p.realized/risk,stored.route)
     }
-    fun openShadow(tx:VirtualEvidenceTransaction,f:TrackedForecast,book:BookSnapshot,now:Long,paper:PaperEngine,rules:VirtualSymbolRules?=null){
-        if(f.stored.route!=OutcomeMode.SHADOW||!tx.paperEnabled()||tx.shadowPosition(f.candidate.id)!=null)return
+    fun openShadow(tx:VirtualEvidenceTransaction,f:TrackedForecast,book:BookSnapshot,now:Long,paper:PaperEngine,rules:VirtualSymbolRules?=null):VirtualEntryResult{
+        if(f.stored.route!=OutcomeMode.SHADOW)return VirtualEntryResult.INVALID_FORECAST
+        if(!tx.paperEnabled())return VirtualEntryResult.DISABLED
+        if(tx.shadowPosition(f.candidate.id)!=null)return VirtualEntryResult.SHADOW_OPENED
         val active=tx.shadowPositions()
-        if(active.size>=24)return
+        if(active.size>=24)return VirtualEntryResult.SHADOW_LIMIT
         // Control uses the same execution model and current risk profile, independently
         // of portfolio occupancy, daily P&L and the margin reserved by other positions.
         // Each control has its own hypothetical budget equal to current virtual balance.
         val a=tx.paperAccount()
-        if(!a.balance.isFinite()||a.balance<=0)return
+        if(!a.balance.isFinite()||a.balance<=0)return VirtualEntryResult.INSUFFICIENT_BALANCE
         val isolated=object:RiskTransaction by tx{
             override fun paperPosition(id:String)=tx.shadowPosition(id)
             override fun savePaperPosition(p:PaperPosition)=tx.saveShadowPosition(p)
@@ -35,6 +37,7 @@ object VirtualEvidence {
             override fun paperAssetBusy(asset:String)=false
             override fun closedNetSince(time:Long)=0.0
         }
-        paper.openFromBook(isolated,f.copy(stored=f.stored.copy(route=OutcomeMode.WORKING)),book,now,rules)
+        val result=paper.openFromBook(isolated,f.copy(stored=f.stored.copy(route=OutcomeMode.WORKING)),book,now,rules)
+        return if(result==VirtualEntryResult.OPENED)VirtualEntryResult.SHADOW_OPENED else result
     }
 }

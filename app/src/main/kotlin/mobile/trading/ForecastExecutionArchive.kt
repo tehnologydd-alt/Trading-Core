@@ -42,10 +42,10 @@ internal class DemoExecutionArchive(context:Context):SQLiteOpenHelper(context.ap
         }}
     }
 }
-internal data class ForecastExecution(val paper:PaperPosition?,val demo:JSONObject?,val fills:List<DemoFill>,val settlement:JSONObject?=null)
+internal data class ForecastExecution(val paper:PaperPosition?,val demo:JSONObject?,val fills:List<DemoFill>,val settlement:JSONObject?=null,val virtualEntry:VirtualEntryResult?=null)
 internal fun loadForecastExecutions(context:Context,ledger:SqlLedger,ids:Set<String>):Map<String,ForecastExecution>{
     if(ids.isEmpty())return emptyMap()
-    val paper=ledger.trackingTransaction{val tx=this as PaperTransaction;ids.associateWith{tx.paperPosition(it)}}
+    val (paper,audit)=ledger.trackingTransaction{val tx=this as PaperTransaction;ids.associateWith{tx.paperPosition(it)} to ids.associateWith{virtualEntry(it)}}
     val archived=DemoExecutionArchive(context).use{it.read(ids)}.toMutableMap()
     // Read current after archive. If begin raced, a missing old cycle is recovered on the next UI refresh.
     DemoAutoStore(context).states().forEach{s->val id=s.optString("signal");if(id in ids)archived[id]=s}
@@ -59,6 +59,6 @@ internal fun loadForecastExecutions(context:Context,ledger:SqlLedger,ids:Set<Str
             targets?.keys()?.forEach{k->targets.optJSONObject(k)?.optString("orderId")?.takeIf{it.matches(Regex("[0-9]+"))&&it!="0"}?.let{orderIds.add(it)}}
             db.fillsForOrders(s.getString("account"),s.getString("symbol"),orderIds)
         }
-        ForecastExecution(paper[id],s,fills,s?.let{settlements.settlement(it.getString("account"),id)})
+        ForecastExecution(paper[id],s,fills,s?.let{settlements.settlement(it.getString("account"),id)},audit[id])
     }}}
 }

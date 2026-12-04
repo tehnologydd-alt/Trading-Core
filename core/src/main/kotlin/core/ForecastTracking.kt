@@ -48,6 +48,8 @@ interface TrackingTransaction : LedgerTransaction {
     fun openTracked(): List<TrackedForecast>
     fun listTracked(workingOnly: Boolean, limit: Int): List<TrackedForecast>
     fun saveTracked(f: TrackedForecast)
+    fun saveVirtualEntry(id:String,result:VirtualEntryResult){}
+    fun virtualEntry(id:String):VirtualEntryResult?=null
 }
 interface TrackingLedger : ForecastLedger {
     fun <T> trackingTransaction(block: TrackingTransaction.() -> T): T
@@ -112,9 +114,15 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
                 if(simulatePaper)(this as? PaperTransaction)?.let { tx->
                     val opening=active[f.candidate.id]?.status==ForecastStatus.WAITING
                     if(BookExecution.usesBook(f.candidate.id)){
-                        if(opening&&book!=null){
-                            if(f.stored.route==OutcomeMode.SHADOW&&tx is VirtualEvidenceTransaction)VirtualEvidence.openShadow(tx,f,book,now,paper,rules)
-                            else paper.openFromBook(tx,f,book,now,rules)
+                        if(opening){
+                            val result=when{
+                                !tx.paperEnabled()->VirtualEntryResult.DISABLED
+                                book==null->VirtualEntryResult.NO_RULES_OR_BOOK
+                                f.stored.route==OutcomeMode.SHADOW&&tx is VirtualEvidenceTransaction->VirtualEvidence.openShadow(tx,f,book,now,paper,rules)
+                                f.stored.route==OutcomeMode.SHADOW->VirtualEntryResult.FILTER_SHADOW
+                                else->paper.openFromBook(tx,f,book,now,rules)
+                            }
+                            saveVirtualEntry(f.candidate.id,result)
                         }
                     }else paper.transition(tx,f,opening)
                 }

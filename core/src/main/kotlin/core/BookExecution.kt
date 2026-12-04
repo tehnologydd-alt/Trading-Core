@@ -4,6 +4,11 @@ import kotlin.math.abs
 
 /** Local execution model. A displayed top-20 snapshot is not a reservation or actual fill.
  * Limit targets use conservative prices; market exits use visible depth VWAP. */
+enum class VirtualEntryResult {
+    OPENED, SHADOW_OPENED, DISABLED, FILTER_SHADOW, NO_FRESH_BOOK, NO_RULES_OR_BOOK, INVALID_FORECAST,
+    ALREADY_OPEN, BOOK_AFTER_TRADE_OR_OLD, NO_LEVEL, IOC_PRICE, UNCERTAIN_POSITION, ASSET_BUSY,
+    POSITION_LIMIT, DAILY_LOSS, INSUFFICIENT_BALANCE, EXCHANGE_MINIMUM, INVALID_QUANTITY, SHADOW_LIMIT
+}
 object BookExecution {
     const val PREFIX="book:"
     fun usesBook(id:String)=id.startsWith(PREFIX)
@@ -27,30 +32,37 @@ object BookExecution {
     }
     fun exitQuote(p:PaperPosition,book:BookSnapshot):Double?=
         sweep(if(p.side==Side.LONG)book.bids else book.asks,p.remaining,buy=p.side==Side.SHORT)?.average
-    fun open(tx:PaperTransaction,f:TrackedForecast,book:BookSnapshot,now:Long,fee:Double,defaultNotional:Double,rules:VirtualSymbolRules?=null){
+    fun open(tx:PaperTransaction,f:TrackedForecast,book:BookSnapshot,now:Long,fee:Double,defaultNotional:Double,rules:VirtualSymbolRules?=null):VirtualEntryResult{
         val c=f.candidate
-        if(!fresh(book,now)||f.status!=ForecastStatus.ACTIVE||f.stored.route!=OutcomeMode.WORKING||!tx.paperEnabled()||tx.paperPosition(c.id)!=null)return
-        val time=f.enteredAt?:return
-        if(book.time>time||time-book.time>1000)return
+        if(!fresh(book,now))return VirtualEntryResult.NO_FRESH_BOOK
+        if(f.status!=ForecastStatus.ACTIVE||f.stored.route!=OutcomeMode.WORKING)return VirtualEntryResult.INVALID_FORECAST
+        if(!tx.paperEnabled())return VirtualEntryResult.DISABLED
+        if(tx.paperPosition(c.id)!=null)return VirtualEntryResult.ALREADY_OPEN
+        val time=f.enteredAt?:return VirtualEntryResult.INVALID_FORECAST
+        if(book.time>time||time-book.time>1000)return VirtualEntryResult.BOOK_AFTER_TRADE_OR_OLD
         val long=c.key.side==Side.LONG
-        val level=(if(long)book.asks else book.bids).firstOrNull()?:return
+        val level=(if(long)book.asks else book.bids).firstOrNull()?:return VirtualEntryResult.NO_LEVEL
         val entry=level.price
         // IOC limit: no purchase above or sale below the forecast entry.
-        if(if(long)entry>c.referencePrice||entry<=c.invalidation else entry<c.referencePrice||entry>=c.invalidation)return
+        if(if(long)entry>c.referencePrice||entry<=c.invalidation else entry<c.referencePrice||entry>=c.invalidation)return VirtualEntryResult.IOC_PRICE
         val account=tx.paperAccount()
-        if(account.uncertain>0||tx.paperAssetBusy(c.key.asset))return
+        if(account.uncertain>0)return VirtualEntryResult.UNCERTAIN_POSITION
+        if(tx.paperAssetBusy(c.key.asset))return VirtualEntryResult.ASSET_BUSY
         val rt=tx as? RiskTransaction;val policy=rt?.riskPolicy()
         val leverage=policy?.leverage?:1
         val risk=abs(entry-c.invalidation)+fee*(entry+c.invalidation)
         val priorNet=rt?.closedNetSince(time/86_400_000*86_400_000)?:0.0
-        if(policy!=null&&(account.open>=policy.maxPositions||priorNet<=-policy.dailyLoss))return
+        if(policy!=null&&account.open>=policy.maxPositions)return VirtualEntryResult.POSITION_LIMIT
+        if(policy!=null&&priorNet<=-policy.dailyLoss)return VirtualEntryResult.DAILY_LOSS
         val wanted=if(policy==null)defaultNotional/entry else minOf(policy.maxNotional*leverage/entry,account.balance*policy.riskPercent/100/risk,account.available/(entry*(1.0/leverage+fee)))
         // Conservative partial IOC at the best level only; unfilled remainder is canceled.
         val capped=minOf(wanted,level.quantity)
-        val plan=if(rules!=null)rules.allocation(capped,entry,c.targets)?:return else null
+        val plan=if(rules!=null)rules.allocation(capped,entry,c.targets)?:return if(account.available<=0||account.balance<=0)VirtualEntryResult.INSUFFICIENT_BALANCE else VirtualEntryResult.EXCHANGE_MINIMUM else null
         val qty=plan?.sum()?:capped
-        if(!qty.isFinite()||qty<=0||account.available+1e-9<qty*entry*(1.0/leverage+fee))return
+        if(!qty.isFinite()||qty<=0)return VirtualEntryResult.INVALID_QUANTITY
+        if(account.available+1e-9<qty*entry*(1.0/leverage+fee))return VirtualEntryResult.INSUFFICIENT_BALANCE
         tx.savePaperPosition(PaperPosition(c.id,c.key.asset,c.key.side,time,entry,qty,fee,breakEven=true,leverage=leverage,targetPlan=plan))
+        return VirtualEntryResult.OPENED
     }
     fun trancheFilled(p:PaperPosition,i:Int):Double{
         val planned=p.targetQuantity(i)

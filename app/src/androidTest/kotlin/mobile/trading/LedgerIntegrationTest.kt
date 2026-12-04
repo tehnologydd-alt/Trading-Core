@@ -141,7 +141,7 @@ class LedgerIntegrationTest {
             assertFalse(ledger.pendingEvents().any{it.seq==first.seq})
             ledger.snapshotTo(copy)
             SQLiteDatabase.openDatabase(copy.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{db->
-                assertEquals(10,db.version)
+                assertEquals(11,db.version)
                 db.rawQuery("SELECT COUNT(*) FROM virtual_deposit",null).use{c->assertTrue(c.moveToFirst());assertEquals(1,c.getInt(0))}
             }
             ledger.close();ledger=SqlLedger(context,dbName)
@@ -188,6 +188,7 @@ class LedgerIntegrationTest {
                 val names=db.rawQuery("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'event_%'",null).use{c->buildList{while(c.moveToNext())add(c.getString(0))}}
                 names.forEach{db.execSQL("DROP TRIGGER "+it)}
                 db.execSQL("DROP TABLE monitor_event")
+                db.execSQL("DROP TABLE virtual_entry_audit")
                 db.execSQL("DROP TABLE virtual_target_plan")
                 db.execSQL("DROP TABLE virtual_funding_charge")
                 db.execSQL("DROP TABLE virtual_fill")
