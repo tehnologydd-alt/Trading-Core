@@ -56,5 +56,37 @@ fun main(){
     val rejected=LiveCycle.decide(initial.next,evidence.copy(stops=mapOf(sid to sl.copy(status="REJECTED"))))
     check(rejected.command?.kind==LiveCommandKind.EXIT)
     check(LiveCycle.decide(rejected.next,position).command?.kind==LiveCommandKind.LOOKUP_EXIT)
-    println("PASS: LIVE cycle reservation, partial IOC, stop before targets, replacement and confirmed closure")
+    val account="a".repeat(64)
+    var record=LiveCycleRecord(account,"MANUAL",0,base)
+    val storage=object:LiveCyclePersistence{
+        override fun get(account:String,signal:String)=record.takeIf{it.account==account&&it.state.plan.signal==signal}
+        override fun commit(previous:LiveCycleRecord,next:LiveCycleState):Boolean{
+            if(previous!=record)return false
+            record=previous.copy(revision=previous.revision+1,state=next)
+            return true
+        }
+    }
+    val calls=mutableListOf<LiveCommandKind>()
+    val transport=object:LiveCycleTransport{
+        override fun supports(command:LiveCommand)=true
+        override fun dispatch(r:LiveCycleRecord,command:LiveCommand){
+            check(r==record&&r.revision>0)
+            calls.add(command.kind)
+            if(command.kind==LiveCommandKind.ENTER)error("simulated network timeout after commit")
+        }
+    }
+    val driver=LiveCycleDriver(storage,transport)
+    val original=record
+    check(runCatching{driver.step(original,empty,true)}.isFailure)
+    check(record.state.phase==LiveCyclePhase.ENTRY_PENDING&&record.revision==1L)
+    check(driver.step(original,empty,true)==LiveDriverResult.CONFLICT)
+    check(LiveCycleDriver(storage,transport).step(record,empty,true)==LiveDriverResult.DISPATCHED)
+    check(calls==listOf(LiveCommandKind.ENTER,LiveCommandKind.LOOKUP_ENTRY))
+    val disabled=object:LiveCycleTransport{
+        override fun supports(command:LiveCommand)=false
+        override fun dispatch(record:LiveCycleRecord,command:LiveCommand)=error("unsupported")
+    }
+    val before=record
+    check(LiveCycleDriver(storage,disabled).step(record,empty,true)==LiveDriverResult.BLOCKED&&record==before)
+    println("PASS: LIVE cycle, durable CAS and restart after ambiguous send")
 }

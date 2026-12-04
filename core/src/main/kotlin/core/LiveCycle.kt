@@ -182,3 +182,35 @@ object LiveCycle{
         }
     }
 }
+
+/** Durable compare-and-set boundary. A revision can authorize at most one outbound command. */
+data class LiveCycleRecord(val account:String,val mode:String,val revision:Long,val state:LiveCycleState){
+    init{
+        require(account.matches(Regex("[a-f0-9]{64}"))&&mode in setOf("MANUAL","AUTO")&&revision>=0)
+        require(state.identity==LiveIntentIdentity.forSignal(account,state.plan.signal))
+    }
+}
+interface LiveCyclePersistence{
+    fun get(account:String,signal:String):LiveCycleRecord?
+    fun commit(previous:LiveCycleRecord,next:LiveCycleState):Boolean
+}
+interface LiveCycleTransport{
+    /** Return false if this command has no supported execution transport. */
+    fun supports(command:LiveCommand):Boolean
+    fun dispatch(record:LiveCycleRecord,command:LiveCommand)
+}
+enum class LiveDriverResult { IDLE, BLOCKED, CONFLICT, SAVED, DISPATCHED }
+class LiveCycleDriver(private val store:LiveCyclePersistence,private val transport:LiveCycleTransport){
+    fun step(record:LiveCycleRecord,evidence:LiveCycleEvidence,allowEntry:Boolean=false):LiveDriverResult{
+        val decision=LiveCycle.decide(record.state,evidence,allowEntry)
+        val command=decision.command
+        if(command!=null&&!transport.supports(command))return LiveDriverResult.BLOCKED
+        if(command==null&&decision.next==record.state)return LiveDriverResult.IDLE
+        // Even read-only commands acquire the next revision, to serialize concurrent callers.
+        if(!store.commit(record,decision.next))return LiveDriverResult.CONFLICT
+        if(command==null)return LiveDriverResult.SAVED
+        // Never catch and revert a committed pending state. On failure the next step reconciles.
+        transport.dispatch(record.copy(revision=record.revision+1,state=decision.next),command)
+        return LiveDriverResult.DISPATCHED
+    }
+}

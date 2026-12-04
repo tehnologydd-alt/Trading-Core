@@ -11,6 +11,35 @@ import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class LedgerIntegrationTest {
+    @Test fun liveCycleCompareAndSetSurvivesReopen(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val name="integration-live-cycle.db";val file=context.getDatabasePath(name)
+        SQLiteDatabase.deleteDatabase(file)
+        fun d(v:String)=v.toBigDecimal()
+        val rules=VirtualSymbolRules(d("0.1"),d("0.1"),d("100000"),d("0.1"),d("0.1"),d("100"),d("0.1"),d("0.1"),d("100"),d("5"))
+        val p=LiveOrderPlan("book:integration","BTCUSDT","BUY",d("100"),d("90"),listOf(d("1"),d("1"),d("1")),listOf(d("110"),d("120"),d("130")),1,d("0.0005"))
+        val account="a".repeat(64)
+        val state=LiveCycleState(p,LiveIntentIdentity.forSignal(account,p.signal),rules)
+        val original=LiveCycleRecord(account,"MANUAL",0,state)
+        try{
+            LiveCycleDb(context,name).use{db->
+                assertTrue(db.prepare(original,1000))
+                assertFalse(db.prepare(original,1001))
+                assertEquals(original,db.get(account,p.signal))
+                val pending=LiveCycle.decide(state,LiveCycleEvidence(1000,d("0"),true,openOwned=emptySet()),true).next
+                assertTrue(db.commit(original,pending))
+                assertFalse(db.commit(original,pending))
+            }
+            LiveCycleDb(context,name).use{db->
+                val current=checkNotNull(db.get(account,p.signal))
+                assertEquals(1L,current.revision)
+                assertEquals(LiveCyclePhase.ENTRY_PENDING,current.state.phase)
+                assertEquals(LiveCommandKind.LOOKUP_ENTRY,LiveCycle.decide(current.state,LiveCycleEvidence(2000,d("0"),true),true).command?.kind)
+                assertNull(db.get("b".repeat(64),p.signal))
+                assertFalse(db.commit(original,state))
+            }
+        }finally{SQLiteDatabase.deleteDatabase(file)}
+    }
     @Test fun virtualTargetPlanPersists(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val name="integration-target-plan.db";val file=context.getDatabasePath(name)

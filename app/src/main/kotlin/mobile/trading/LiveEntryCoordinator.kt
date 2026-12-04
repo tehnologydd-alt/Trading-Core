@@ -85,7 +85,10 @@ internal class LiveEntryCoordinator(private val runtime:TradingRuntime){
             check(LiveEntryControl.state.value.generation==selection.generation&&runtime.wantsMonitoring()&&LivePreparationStore(context).mode()==mode){"Режим изменён до проверки"}
             val result=LivePreflight(runtime).check(signal)
             check(result.intentId==LiveIntentIdentity.forSignal(account,signal)){"Ключ LIVE изменён"}
-            withContext(Dispatchers.IO){LiveEntryQueueDb(context).use{it.finish(account,signal,LiveQueueState.TEST_ACCEPTED,"Тест принят · ордер не создан")}}
+            withContext(Dispatchers.IO){
+                LiveCycleDb(context).use{it.prepare(LiveCycleRecord(account,mode,0,LiveCycleState(result.plan,result.intentId,result.rules)),result.checked)}
+                LiveEntryQueueDb(context).use{it.finish(account,signal,LiveQueueState.TEST_ACCEPTED,"Тест принят · цикл подготовлен, ордер не создан")}
+            }
             LiveEntryControl.note(selection.generation,"Тест принят · ордер не создан")
         }catch(e:CancellationException){throw e}catch(e:Exception){
             withContext(Dispatchers.IO){LiveEntryQueueDb(context).use{it.finish(account,signal,LiveQueueState.TEST_UNCONFIRMED,"Проверка не подтверждена")}}

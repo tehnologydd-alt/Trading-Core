@@ -30,6 +30,7 @@ import java.math.BigDecimal
         error?.let{Text(it,color=Amber)}
         Text("Проверка заявки доступна в карточке свежего рабочего прогноза LIVE. Не создаёт биржевой ордер.",style=MaterialTheme.typography.labelSmall)
         LiveEntryControlPanel(context)
+        LiveCycleStatusPanel(context)
         LiveValidationJournalPanel(context)
     }}
 }
