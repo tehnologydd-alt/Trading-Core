@@ -65,10 +65,13 @@ private fun reasonLabel(reason:String)=when(reason){
         }
     }
 }
-@Composable internal fun MarketDashboard(m:FeedStatus,runtime:TradingRuntime){
+@Composable internal fun MarketDashboard(m:FeedStatus,runtime:TradingRuntime,quoteClock:Long){
     val monitor=runtime.status.collectAsState().value
     val context=androidx.compose.ui.platform.LocalContext.current
-    val online=monitor.running&&m.flow!=null && m.price!=null
+    val sampleAge=m.sampledElapsedMs?.let{(quoteClock-it).coerceAtLeast(0)}
+    val tradePrice=m.price?.takeIf{monitor.running&&sampleAge!=null&&m.tradeAge!=null&&FeedWatchdog.tradeFresh(m.tradeAge+sampleAge)}
+    val quoteBook=m.executionBook?.takeIf{monitor.running&&sampleAge!=null&&m.depthAge!=null&&m.depthAge+sampleAge in 0L..1000L}
+    val online=monitor.running&&m.flow!=null&&tradePrice!=null
     Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
@@ -79,7 +82,8 @@ private fun reasonLabel(reason:String)=when(reason){
                 Text(monitor.detail,color=Amber,style=MaterialTheme.typography.bodySmall)
                 if(!monitor.busy)Button(onClick={context.monitorActivity()?.let{runtime.startIfIdle(it)}}){Text("Возобновить получение цен")}
             }
-            Text(if(monitor.running)m.price?.let{price(it)+" USDT"}?:"—" else "—",style=MaterialTheme.typography.headlineMedium)
+            Text(tradePrice?.let{price(it)+" USDT"}?:"—",style=MaterialTheme.typography.headlineMedium)
+            if(quoteBook!=null)Text("BID "+price(quoteBook.bids.first().price)+" · ASK "+price(quoteBook.asks.first().price),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
             if(m.candles.isNotEmpty()){
                 CandleChart(m.candles)
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("Закрытые свечи · ${m.candles.size}",style=MaterialTheme.typography.labelSmall);Text("M1",style=MaterialTheme.typography.labelSmall)}
@@ -90,8 +94,9 @@ private fun reasonLabel(reason:String)=when(reason){
             if(m.flow!=null){FlowMeter("Дисбаланс стакана",m.flow.imbalance);FlowMeter("Дельта сделок",m.flow.tradeDelta)}
             else Text(m.message,style=MaterialTheme.typography.bodySmall,color=Amber)
             Text("Сделки: ${m.tradeAge?.let{it.toString()+" мс"}?:"нет"} · стакан: ${m.depthAge?.let{it.toString()+" мс"}?:"нет"}",style=MaterialTheme.typography.labelSmall)
+            Text("Рыночный WS: ${m.marketEventAge?.let{it.toString()+" мс"}?:"нет"}",style=MaterialTheme.typography.labelSmall)
             Text("Переподключений: ${m.reconnects}",style=MaterialTheme.typography.labelSmall)
-            m.lastError?.let{Text("Последняя ошибка: $it",style=MaterialTheme.typography.labelSmall,color=Amber)}
+            m.lastError?.let{Text("Причина последнего переподключения: $it",style=MaterialTheme.typography.labelSmall,color=Amber)}
         }
     }
 }

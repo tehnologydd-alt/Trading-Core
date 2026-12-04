@@ -24,3 +24,14 @@ class TopBook(private val depth:Int=20){
         return s.bids.sumOf{it.price*it.quantity} to s.asks.sumOf{it.price*it.quantity}
     }
 }
+
+/** Data freshness is independent of transport liveness. A quiet aggTrade stream alone is not a gap. */
+object FeedWatchdog {
+    fun tradeFresh(age:Long?):Boolean=age!=null&&age in 0L..5000L
+    fun marketFresh(age:Long?):Boolean=age!=null&&age in -3000L..60_000L
+    fun reconnectReason(sessionAge:Long,depthAge:Long?,marketEventAge:Long?):String? {
+        if(sessionAge>45_000L&&(depthAge==null||depthAge !in 0L..15_000L))return "STALE_DEPTH"
+        if(sessionAge>60_000L&&!marketFresh(marketEventAge))return "STALE_MARKET"
+        return null
+    }
+}

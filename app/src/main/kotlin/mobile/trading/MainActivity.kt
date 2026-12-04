@@ -149,7 +149,7 @@ private enum class Screen(val title: String) {
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){ Text("Избранное · ${overviewFavorites.size}/3",style=MaterialTheme.typography.titleMedium); TextButton(onClick={selectAssets=true}){Text("Выбрать активы")} }
                     overviewFavorites.forEach { asset -> AssetTile(asset,overviewMarkets[asset],market.symbol==asset){ selected=asset } }
                     if(selectAssets) key(marketSource){AssetPicker(overviewFeed,onClose={selectAssets=false})}
-                    MarketDashboard(market,runtime)
+                    MarketDashboard(market,runtime,quoteClock)
                     if(marketSource=="LIVE")AccountDashboard(account?.first,account?.third)
                     val sourceSummary=if(marketSource=="DEMO")demoSummary else summary
                     SectionHeading("Прогнозы · "+marketSource,"Независимый журнал")
