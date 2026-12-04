@@ -1,0 +1,51 @@
+package core
+
+import java.math.BigDecimal
+import java.math.RoundingMode
+
+/** A checked proposal, not an execution. Prices and quantities are production exchange units. */
+data class LiveOrderPlan(val signal:String,val symbol:String,val side:String,val entry:BigDecimal,val stop:BigDecimal,
+    val quantities:List<BigDecimal>,val targets:List<BigDecimal>,val leverage:Int,val fee:BigDecimal){
+    val quantity get()=quantities.fold(BigDecimal.ZERO){a,b->a+b}
+    val notional get()=entry*quantity
+    val margin get()=notional.divide(BigDecimal(leverage),12,RoundingMode.CEILING)
+    val risk get()=DemoAutoMath.reservedRisk(entry,stop,quantity,fee)
+}
+object LiveOrderCheck{
+    // Explicitly only a validation endpoint, not an order placement route.
+    const val TEST_PATH="/fapi/v1/order/test"
+    const val HOST="https://fapi.binance.com"
+    fun plan(c:Candidate,policy:RiskPolicy,rules:VirtualSymbolRules,book:ExchangeTopQuote,last:BigDecimal,
+        balance:BigDecimal,available:BigDecimal,fee:BigDecimal,dailyNet:BigDecimal,exchangeCap:BigDecimal,actualLeverage:Int):LiveOrderPlan{
+        require(AccountEnvironment.forForecast(c.id)==AccountEnvironment.LIVE&&BookExecution.usesBook(c.id))
+        require(policy.leverage==actualLeverage){"Плечо на Binance отличается от настроек LIVE"}
+        require(balance.signum()>0&&available.signum()>0&&exchangeCap.signum()>0&&fee.signum()>=0&&fee<BigDecimal("0.01"))
+        val normalized=checkNotNull(rules.normalize(c)){"Уровни не соответствуют фильтрам Binance"}
+        val long=c.key.side==Side.LONG
+        val entry=BigDecimal.valueOf(normalized.referencePrice)
+        val stop=BigDecimal.valueOf(normalized.invalidation)
+        val targets=normalized.targets.map{BigDecimal.valueOf(it)}
+        val quote=if(long)book.ask else book.bid
+        val depth=if(long)book.askQty else book.bidQty
+        require(if(long)quote<=entry&&quote>stop else quote>=entry&&quote<stop){"Цена IOC вне допустимого диапазона"}
+        require(if(long)last>stop&&last<targets.first() else last<stop&&last>targets.first()){"Рынок уже за SL или TP1"}
+        val daily=DemoAutoMath.remainingDailyRisk(BigDecimal.valueOf(policy.dailyLoss),dailyNet)
+        require(daily.signum()>0){"Дневной лимит исчерпан"}
+        val budget=minOf(daily,balance*BigDecimal.valueOf(policy.riskPercent).movePointLeft(2))
+        val lev=BigDecimal(actualLeverage)
+        val cap=minOf(BigDecimal("1000"),BigDecimal.valueOf(policy.maxNotional)*lev,exchangeCap)
+        val unitRisk=(entry-stop).abs()+(entry+stop)*fee
+        val wanted=minOf(cap.divide(entry,18,RoundingMode.DOWN),budget.divide(unitRisk,18,RoundingMode.DOWN),
+            available.multiply(BigDecimal("0.95")).divide(entry*(BigDecimal.ONE.divide(lev,24,RoundingMode.CEILING)+fee),18,RoundingMode.DOWN),depth)
+        val q=checkNotNull(rules.allocation(wanted.toDouble(),entry.toDouble(),normalized.targets)){"Недостаточный объём для допустимого TP"}
+            .map{BigDecimal.valueOf(it).stripTrailingZeros()}
+        val result=LiveOrderPlan(c.id,c.key.asset,if(long)"BUY" else "SELL",entry,stop,q,targets.take(q.size),actualLeverage,fee)
+        require(result.quantity<=wanted&&result.notional<=cap&&result.risk<=budget){"Округление превысило лимит"}
+        return result
+    }
+    fun testQuery(p:LiveOrderPlan,time:Long,secret:ByteArray):String{
+        require(p.symbol.matches(Regex("[A-Z0-9]{1,20}USDT"))&&p.side in setOf("BUY","SELL")&&p.quantity.signum()>0&&p.entry.signum()>0&&time>0)
+        val q="symbol="+p.symbol+"&side="+p.side+"&positionSide=BOTH&type=LIMIT&timeInForce=IOC&quantity="+p.quantity.toPlainString()+"&price="+p.entry.toPlainString()+"&timestamp="+time+"&recvWindow=5000"
+        return q+"&signature="+DemoProtocol.hmac(secret,q)
+    }
+}

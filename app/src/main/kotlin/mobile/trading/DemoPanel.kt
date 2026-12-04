@@ -61,7 +61,7 @@ import core.AccountEnvironment
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             StatusPill(if(stale)"Данные устарели" else if(snapshot!=null)"Снимок получен" else if(busy)"Подключение" else if(configured)"Ключ сохранён" else "Не подключён",if(snapshot!=null&&!stale)Positive else Amber)
-            Text(if(live)"Используйте отдельный HMAC API-ключ реального счёта с разрешением чтения, без вывода средств и торговых разрешений. LIVE пока не выставляет ордера." else "Вводите только HMAC API-ключи тестового счёта Binance.")
+            Text(if(live)"Используйте отдельный HMAC API-ключ реального счёта. Для чтения достаточно read-only; проверка /order/test требует разрешения торговли Futures. LIVE не выставляет реальные ордера." else "Вводите только HMAC API-ключи тестового счёта Binance.")
             Text("Хранение на телефоне с Android Keystore. Ключи не включаются в архив Trading Core.")
             if(!configured){
                 OutlinedTextField(api,{api=it},label={Text("$mode API key")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth(),enabled=!busy)
@@ -95,6 +95,7 @@ import core.AccountEnvironment
             error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
         }
     }
+    if(live)LivePreparationPanel()
     if(!live && configured) {
         val automatic=DemoAutoPanel()
         val riskStore=remember{DemoRiskStore(context.applicationContext,{core.PaperManager(runtime.ledger).risk()})}

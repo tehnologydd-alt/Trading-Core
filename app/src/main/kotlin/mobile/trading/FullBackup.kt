@@ -50,6 +50,7 @@ internal object FullBackup {
         return JSONObject().put("liveFavorites",JSONArray(r.portfolio.favorites.value)).put("demoFavorites",JSONArray(r.demoPortfolio.favorites.value))
             .put("risk",JSONObject().put("margin",p.maxNotional).put("risk",p.riskPercent).put("daily",p.dailyLoss).put("positions",p.maxPositions).put("leverage",p.leverage))
             .put("cycles",JSONArray(store.states())).put("attempt",store.lastAttempt())
+            .put("liveMode",LivePreparationStore(c).mode()).put("liveRisk",LivePreparationStore(c).risk.read().let{v->JSONObject().put("margin",v.maxNotional).put("risk",v.riskPercent).put("daily",v.dailyLoss).put("positions",v.maxPositions).put("leverage",v.leverage)})
             .put("manual",DemoIntentJournal(c).read()?.let(::intentJson)?:JSONObject.NULL)
     }
     private fun cycles(j:JSONObject):List<JSONObject>{
@@ -63,6 +64,7 @@ internal object FullBackup {
     private fun verifySettings(j:JSONObject){
         assets(j.getJSONArray("liveFavorites"));assets(j.getJSONArray("demoFavorites"))
         policy(j.getJSONObject("risk"));cycles(j);require(j.getLong("attempt")>=0)
+        j.optJSONObject("liveRisk")?.let{policy(it)};require(j.optString("liveMode","MANUAL") in setOf("MANUAL","AUTO"))
         j.optJSONObject("manual")?.let{val i=intent(it);require(DemoOrderProtocol.terminal(i.status)&&i.symbol.matches(Regex("[A-Z0-9]{1,20}USDT"))&&i.account.matches(Regex("[a-f0-9]{64}")))}
     }
     private fun checkDb(f:File,version:Int){
@@ -118,6 +120,8 @@ internal object FullBackup {
         DemoExecutionArchive(c).use{replaceRows(it,File(dir,dbNames[2]),listOf("cycles","settlements"))}
         DemoHistoryDb(c).use{replaceRows(it,File(dir,dbNames[3]),listOf("fills","funding"))}
         DemoRiskStore(c,{PaperManager(r.ledger).risk()}).save(policy(j.getJSONObject("risk")))
+        j.optJSONObject("liveRisk")?.let{LivePreparationStore(c).risk.save(policy(it))}
+        LivePreparationStore(c).saveMode("MANUAL")
         DemoAutoStore(c).restoreCompleted(cycles(j),j.getLong("attempt"))
         DemoIntentJournal(c).restoreTerminal(j.optJSONObject("manual")?.let(::intent))
         r.setWanted(false)

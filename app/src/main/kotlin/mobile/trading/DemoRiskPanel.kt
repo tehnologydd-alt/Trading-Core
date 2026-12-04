@@ -14,7 +14,7 @@ import java.math.BigDecimal
 
 private fun exactRiskValue(value:Double)=BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()
 
-@Composable internal fun DemoRiskPanel(store:DemoRiskStore){
+@Composable internal fun DemoRiskPanel(store:DemoRiskStore,mode:String="DEMO"){
     var loaded by remember(store){mutableStateOf<RiskPolicy?>(null)}
     var margin by remember(store){mutableStateOf("")}
     var leverage by remember(store){mutableIntStateOf(1)}
@@ -38,7 +38,7 @@ private fun exactRiskValue(value:Double)=BigDecimal.valueOf(value).stripTrailing
     val draft=if(m!=null&&rp!=null&&dl!=null)runCatching{RiskPolicy(m,rp,dl,positions,be,leverage)}.getOrNull()else null
     Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-            Text("Настройки сделок DEMO",style=MaterialTheme.typography.titleLarge)
+            Text("Настройки сделок "+mode,style=MaterialTheme.typography.titleLarge)
             if(loaded==null){
                 Text(error?:"Загрузка параметров",color=if(error!=null)Amber else MaterialTheme.colorScheme.onSurfaceVariant)
                 return@Column
@@ -53,7 +53,7 @@ private fun exactRiskValue(value:Double)=BigDecimal.valueOf(value).stripTrailing
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("1×");Text("20×")}
             if(m!=null&&m in 1.0..1000000.0){
                 MetricTile("Предельный номинал, USDT",exactRiskValue(minOf(1000.0,m*leverage)),Modifier.fillMaxWidth())
-                if(m*leverage>1000.0)Text("Сработает действующий предел DEMO: 1000 USDT номинала.",color=Amber,style=MaterialTheme.typography.bodySmall)
+                if(m*leverage>1000.0)Text("Предельный номинал "+mode+": 1000 USDT.",color=Amber,style=MaterialTheme.typography.bodySmall)
             }
             OutlinedTextField(value=risk,onValueChange={risk=it},label={Text("Макс. риск на вход, % баланса")},singleLine=true,modifier=Modifier.fillMaxWidth(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),isError=rp==null||rp !in 0.1..10.0,enabled=!busy)
             OutlinedTextField(value=daily,onValueChange={daily=it},label={Text("Дневной лимит убытка, USDT")},singleLine=true,modifier=Modifier.fillMaxWidth(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),isError=dl==null||dl !in 1.0..1000000.0,enabled=!busy)
@@ -68,7 +68,7 @@ private fun exactRiskValue(value:Double)=BigDecimal.valueOf(value).stripTrailing
             }
             HorizontalDivider()
             Text("Правила исполнения",style=MaterialTheme.typography.titleMedium)
-            Text("Вход IOC · One-way · SL и TP из прогноза. При достаточном объёме три цели, иначе весь объём на TP3. При достижении TP1 — SL в безубыток; TP2 — SL на TP1. Не зависит от распределения ордеров.",style=MaterialTheme.typography.bodySmall)
+            Text(if(mode=="LIVE")"Проверка IOC · One-way · ближайшие допустимые TP1–TP3. Плечо на бирже не меняется. Реальное исполнение ещё заблокировано." else "Вход IOC · One-way · SL и TP из прогноза. При достаточном объёме три цели, иначе весь объём на TP3. При достижении TP1 — SL в безубыток; TP2 — SL на TP1. Не зависит от распределения ордеров.",style=MaterialTheme.typography.bodySmall)
             Text("Фактический размер может быть меньше разрешённой суммы из-за риска, свободной маржи и ограничений биржи. Новый профиль действует на новые автоматические входы; существующие ордера не меняются.",style=MaterialTheme.typography.bodySmall)
             error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -80,7 +80,7 @@ private fun exactRiskValue(value:Double)=BigDecimal.valueOf(value).stripTrailing
                     catch(e:CancellationException){throw e}catch(e:Exception){error=e.message?:"Не удалось сохранить настройки"}
                     finally{busy=false}
                 }
-            },enabled=!busy&&draft!=null&&draft!=loaded,modifier=Modifier.fillMaxWidth()){Text("Сохранить настройки DEMO")}
+            },enabled=!busy&&draft!=null&&draft!=loaded,modifier=Modifier.fillMaxWidth()){Text("Сохранить настройки "+mode)}
             if(draft==loaded)Text("Настройки сохранены",style=MaterialTheme.typography.labelSmall,color=Positive)
         }
     }
