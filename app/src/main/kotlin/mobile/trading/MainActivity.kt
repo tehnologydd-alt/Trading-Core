@@ -40,14 +40,13 @@ class MainActivity : ComponentActivity() {
     }
     override fun onResume() {
         super.onResume()
-        // A previous service may still be completing its cancellation when the UI resumes.
-        lifecycleScope.launch{
-            if(runtime.wantsMonitoring()){
-                if(!runtime.status.value.running&&runtime.status.value.busy){
-                    kotlinx.coroutines.delay(500)
-                }
-                if(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)&&runtime.wantsMonitoring())runtime.startIfIdle(this@MainActivity)
-            }
+        if(!runtime.wantsMonitoring())return
+        val s=runtime.status.value
+        if(!s.running&&!s.busy)runtime.startIfIdle(this)
+        else lifecycleScope.launch{
+            // Allow an old worker to finish stopping while the activity comes forward.
+            kotlinx.coroutines.delay(1000)
+            if(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)&&runtime.wantsMonitoring())runtime.startIfIdle(this@MainActivity)
         }
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); notificationTarget.value=intent.getStringExtra(MarketMonitorService.FORECAST_ID) }

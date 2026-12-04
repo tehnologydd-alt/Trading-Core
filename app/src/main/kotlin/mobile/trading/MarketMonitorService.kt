@@ -39,10 +39,8 @@ internal class TradingRuntime private constructor(val context:Context) {
     fun setStatus(status:MonitorStatus){mutable.value=status}
     fun lastStopReason()=prefs.getString("last_stop_reason",null)
     fun lastStopTime()=prefs.getLong("last_stop_time",0)
-    fun recordStop(detail:String){
-        prefs.edit().putString("last_stop_reason",detail.take(300)).putLong("last_stop_time",System.currentTimeMillis()).apply()
-        setStatus(MonitorStatus(detail=detail))
-    }
+    fun rememberStop(detail:String){prefs.edit().putString("last_stop_reason",detail.take(300)).putLong("last_stop_time",System.currentTimeMillis()).commit()}
+    fun recordStop(detail:String){rememberStop(detail);setStatus(MonitorStatus(detail=detail))}
     fun startIfIdle(activity:Activity){
         if(status.value.running||status.value.busy)return
         if(FullBackup.blocked(context)){setWanted(false);setStatus(MonitorStatus(detail="Сначала завершите откат в настройках"));return}
@@ -154,7 +152,8 @@ class MarketMonitorService:Service(){
     }
     override fun onTimeout(startId:Int,fgsType:Int){
         reason="Достигнут системный лимит фоновой работы Android. При открытии приложения наблюдение возобновится, если оно включено."
-        // Do not turn a system-imposed pause into an explicit user stop.
+        // Persist before Android terminates the service; do not erase the user preference.
+        runtime.rememberStop(reason)
         stopSelf()
     }
     override fun onDestroy(){

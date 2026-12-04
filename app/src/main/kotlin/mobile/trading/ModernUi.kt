@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -65,7 +66,7 @@ private fun reasonLabel(reason:String)=when(reason){
     }
 }
 @Composable internal fun MarketDashboard(m:FeedStatus,runtime:TradingRuntime){
-    val monitor by runtime.status.collectAsState()
+    val monitor=runtime.status.collectAsState().value
     val context=androidx.compose.ui.platform.LocalContext.current
     val online=monitor.running&&m.flow!=null && m.price!=null
     Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
