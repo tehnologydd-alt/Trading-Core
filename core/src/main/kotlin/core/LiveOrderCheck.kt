@@ -19,7 +19,8 @@ object LiveOrderCheck{
         balance:BigDecimal,available:BigDecimal,fee:BigDecimal,dailyNet:BigDecimal,exchangeCap:BigDecimal,actualLeverage:Int):LiveOrderPlan{
         require(AccountEnvironment.forForecast(c.id)==AccountEnvironment.LIVE&&BookExecution.usesBook(c.id))
         require(policy.leverage==actualLeverage){"Плечо на Binance отличается от настроек LIVE"}
-        require(balance.signum()>0&&available.signum()>0&&exchangeCap.signum()>0&&fee.signum()>=0&&fee<BigDecimal("0.01"))
+        require(balance.signum()>0&&available.signum()>0){"Недостаточно средств LIVE для проверки готовности реальной сделки. Для проверки API без средств используйте тест API."}
+        require(exchangeCap.signum()>0&&fee.signum()>=0&&fee<BigDecimal("0.01")){"Недопустимый лимит контракта или комиссия Binance"}
         val normalized=checkNotNull(rules.normalize(c)){"Уровни не соответствуют фильтрам Binance"}
         val long=c.key.side==Side.LONG
         val entry=BigDecimal.valueOf(normalized.referencePrice)

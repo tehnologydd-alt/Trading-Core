@@ -28,7 +28,8 @@ import java.math.BigDecimal
         OutlinedButton(onClick={showRisk=!showRisk}){Text(if(showRisk)"Скрыть настройки" else "Настройки сделок LIVE")}
         if(showRisk)DemoRiskPanel(store.risk,"LIVE")
         error?.let{Text(it,color=Amber)}
-        Text("Проверка заявки доступна в карточке свежего рабочего прогноза LIVE. Не создаёт биржевой ордер.",style=MaterialTheme.typography.labelSmall)
+        Text("Тест API не требует пополнения счёта и не создаёт биржевой ордер. Полная проверка готовности учитывает реальный баланс.",style=MaterialTheme.typography.labelSmall)
+        if(DemoVault(context,AccountEnvironment.LIVE).exists())LiveApiDiagnostic("BTCUSDT","BUY")
         LiveEntryControlPanel(context)
         LiveCycleStatusPanel(context)
         LiveValidationJournalPanel(context)
@@ -46,8 +47,9 @@ import java.math.BigDecimal
     if(!DemoVault(context,AccountEnvironment.LIVE).exists())return
     if(f.status!=ForecastStatus.ACTIVE||f.hits!=0||f.stored.route!=OutcomeMode.WORKING)return
     LiveManualEntryPanel(f)
-    OutlinedButton(onClick={confirm=true},enabled=!busy){Text("Проверить заявку LIVE · без сделки")}
-    if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("Проверить параметры на Binance?")},text={Text("Будет выполнена проверка реального счёта и тестовый запрос /order/test. Средства не используются, ордера не создаются и плечо не меняется.")},confirmButton={TextButton(onClick={
+    LiveApiDiagnostic(f.candidate.key.asset,if(f.candidate.key.side==Side.LONG)"BUY" else "SELL")
+    OutlinedButton(onClick={confirm=true},enabled=!busy){Text("Проверить готовность реальной сделки")}
+    if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("Проверить параметры на Binance?")},text={Text("Проверяется достаточность средств, риск, плечо, цена входа и тестовый запрос /order/test. Реальные ордера не создаются.")},confirmButton={TextButton(onClick={
         confirm=false;busy=true;result=null;error=null
         scope.launch{try{result=LivePreflight(runtime).check(f.candidate.id)}catch(e:CancellationException){throw e}catch(e:Exception){error=e.message?.take(180)?:"Проверка не завершена"}finally{busy=false}}
     }){Text("Проверить")}},dismissButton={TextButton(onClick={confirm=false}){Text("Отмена")}})
@@ -64,5 +66,33 @@ import java.math.BigDecimal
         Text("SL "+fmt(p.stop)+" · комиссия "+fmt(p.fee.movePointRight(2))+"% (оценка)")
         p.quantities.forEachIndexed{i,q->Text("TP"+(i+1)+" "+fmt(p.targets[i])+" · "+fmt(q))}
         Text("Тест не подтверждает фактическое исполнение или размещение SL.",style=MaterialTheme.typography.labelSmall)
+    }
+}
+
+@Composable private fun LiveApiDiagnostic(symbol:String,side:String){
+    val context=LocalContext.current.applicationContext
+    val runtime=remember{TradingRuntime.get(context)}
+    val scope=rememberCoroutineScope()
+    var busy by remember(symbol,side){mutableStateOf(false)}
+    var result by remember(symbol,side){mutableStateOf<LiveApiTestResult?>(null)}
+    var error by remember(symbol,side){mutableStateOf<String?>(null)}
+    OutlinedButton(enabled=!busy,onClick={
+        busy=true;result=null;error=null
+        scope.launch{
+            try{result=LivePreflight(runtime).testApi(symbol,side)}
+            catch(e:CancellationException){throw e}
+            catch(e:Exception){error=e.message?.take(350)?:"Не удалось проверить API"}
+            finally{busy=false}
+        }
+    }){Text("Тест API LIVE · без сделки")}
+    if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+    error?.let{Text(it,color=Amber,style=MaterialTheme.typography.bodySmall)}
+    result?.let{r->
+        Text("Чтение счёта и подпись: подтверждены",color=Positive,style=MaterialTheme.typography.bodySmall)
+        Text("Баланс USDT: "+(r.balance?.toPlainString()?:"нет данных")+" · доступно "+(r.available?.toPlainString()?:"нет данных"))
+        Text("canTrade: "+if(r.canTrade)"да" else "нет",style=MaterialTheme.typography.labelSmall)
+        Text(r.detail,color=if(r.accepted)Positive else Amber,style=MaterialTheme.typography.bodySmall)
+        Text(if(r.available?.signum()==0)"Средств для реальной сделки нет. Тест не пополняет счёт." else "Тест не доказывает готовность реальной сделки.",style=MaterialTheme.typography.labelSmall)
+        Text("Тест "+r.symbol+" · "+java.util.Date(r.time)+" · без создания ордера",style=MaterialTheme.typography.labelSmall)
     }
 }

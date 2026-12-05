@@ -21,6 +21,7 @@ internal class LivePreparationStore(context:Context){
 internal data class LiveCheckResult(val plan:LiveOrderPlan,val checked:Long,val dailyNet:BigDecimal,val balance:BigDecimal,val available:BigDecimal,val intentId:String,val rules:VirtualSymbolRules,val profile:RiskPolicy)
 
 /** Dedicated LIVE validator. Whitelist rejects every real order, cancellation and account mutation. */
+internal data class LiveApiTestResult(val symbol:String,val balance:BigDecimal?,val available:BigDecimal?,val canTrade:Boolean,val accepted:Boolean,val detail:String,val time:Long)
 internal class LivePreflight(private val runtime:TradingRuntime){
     private val http=OkHttpClient.Builder().callTimeout(12,TimeUnit.SECONDS).retryOnConnectionFailure(false)
         .followRedirects(false).followSslRedirects(false).build()
@@ -38,6 +39,62 @@ internal class LivePreflight(private val runtime:TradingRuntime){
         }
     }
     private fun rows(s:String):List<JSONObject>{val a=JSONArray(s);return List(a.length()){a.getJSONObject(it)}}
+    /** Diagnostic only. Never creates a LiveOrderPlan, cycle, reservation or execution permission.
+     * It uses exchange minimum LIMIT parameters, not hypothetical account funds.
+     */
+    suspend fun testApi(symbol:String,side:String="BUY"):LiveApiTestResult=withContext(Dispatchers.IO){
+        require(symbol.matches(Regex("[A-Z0-9]{1,20}USDT"))&&side in setOf("BUY","SELL")){"Некорректный символ или направление"}
+        val context=runtime.context
+        check(!FullBackup.blocked(context)){"Сначала завершите откат"}
+        val vault=DemoVault(context,AccountEnvironment.LIVE)
+        val (api,secret)=vault.read()
+        try{
+            fun server()=JSONObject(request("/fapi/v1/time")).getLong("serverTime")
+            fun signed(path:String,args:String=""):String{
+                val q=(if(args.isBlank())"" else args+"&")+"timestamp="+server()+"&recvWindow=5000"
+                return request(path,q+"&signature="+BinanceSigning.signature(secret,q),api)
+            }
+            val cfg=JSONObject(signed("/fapi/v1/accountConfig"))
+            val account=JSONObject(signed("/fapi/v3/account"))
+            val assets=account.getJSONArray("assets")
+            val usdt=(0 until assets.length()).map{assets.getJSONObject(it)}.firstOrNull{it.optString("asset")=="USDT"}
+            val balance=usdt?.optString("walletBalance")?.toBigDecimalOrNull()
+            val available=usdt?.optString("availableBalance")?.toBigDecimalOrNull()
+            val canTrade=cfg.getBoolean("canTrade")
+            val instruments=JSONObject(request("/fapi/v1/exchangeInfo")).getJSONArray("symbols")
+            val instrument=(0 until instruments.length()).map{instruments.getJSONObject(it)}.singleOrNull{it.optString("symbol")==symbol}
+                ?:error("Контракт не найден в Binance LIVE")
+            check(instrument.optString("status")=="TRADING"&&instrument.optString("contractType")=="PERPETUAL"&&instrument.optString("marginAsset")=="USDT"){"Контракт недоступен для теста"}
+            val filters=instrument.getJSONArray("filters")
+            val fs=(0 until filters.length()).map{filters.getJSONObject(it)}.associateBy{it.getString("filterType")}
+            fun d(type:String,key:String)=checkNotNull(fs[type]){"Нет фильтра "+type}.getString(key).toBigDecimal()
+            val quote=JSONObject(request("/fapi/v1/ticker/bookTicker","symbol="+symbol))
+            check(quote.getString("symbol")==symbol){"Котировка другого символа"}
+            val price=quote.getString(if(side=="BUY")"askPrice" else "bidPrice").toBigDecimal()
+            val tick=d("PRICE_FILTER","tickSize")
+            check(tick.signum()>0&&price.signum()>0&&price>=d("PRICE_FILTER","minPrice")&&price<=d("PRICE_FILTER","maxPrice")&&price.remainder(tick).signum()==0){"Цена не соответствует фильтру Binance"}
+            val step=d("LOT_SIZE","stepSize")
+            val min=d("LOT_SIZE","minQty")
+            val max=d("LOT_SIZE","maxQty")
+            val notional=d("MIN_NOTIONAL","notional")
+            check(step.signum()>0&&min.signum()>0&&max>=min&&notional.signum()>=0){"Некорректные фильтры объёма Binance"}
+            val qty=maxOf(min.divide(step,0,java.math.RoundingMode.CEILING),notional.divide(price*step,0,java.math.RoundingMode.CEILING))*step
+            check(qty.signum()>0&&qty<=max){"Минимальный тестовый объём недоступен"}
+            val current=vault.read()
+            try{check(current.first==api&&current.second.contentEquals(secret)){"Ключ LIVE изменён"}}finally{current.second.fill(0)}
+            val position=if(cfg.getBoolean("dualSidePosition"))if(side=="BUY")"LONG" else "SHORT" else "BOTH"
+            val q="symbol="+symbol+"&side="+side+"&positionSide="+position+"&type=LIMIT&timeInForce=IOC&quantity="+qty.toPlainString()+"&price="+price.toPlainString()+"&timestamp="+server()+"&recvWindow=5000"
+            // The sole POST allowed in this class is /fapi/v1/order/test.
+            val result=try{
+                val response=JSONObject(request(LiveOrderCheck.TEST_PATH,q+"&signature="+BinanceSigning.signature(secret,q),api,true))
+                check(response.length()==0||response.optInt("code",0)==200){"Неожиданный ответ тестового метода"}
+                true to "Binance приняла тестовую заявку. Ордер не создан."
+            }catch(e:CancellationException){throw e}catch(e:Exception){
+                false to (e.message?.take(350)?:"Тестовый метод не подтвердил заявку")
+            }
+            LiveApiTestResult(symbol,balance,available,canTrade,result.first,result.second,System.currentTimeMillis())
+        }finally{secret.fill(0)}
+    }
     suspend fun check(signal:String):LiveCheckResult=withContext(Dispatchers.IO){
         val context=runtime.context
         check(!FullBackup.blocked(context)){"Сначала завершите откат"}
