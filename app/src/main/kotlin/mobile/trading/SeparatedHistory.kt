@@ -108,7 +108,7 @@ private suspend fun liveIncome(context:Context)=withContext(Dispatchers.IO){
         val end=JSONObject(get("/fapi/v1/time")).getLong("serverTime")
         val start=end-86_400_000L
         val query="startTime="+start+"&endTime="+end+"&limit=1000&timestamp="+end+"&recvWindow=5000"
-        val raw=JSONArray(get("/fapi/v1/income",query+"&signature="+DemoProtocol.hmac(key,query)))
+        val raw=JSONArray(get("/fapi/v1/income",query+"&signature="+BinanceSigning.signature(key,query)))
         val relevant=setOf("REALIZED_PNL","COMMISSION","FUNDING_FEE","INSURANCE_CLEAR")
         val rows=(0 until raw.length()).map{raw.getJSONObject(it)}.filter{it.getString("incomeType") in relevant}.map{
             LiveIncome(it.getLong("time"),it.optString("symbol"),it.getString("incomeType"),it.getString("asset"),it.getString("income").toBigDecimal(),it.getString("tranId"))

@@ -88,7 +88,7 @@ internal class DemoHistoryClient(context:Context,private val environment:Account
             val from=server-24*60*60_000L
             fun signed(path:String,args:String):JSONArray{
                 val q=args+"&timestamp="+(server+android.os.SystemClock.elapsedRealtime()-anchor)+"&recvWindow=5000"
-                return JSONArray(get(path,q+"&signature="+DemoProtocol.hmac(key,q),api))
+                return JSONArray(get(path,q+"&signature="+BinanceSigning.signature(key,q),api))
             }
             var truncated=false
             val fills=mutableListOf<DemoFill>()
@@ -137,7 +137,7 @@ internal class DemoHistoryClient(context:Context,private val environment:Account
             val server=JSONObject(get("/fapi/v1/time")).getLong("serverTime");val anchor=android.os.SystemClock.elapsedRealtime()
             fun signed(path:String,args:String):String{
                 val q=args+"&timestamp="+(server+android.os.SystemClock.elapsedRealtime()-anchor)+"&recvWindow=5000"
-                return get(path,q+"&signature="+DemoProtocol.hmac(key,q),api)
+                return get(path,q+"&signature="+BinanceSigning.signature(key,q),api)
             }
             fun order(suffix:String):JSONObject? {
                 return try{JSONObject(signed("/fapi/v1/order","symbol="+symbol+"&origClientOrderId="+clientId(suffix))).also{

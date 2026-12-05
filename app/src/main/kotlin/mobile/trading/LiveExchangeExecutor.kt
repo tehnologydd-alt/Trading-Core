@@ -12,7 +12,7 @@ import java.math.BigDecimal
 import java.util.concurrent.TimeUnit
 
 /** LIVE-only adapter. No credentials or transport from DEMO are reused. */
-private class LiveExchangeError(val code:Int,val http:Int):IllegalStateException("LIVE HTTP "+http+" · Binance "+code)
+private class LiveExchangeError(val code:Int,val http:Int,path:String):IllegalStateException(BinanceSigning.error("LIVE",http,code,path))
 private class LiveExchangeApi(private val runtime:TradingRuntime,private val api:String,private val secret:ByteArray){
     private val http=OkHttpClient.Builder().callTimeout(8,TimeUnit.SECONDS).connectTimeout(5,TimeUnit.SECONDS)
         .retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false).build()
@@ -30,7 +30,7 @@ private class LiveExchangeApi(private val runtime:TradingRuntime,private val api
         when(method){"POST"->b.post(q.toRequestBody("application/x-www-form-urlencoded".toMediaType()));"DELETE"->b.delete();else->b.get()}
         return http.newCall(b.build()).execute().use{r->
             val body=checkNotNull(r.body).string()
-            if(!r.isSuccessful)throw LiveExchangeError(runCatching{JSONObject(body).optInt("code")}.getOrDefault(0),r.code)
+            if(!r.isSuccessful)throw LiveExchangeError(runCatching{JSONObject(body).optInt("code")}.getOrDefault(0),r.code,path)
             body
         }
     }
@@ -41,7 +41,7 @@ private class LiveExchangeApi(private val runtime:TradingRuntime,private val api
     }
     private fun signed(method:String,path:String,args:String=""):String{
         val q=(if(args.isBlank())"" else args+"&")+"timestamp="+now()+"&recvWindow=5000"
-        return raw(method,path,q+"&signature="+DemoProtocol.hmac(secret,q))
+        return raw(method,path,q+"&signature="+BinanceSigning.signature(secret,q))
     }
     private fun obj(path:String,args:String="")=JSONObject(signed("GET",path,args))
     private fun list(path:String,args:String=""):List<JSONObject>{val a=JSONArray(signed("GET",path,args));return List(a.length()){a.getJSONObject(it)}}

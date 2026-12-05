@@ -33,7 +33,7 @@ internal class LivePreflight(private val runtime:TradingRuntime){
         if(post)b.post(query.toRequestBody("application/x-www-form-urlencoded".toMediaType()))else b.get()
         return http.newCall(b.build()).execute().use{r->
             val raw=checkNotNull(r.body).string()
-            check(r.isSuccessful){"LIVE HTTP "+r.code+" · Binance "+runCatching{JSONObject(raw).optInt("code")}.getOrDefault(0)}
+            check(r.isSuccessful){BinanceSigning.error("LIVE",r.code,runCatching{JSONObject(raw).optInt("code")}.getOrDefault(0),path)}
             raw
         }
     }
@@ -47,7 +47,7 @@ internal class LivePreflight(private val runtime:TradingRuntime){
             fun server()=JSONObject(request("/fapi/v1/time")).getLong("serverTime")
             fun get(path:String,args:String=""):String{
                 val q=(if(args.isBlank())"" else args+"&")+"timestamp="+server()+"&recvWindow=5000"
-                return request(path,q+"&signature="+DemoProtocol.hmac(secret,q),api)
+                return request(path,q+"&signature="+BinanceSigning.signature(secret,q),api)
             }
             fun forecast():TrackedForecast{
                 val f=checkNotNull(runtime.ledger.trackingTransaction{tracked(signal)}){"Прогноз отсутствует"}
@@ -109,7 +109,7 @@ internal class LivePreflight(private val runtime:TradingRuntime){
                 try{
                     val elapsed=SystemClock.elapsedRealtime()-anchor
                     check(elapsed in 0..2000&&book.fresh(time+elapsed)){"Котировка устарела до теста"}
-                    val response=JSONObject(request(LiveOrderCheck.TEST_PATH,LiveOrderCheck.testQuery(plan,time+elapsed,secret,id),api,true))
+                    val response=JSONObject(request(LiveOrderCheck.TEST_PATH,LiveOrderCheck.testQuery(plan,time+elapsed,secret,id,BinanceSigning::signature),api,true))
                     check(response.length()==0||response.optInt("code",0)==200){"Неожиданный ответ тестового метода"}
                     val checked=System.currentTimeMillis()
                     journal.finish(attempt,LiveValidationStatus.TEST_ACCEPTED,checked,"Тест принят Binance; ордер не создан")

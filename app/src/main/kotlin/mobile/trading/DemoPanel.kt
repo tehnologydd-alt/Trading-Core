@@ -20,6 +20,8 @@ import core.AccountEnvironment
     var configured by remember{mutableStateOf(vault.exists())}
     var api by remember{mutableStateOf("")}
     var secret by remember{mutableStateOf("")}
+    var rsa by remember(environment){mutableStateOf(live&&vault.authentication()=="RSA")}
+    var publicPem by remember{mutableStateOf("")}
     var snapshot by remember{mutableStateOf<DemoSnapshot?>(null)}
     var error by remember{mutableStateOf<String?>(null)}
     var busy by remember{mutableStateOf(false)}
@@ -61,18 +63,45 @@ import core.AccountEnvironment
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             StatusPill(if(stale)"Данные устарели" else if(snapshot!=null)"Снимок получен" else if(busy)"Подключение" else if(configured)"Ключ сохранён" else "Не подключён",if(snapshot!=null&&!stale)Positive else Amber)
-            Text(if(live)"Используйте отдельный HMAC API-ключ реального счёта. Для чтения достаточно read-only; проверка /order/test требует разрешения торговли Futures. Для реального входа требуется отдельное подтверждение в приложении." else "Вводите только HMAC API-ключи тестового счёта Binance.")
+            Text(if(live)"Авторизация LIVE: HMAC или самостоятельно созданный RSA. Доступ к Futures должен быть разрешён в Binance. Реальные входы включаются отдельно." else "Вводите только HMAC API-ключи тестового счёта Binance.")
             Text("Хранение на телефоне с Android Keystore. Ключи не включаются в архив Trading Core.")
             if(!configured){
+                if(live){
+                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        FilterChip(selected=!rsa,onClick={rsa=false;secret=""},label={Text("HMAC")},enabled=!busy)
+                        FilterChip(selected=rsa,onClick={rsa=true;secret=""},label={Text("RSA")},enabled=!busy)
+                    }
+                    if(rsa){
+                        Text("RSA 2048 · закрытый ключ не экспортируется из Android Keystore.",style=MaterialTheme.typography.bodySmall)
+                        OutlinedButton(enabled=!busy,onClick={busy=true;error=null;scope.launch{
+                            try{publicPem=withContext(Dispatchers.IO){BinanceSigning.publicPem()}}
+                            catch(e:CancellationException){throw e}
+                            catch(e:Exception){error="RSA: "+e.javaClass.simpleName}
+                            finally{busy=false}
+                        }}){Text(if(publicPem.isBlank())"Создать / получить открытый RSA ключ" else "Показать открытый ключ")}
+                        if(publicPem.isNotBlank()){
+                            androidx.compose.foundation.text.selection.SelectionContainer{Text(publicPem,style=MaterialTheme.typography.bodySmall)}
+                            OutlinedButton(onClick={
+                                val clipboard=context.getSystemService(android.content.ClipboardManager::class.java)
+                                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("RSA public key",publicPem))
+                            }){Text("Копировать открытый ключ")}
+                            Text("Binance → API Management → Self-generated API key → вставьте открытый ключ. Полученный API key введите ниже.",style=MaterialTheme.typography.bodySmall)
+                        }
+                        Text("Для торговли без VPN проверьте в Binance Enable Futures и Unrestricted IP Access. Не включайте вывод средств.",style=MaterialTheme.typography.bodySmall)
+                    }
+                }
                 OutlinedTextField(api,{api=it},label={Text("$mode API key")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth(),enabled=!busy)
-                OutlinedTextField(secret,{secret=it},label={Text("$mode secret key")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth(),enabled=!busy)
-                Button(enabled=!busy&&api.isNotBlank()&&secret.isNotBlank(),onClick={
-                    val key=api.trim();val token=secret.trim();busy=true;error=null
+                if(!rsa)OutlinedTextField(secret,{secret=it},label={Text("$mode secret key")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth(),enabled=!busy)
+                Button(enabled=!busy&&api.isNotBlank()&&(if(rsa)publicPem.isNotBlank() else secret.isNotBlank()),onClick={
+                    val key=api.trim();val useRsa=live&&rsa;val token=if(useRsa)BinanceSigning.RSA_REFERENCE else secret.trim();busy=true;error=null
                     scope.launch{
                         val bytes=token.toByteArray(Charsets.UTF_8)
                         try{
                             val data=client.snapshot(key,bytes)
-                            withContext(Dispatchers.IO){vault.save(key,token)}
+                            withContext(Dispatchers.IO){
+                                if(live)check(!LiveEntryControl.inFlight.value&&!LiveCycleDb(context).use{it.hasActive()}){"Сначала завершите активный цикл LIVE"}
+                                if(useRsa)vault.saveRsa(key)else vault.save(key,token)
+                            }
                             snapshot=data;accountFingerprint=demoFingerprint(key);stale=false;api="";secret="";configured=true
                         }catch(e:CancellationException){throw e}
                         catch(e:Exception){error=if(e is IllegalStateException)e.message?:"Ошибка $mode" else "Ошибка $mode: "+e.javaClass.simpleName}
@@ -80,10 +109,11 @@ import core.AccountEnvironment
                     }
                 }){Text("Проверить и подключить")}
             }else{
+                Text("Тип ключа: "+vault.authentication(),style=MaterialTheme.typography.labelMedium)
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     Button(onClick={refreshRequest++},enabled=!busy){Text("Обновить")}
                     OutlinedButton(onClick={busy=true;scope.launch{
-                        try{withContext(Dispatchers.IO){synchronized(DemoExecutionLock){if(!live){val a=DemoAutoStore(context);check(!a.enabled()&&!a.active()){"Сначала завершите авто DEMO"}}else {LiveEntryControl.disarm();check(!LiveCycleDb(context).use{it.hasActive()}){"Сначала завершите управляемый цикл LIVE"}};vault.clear()}};configured=false;snapshot=null;error=null;stale=false}
+                        try{withContext(Dispatchers.IO){synchronized(DemoExecutionLock){if(!live){val a=DemoAutoStore(context);check(!a.enabled()&&!a.active()){"Сначала завершите авто DEMO"}}else {LiveEntryControl.disarm();check(!LiveEntryControl.inFlight.value&&!LiveCycleDb(context).use{it.hasActive()}){"Сначала завершите управляемый цикл LIVE"}};vault.clear()}};configured=false;snapshot=null;error=null;stale=false}
                         catch(e:CancellationException){throw e}
                         catch(e:Exception){error=e.message?:"Не удалось удалить ключ"}
                         finally{busy=false}

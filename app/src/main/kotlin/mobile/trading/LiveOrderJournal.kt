@@ -127,7 +127,7 @@ internal class LiveOrderObserver(private val runtime:TradingRuntime){
                 }
                 fun normal(symbol:String,id:String,algo:LiveAlgoObservation?=null){
                     val now=server+SystemClock.elapsedRealtime()-anchor
-                    val j=get(LiveOrderReconcile.lookup(symbol,id,now,secret),api)
+                    val j=get(LiveOrderReconcile.lookup(symbol,id,now,secret,BinanceSigning::signature),api)
                     val v=LiveOrderObservation(j.getString("symbol"),j.getString("orderId"),j.getString("clientOrderId"),j.getString("side"),j.getString("positionSide"),j.getString("type"),j.getBoolean("reduceOnly"),j.getString("origQty").toBigDecimal(),j.getString("executedQty").toBigDecimal(),j.getString("status"),j.getLong("updateTime"))
                     check(v.symbol==symbol&&v.orderId==id&&v.updated<=now+30_000L)
                     if(algo!=null)check(LiveAlgoReconcile.matchesChild(algo,v))
@@ -145,7 +145,7 @@ internal class LiveOrderObserver(private val runtime:TradingRuntime){
                 for((symbol,id,client) in algos){
                     try{
                         val now=server+SystemClock.elapsedRealtime()-anchor
-                        val j=get(LiveAlgoReconcile.lookup(client,now,secret),api)
+                        val j=get(LiveAlgoReconcile.lookup(client,now,secret,BinanceSigning::signature),api)
                         check(j.getString("algoType")=="CONDITIONAL")
                         val actual=j.optString("actualOrderId","").takeUnless{it.isBlank()||it=="0"||it=="null"}
                         val v=LiveAlgoObservation(j.getString("symbol"),j.getString("algoId"),j.getString("clientAlgoId"),j.getString("side"),j.getString("positionSide"),j.getString("orderType"),j.getBoolean("closePosition"),j.getBoolean("reduceOnly"),j.getString("triggerPrice").toBigDecimal(),j.getString("algoStatus"),actual,j.getLong("updateTime"))

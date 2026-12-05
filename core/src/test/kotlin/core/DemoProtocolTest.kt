@@ -37,5 +37,16 @@ fun main(){
     check(HistoryReadProtocol.url(AccountEnvironment.LIVE,"/fapi/v1/order","symbol=BTCUSDT&origClientOrderId=lv-"+"a".repeat(32)+"&signature=x",true).startsWith(AccountEnvironment.LIVE.host))
     check(HistoryReadProtocol.url(AccountEnvironment.LIVE,"/fapi/v1/algoOrder","clientAlgoId=lv-"+"a".repeat(28)+"-s0&signature=x",true).startsWith(AccountEnvironment.LIVE.host))
     check(HistoryReadProtocol.url(AccountEnvironment.DEMO,"/fapi/v1/order","x=1",true).startsWith(AccountEnvironment.DEMO.host))
-    println("PASS LIVE host isolation and read-only endpoint allowlist")
+    val pair=java.security.KeyPairGenerator.getInstance("RSA").apply{initialize(2048)}.generateKeyPair()
+    val payload="timestamp=123456789&recvWindow=5000"
+    val encoded=RsaRequestSignature.sign(pair.private,payload)
+    check(encoded.none{it=='+'||it=='/'||it=='='})
+    val signature=java.util.Base64.getDecoder().decode(java.net.URLDecoder.decode(encoded,"UTF-8"))
+    val verifier=java.security.Signature.getInstance("SHA256withRSA")
+    verifier.initVerify(pair.public);verifier.update(payload.toByteArray(Charsets.UTF_8));check(verifier.verify(signature))
+    val urlRsa=DemoProtocol.signedReadUrl(AccountEnvironment.LIVE,DemoProtocol.ACCOUNT,123456789,secret){_,q->RsaRequestSignature.sign(pair.private,q)}
+    check(urlRsa==AccountEnvironment.LIVE.host+DemoProtocol.ACCOUNT+"?"+payload+"&signature="+encoded)
+    val orderRsa=LiveOrderReconcile.lookup("BTCUSDT","123",123456789,secret){_,q->RsaRequestSignature.sign(pair.private,q)}
+    check(orderRsa.contains("&signature=")&&!orderRsa.substringAfter("&signature=").contains("+"))
+    println("PASS LIVE host isolation, RSA request signature and HMAC compatibility")
 }

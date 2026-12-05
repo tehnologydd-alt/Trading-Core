@@ -34,14 +34,23 @@ internal class DemoVault(context:Context,private val environment:AccountEnvironm
         }.generateKey()
     }
     fun exists()=prefs.contains("ciphertext")&&prefs.contains("iv")
+    fun authentication()=prefs.getString("authentication","HMAC")?:"HMAC"
     fun save(api:String,secret:String){
         require(api.length in 16..256 && secret.length in 16..256 && api.all{it.code in 33..126} && secret.all{it.code in 33..126}){"Некорректный формат HMAC-ключей"}
+        saveEncrypted(api,secret,"HMAC")
+    }
+    fun saveRsa(api:String){
+        require(environment==AccountEnvironment.LIVE&&api.length in 16..256&&api.all{it.code in 33..126})
+        check(BinanceSigning.hasRsa()){"Сначала создайте RSA ключ"}
+        saveEncrypted(api,BinanceSigning.RSA_REFERENCE,"RSA")
+    }
+    private fun saveEncrypted(api:String,secret:String,authentication:String){
         val cipher=Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE,key(true))
         val bytes=JSONObject().put("api",api).put("secret",secret).toString().toByteArray(Charsets.UTF_8)
         try{
             val encrypted=cipher.doFinal(bytes)
-            check(prefs.edit().putString("ciphertext",Base64.encodeToString(encrypted,Base64.NO_WRAP)).putString("iv",Base64.encodeToString(cipher.iv,Base64.NO_WRAP)).commit()){"Не удалось сохранить подключение"}
+            check(prefs.edit().putString("ciphertext",Base64.encodeToString(encrypted,Base64.NO_WRAP)).putString("iv",Base64.encodeToString(cipher.iv,Base64.NO_WRAP)).putString("authentication",authentication).commit()){"Не удалось сохранить подключение"}
         }finally{bytes.fill(0)}
     }
     fun read():Pair<String,ByteArray>{
@@ -51,7 +60,9 @@ internal class DemoVault(context:Context,private val environment:AccountEnvironm
         val raw=cipher.doFinal(Base64.decode(prefs.getString("ciphertext",null)!!,Base64.NO_WRAP))
         try{
             val j=JSONObject(raw.toString(Charsets.UTF_8))
-            return j.getString("api") to j.getString("secret").toByteArray(Charsets.UTF_8)
+            val secret=j.getString("secret")
+            check(secret!=BinanceSigning.RSA_REFERENCE||environment==AccountEnvironment.LIVE)
+            return j.getString("api") to secret.toByteArray(Charsets.UTF_8)
         }finally{raw.fill(0)}
     }
     fun clear(){check(prefs.edit().clear().commit());store().deleteEntry(alias)}
@@ -69,7 +80,7 @@ internal class DemoClient(private val environment:AccountEnvironment=AccountEnvi
                 val body=r.body?.string()?:error("Пустой ответ ${environment.name}")
                 if(!r.isSuccessful){
                     val code=runCatching{JSONObject(body).optInt("code",0)}.getOrDefault(0)
-                    error("${environment.name} HTTP ${r.code} · код Binance $code")
+                    error(BinanceSigning.error(environment.name,r.code,code,request.url.encodedPath))
                 }
                 body
             }
@@ -79,7 +90,7 @@ internal class DemoClient(private val environment:AccountEnvironment=AccountEnvi
     suspend fun snapshot(api:String,secret:ByteArray):DemoSnapshot=withContext(Dispatchers.IO){
         val server=JSONObject(get(environment.host+DemoProtocol.TIME)).getLong("serverTime")
         val started=android.os.SystemClock.elapsedRealtime()
-        fun signed(path:String)=get(DemoProtocol.signedReadUrl(environment,path,server+android.os.SystemClock.elapsedRealtime()-started,secret),api)
+        fun signed(path:String)=get(DemoProtocol.signedReadUrl(environment,path,server+android.os.SystemClock.elapsedRealtime()-started,secret,BinanceSigning::signature),api)
         val account=JSONObject(signed(DemoProtocol.ACCOUNT))
         val assets=account.getJSONArray("assets")
         val usdt=(0 until assets.length()).map{assets.getJSONObject(it)}.firstOrNull{it.getString("asset")=="USDT"}

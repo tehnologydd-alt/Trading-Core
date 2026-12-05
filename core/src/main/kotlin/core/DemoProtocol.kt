@@ -26,11 +26,11 @@ object DemoProtocol {
         return mac.doFinal(query.toByteArray(Charsets.UTF_8)).joinToString(""){ "%02x".format(it.toInt() and 255) }
     }
     fun signedUrl(path:String,time:Long,secret:ByteArray):String = signedReadUrl(AccountEnvironment.DEMO,path,time,secret)
-    fun signedReadUrl(environment:AccountEnvironment,path:String,time:Long,secret:ByteArray):String {
+    fun signedReadUrl(environment:AccountEnvironment,path:String,time:Long,secret:ByteArray,signer:(ByteArray,String)->String=::hmac):String {
         require(path in setOf(ACCOUNT,POSITIONS,ORDERS,ALGO_ORDERS,SYMBOL_CONFIG))
         require(time>0)
         val query="timestamp=$time&recvWindow=5000"
-        return "${environment.host}$path?$query&signature=${hmac(secret,query)}"
+        return "${environment.host}$path?$query&signature=${signer(secret,query)}"
     }
 }
 
@@ -47,5 +47,17 @@ object HistoryReadProtocol {
         require(if(authenticated)path in allowed&&query.isNotEmpty() else path=="/fapi/v1/time"&&query.isEmpty())
         require(query.none{it=='#'||it=='\n'||it=='\r'})
         return environment.host+path+if(query.isEmpty())"" else "?"+query
+    }
+}
+
+/** Binance RSA signature: SHA-256/PKCS#1 v1.5, standard Base64, then percent encode. */
+object RsaRequestSignature{
+    fun sign(key:java.security.PrivateKey,query:String):String{
+        require(key.algorithm=="RSA")
+        val signer=java.security.Signature.getInstance("SHA256withRSA")
+        signer.initSign(key)
+        signer.update(query.toByteArray(Charsets.UTF_8))
+        val raw=java.util.Base64.getEncoder().encodeToString(signer.sign())
+        return java.net.URLEncoder.encode(raw,"UTF-8")
     }
 }

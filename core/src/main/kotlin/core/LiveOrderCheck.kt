@@ -43,11 +43,11 @@ object LiveOrderCheck{
         require(result.quantity<=wanted&&result.notional<=cap&&result.risk<=budget){"Округление превысило лимит"}
         return result
     }
-    fun testQuery(p:LiveOrderPlan,time:Long,secret:ByteArray,clientId:String?=null):String{
+    fun testQuery(p:LiveOrderPlan,time:Long,secret:ByteArray,clientId:String?=null,signer:(ByteArray,String)->String=DemoProtocol::hmac):String{
         require(p.symbol.matches(Regex("[A-Z0-9]{1,20}USDT"))&&p.side in setOf("BUY","SELL")&&p.quantity.signum()>0&&p.entry.signum()>0&&time>0)
         require(clientId==null||LiveIntentIdentity.valid(clientId))
         val q="symbol="+p.symbol+"&side="+p.side+"&positionSide=BOTH&type=LIMIT&timeInForce=IOC&quantity="+p.quantity.toPlainString()+"&price="+p.entry.toPlainString()+(clientId?.let{"&newClientOrderId="+it}?:"")+"&timestamp="+time+"&recvWindow=5000"
-        return q+"&signature="+DemoProtocol.hmac(secret,q)
+        return q+"&signature="+signer(secret,q)
     }
 }
 

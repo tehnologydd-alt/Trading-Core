@@ -31,10 +31,10 @@ object LiveOrderReconcile {
         if(old.status=="PARTIALLY_FILLED"&&next.status=="NEW")return false
         return true
     }
-    fun lookup(symbol:String,id:String,time:Long,secret:ByteArray):String{
+    fun lookup(symbol:String,id:String,time:Long,secret:ByteArray,signer:(ByteArray,String)->String=DemoProtocol::hmac):String{
         require(symbol.matches(Regex("[A-Z0-9]{1,20}USDT"))&&id.matches(Regex("[1-9][0-9]*"))&&time>0)
         val q="symbol="+symbol+"&orderId="+id+"&timestamp="+time+"&recvWindow=5000"
-        return AccountEnvironment.LIVE.host+"/fapi/v1/order?"+q+"&signature="+DemoProtocol.hmac(secret,q)
+        return AccountEnvironment.LIVE.host+"/fapi/v1/order?"+q+"&signature="+signer(secret,q)
     }
 }
 
@@ -62,10 +62,10 @@ object LiveAlgoReconcile{
         return true
     }
     fun matchesChild(algo:LiveAlgoObservation,child:LiveOrderObservation)=algo.actualId==child.orderId&&algo.symbol==child.symbol&&algo.side==child.side&&algo.positionSide==child.positionSide
-    fun lookup(client:String,time:Long,secret:ByteArray):String{
+    fun lookup(client:String,time:Long,secret:ByteArray,signer:(ByteArray,String)->String=DemoProtocol::hmac):String{
         require(client.isNotBlank()&&client.length<=128&&client.none{it.isISOControl()}&&time>0)
         val encoded=java.net.URLEncoder.encode(client,"UTF-8")
         val q="clientAlgoId="+encoded+"&timestamp="+time+"&recvWindow=5000"
-        return AccountEnvironment.LIVE.host+"/fapi/v1/algoOrder?"+q+"&signature="+DemoProtocol.hmac(secret,q)
+        return AccountEnvironment.LIVE.host+"/fapi/v1/algoOrder?"+q+"&signature="+signer(secret,q)
     }
 }
