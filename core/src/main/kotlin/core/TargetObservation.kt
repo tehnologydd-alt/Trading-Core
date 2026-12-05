@@ -23,6 +23,25 @@ object TargetObservation {
         val eligible=bars.filter{it.closeTime-timeframeMs+1>=enteredAt&&it.closeTime<=until}
         return targets.indices.filter{i->eligible.any{b->if(side==Side.LONG)b.high>=targets[i] else b.low<=targets[i]}}.toSet()
     }
+    /** Closed OHLC can bound a tick result, but cannot order trades inside a boundary candle. */
+    data class CandleAudit(val confirmed:Set<Int>,val possible:Set<Int>,val missing:Int,val conflict:Boolean,val expectedLast:Long?)
+    fun audit(side:Side,targets:List<Double>,enteredAt:Long?,endedAt:Long?,hits:Int,bars:List<Candle>,now:Long,timeframeMs:Long=60_000L):CandleAudit{
+        if(enteredAt==null||enteredAt<0||timeframeMs<=0||hits !in 0..targets.size)
+            return CandleAudit(emptySet(),emptySet(),0,false,null)
+        val until=endedAt?:now
+        if(until<enteredAt)return CandleAudit(emptySet(),emptySet(),0,false,null)
+        val first=enteredAt-enteredAt%timeframeMs+timeframeMs-1
+        val last=until-until%timeframeMs+timeframeMs-1
+        val expected=((last-first)/timeframeMs+1)
+        val eligible=bars.filter{it.closeTime in first..last&&it.closeTime<now&&(it.closeTime-first)%timeframeMs==0L&&it.high.isFinite()&&it.low.isFinite()&&it.high>=it.low}.distinctBy{it.closeTime}
+        val possible=targets.indices.filter{i->eligible.any{b->if(side==Side.LONG)b.high>=targets[i] else b.low<=targets[i]}}.toSet()
+        val confirmed=observed(side,targets,enteredAt,eligible,until,timeframeMs)
+        val missing=(expected-eligible.size).coerceIn(0,Int.MAX_VALUE.toLong()).toInt()
+        // Only a fully covered interval can disprove a recorded touch. A boundary high/low
+        // alone cannot prove whether the touch happened before entry or after exit.
+        val conflict=endedAt!=null&&missing==0&&(0 until hits).any{it !in possible}
+        return CandleAudit(confirmed,possible,missing,conflict,last)
+    }
     /** Legacy one-order plan is TP3, not TP1. */
     fun planIndex(goal:Int,planSize:Int):Int? {
         require(goal in 0..2)

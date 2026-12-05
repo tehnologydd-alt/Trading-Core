@@ -142,7 +142,7 @@ private enum class Screen(val title: String) {
                     0 -> FilterPanel(filters)
                     1 -> RiskPanel(paper)
                     3 -> NotificationSettingsPanel()
-                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — отдельное реальное исполнение с явным включением."); InfoCard("Trading Core","Версия 0.18.22 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
+                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — отдельное реальное исполнение с явным включением."); InfoCard("Trading Core","Версия 0.18.23 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
                 }
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
@@ -248,16 +248,18 @@ internal fun price(value: Double): String = java.text.DecimalFormat("0.#####",ja
 private fun stamp(value: Long): String = java.text.SimpleDateFormat("dd.MM HH:mm:ss",java.util.Locale.getDefault()).format(java.util.Date(value))
 @Composable private fun ForecastCard(f: TrackedForecast,liveBars:List<Candle> = emptyList(),initiallyExpanded:Boolean=true,execution:ForecastExecution?=null,executionNow:Long=0) {
     val c=f.candidate
+    var candleAudit by remember(c.id){mutableStateOf<TargetObservation.CandleAudit?>(null)}
+    val conflict=candleAudit?.conflict==true
     val status=when(f.status) {
         ForecastStatus.WAITING -> "Ожидает входа"
-        ForecastStatus.ACTIVE -> "Вход прогноза подтверждён"
-        ForecastStatus.TARGETS -> "Все цели"
+        ForecastStatus.ACTIVE -> if(f.hits>0)"TP"+f.hits+" · прогноз активен" else "Вход прогноза подтверждён"
+        ForecastStatus.TARGETS -> if(conflict)"Цели · расхождение M1" else if(f.hits==3)"Все цели · по тикам" else "Несогласованный результат"
         ForecastStatus.STOP -> if(f.hits>0) "Частично / стоп" else "Стоп"
         ForecastStatus.EXPIRED -> "Истёк срок входа"
         ForecastStatus.CANCELLED -> "Отменён до входа"
         ForecastStatus.UNVERIFIED -> "Результат не подтверждён"
     }
-    val color=when { f.status==ForecastStatus.TARGETS -> Positive; f.status==ForecastStatus.STOP && f.hits>0 -> Amber; f.status==ForecastStatus.STOP -> Negative; !f.open -> MaterialTheme.colorScheme.onSurfaceVariant; else -> MaterialTheme.colorScheme.primary }
+    val color=when { conflict||(f.status==ForecastStatus.TARGETS&&f.hits!=3) -> Amber; f.status==ForecastStatus.TARGETS -> Positive; f.status==ForecastStatus.STOP && f.hits>0 -> Amber; f.status==ForecastStatus.STOP -> Negative; !f.open -> MaterialTheme.colorScheme.onSurfaceVariant; else -> MaterialTheme.colorScheme.primary }
     Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)) {
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
@@ -270,12 +272,13 @@ private fun stamp(value: Long): String = java.text.SimpleDateFormat("dd.MM HH:mm
             }
             ForecastExecutionPanel(execution,executionNow,f.candidate)
             LiveForecastCheck(f)
-            ForecastCandlePanel(f,liveBars,initiallyExpanded,execution)
+            ForecastCandlePanel(f,liveBars,initiallyExpanded,execution){candleAudit=it}
             if(execution?.demo!=null){
                 Text("Локальный прогноз: касаний "+f.hits+" из 3 · не биржевые исполнения",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }else{
-                Text("Цели локального прогноза · модель",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                TargetProgress(f.hits)
+                Text(if(conflict)"Сохранённые касания · расхождение M1, требуется сверка" else "Цели локального прогноза · по сделкам рынка",style=MaterialTheme.typography.labelSmall,color=if(conflict)Amber else MaterialTheme.colorScheme.onSurfaceVariant)
+                if(conflict)Text("По сохранённым данным: "+f.hits+" / 3. Свечи допускают: "+(candleAudit?.possible?.size?:0)+" / 3.",color=Amber,style=MaterialTheme.typography.bodySmall)
+                else TargetProgress(f.hits)
             }
             f.entry?.let { Text("Наблюдаемый вход: ${price(it)}",style=MaterialTheme.typography.bodySmall) }
             f.endedAt?.let { Text("Локальный прогноз завершён: ${stamp(it)}",style=MaterialTheme.typography.bodySmall) }

@@ -35,7 +35,7 @@ private object CandleHistory {
         }
     }
 }
-@Composable internal fun ForecastCandlePanel(f:TrackedForecast,liveBars:List<Candle>,initiallyExpanded:Boolean,execution:ForecastExecution?=null){
+@Composable internal fun ForecastCandlePanel(f:TrackedForecast,liveBars:List<Candle>,initiallyExpanded:Boolean,execution:ForecastExecution?=null,onAudit:(TargetObservation.CandleAudit?)->Unit={}){
     val c=f.candidate
     val demo=execution?.demo
     val demoActive=demo?.optString("phase")?.let{it!="DONE"}==true
@@ -43,27 +43,38 @@ private object CandleHistory {
     val showDemo=demo!=null&&!publicChart
     if(demo!=null){
         TextButton(onClick={publicChart=!publicChart}){Text(if(showDemo)"Показать исходный прогноз" else "Показать график Binance DEMO")}
-        if(showDemo){key(c.id,"demo"){DemoCandleView(f,checkNotNull(demo),demoActive,initiallyExpanded)};return}
+        if(showDemo){LaunchedEffect(c.id){onAudit(null)};key(c.id,"demo"){DemoCandleView(f,checkNotNull(demo),demoActive,initiallyExpanded)};return}
     }
-    val demoClosed=execution?.settlement?.takeIf{it.optString("status")=="VERIFIED"}?.optLong("closed")?.takeIf{it>0}
-    val visibleEnd=if(demoActive)null else demoClosed?:f.endedAt
+    // The original forecast chart must end at the model's own timestamp, not a DEMO execution.
+    val visibleEnd=f.endedAt
     var expanded by rememberSaveable(c.id){mutableStateOf(initiallyExpanded)}
     var retry by remember{mutableIntStateOf(0)}
     var history by remember(c.id){mutableStateOf<List<Candle>>(emptyList())}
     var error by remember(c.id){mutableStateOf<String?>(null)}
     var loading by remember(c.id){mutableStateOf(false)}
-    LaunchedEffect(c.id,expanded,retry,demoActive){
+    LaunchedEffect(c.id,expanded,retry,f.endedAt){
         if(!expanded)return@LaunchedEffect
+        var attempts=0
         do{
             loading=history.isEmpty();error=null
             try{history=CandleHistory.load(c,AccountEnvironment.forForecast(c.id)==AccountEnvironment.DEMO)}
             catch(e:CancellationException){throw e}
             catch(e:Exception){error=e.message?:"Не удалось загрузить свечи"}
             finally{loading=false}
-            if(demoActive)delay(60_000)
-        }while(demoActive&&currentCoroutineContext().isActive)
+            val end=f.endedAt
+            if(end==null){delay(30_000);continue}
+            val finalClose=end-end%60_000L+59_999L
+            if(history.any{it.closeTime==finalClose}||end-c.time>90*60_000L)break
+            if(++attempts>=4)break
+            delay((finalClose+1500L-System.currentTimeMillis()).coerceIn(3000L,65_000L))
+        }while(currentCoroutineContext().isActive)
     }
+    // REST history is authoritative when both sources contain the same closed candle.
     val bars=(history+liveBars).distinctBy{it.closeTime}.sortedBy{it.closeTime}
+    val audit=remember(c,f.enteredAt,f.endedAt,f.hits,bars){
+        if(f.enteredAt==null||bars.isEmpty())null else TargetObservation.audit(c.key.side,c.targets,f.enteredAt,f.endedAt,f.hits,bars,System.currentTimeMillis(),c.key.timeframeMs)
+    }
+    LaunchedEffect(audit){onAudit(audit)}
     val anchor=remember(c,bars){MarketCore().stopAnchor(c,bars)}
     val first=(minOf(c.time,anchor?:c.time)-8*60_000L)
     val last=(visibleEnd?: (c.time+90*60_000L)).coerceAtMost(c.time+90*60_000L)+2*60_000L
@@ -71,18 +82,23 @@ private object CandleHistory {
     TextButton(onClick={expanded=!expanded}){Text(if(expanded)"Скрыть свечной график" else "Открыть свечной график")}
     if(expanded){
         if(view.isNotEmpty()){
-            val trail=demo?.takeIf{demoActive&&it.optInt("trailStage",0)>0&&it.optString("slStatus")=="NEW"&&System.currentTimeMillis()-it.optLong("slCheckedAt",0) in 0..30_000}
-            val trailPrice=trail?.optString("activeStopPrice")?.toDoubleOrNull()?.takeIf{it.isFinite()&&it>0}
-            ForecastCandleCanvas(f,view,anchor,visibleEnd,demoActive,trailPrice,trail?.optLong("trailActivatedAt",0))
-            if(trailPrice!=null)Text("Действующий ступенчатый SL DEMO: "+price(trailPrice)+" USDT",color=Amber,style=MaterialTheme.typography.labelMedium)
+            ForecastCandleCanvas(f,view,anchor,visibleEnd,false,null,null)
             val format=java.text.SimpleDateFormat("dd.MM HH:mm",java.util.Locale.getDefault())
             Text("M1 · "+format.format(java.util.Date(view.first().closeTime))+" — "+format.format(java.util.Date(view.last().closeTime)),style=MaterialTheme.typography.labelSmall)
             Text(if(anchor!=null)"SL рассчитан от свечи "+format.format(java.util.Date(anchor)) else "Исходная свеча SL не подтверждена",style=MaterialTheme.typography.labelSmall,color=if(anchor==null)Amber else MaterialTheme.colorScheme.onSurfaceVariant)
             f.enteredAt?.let{Text("Свеча входа: "+format.format(java.util.Date(it)),style=MaterialTheme.typography.labelSmall)}
             Text("Источник прогноза: "+AccountEnvironment.forForecast(c.id).name+" · не подтверждение исполнений.",style=MaterialTheme.typography.labelSmall)
             if((visibleEnd==null&&System.currentTimeMillis()>last)||(visibleEnd!=null&&visibleEnd>last))Text("Показано начало прогноза (до 90 минут после сигнальной свечи).",style=MaterialTheme.typography.labelSmall)
-            val touches=TargetObservation.observed(c.key.side,c.targets,f.enteredAt,bars,visibleEnd?:System.currentTimeMillis(),c.key.timeframeMs)
-            Text("Касания целей рынка прогноза по закрытым M1: "+(if(touches.isEmpty())"не обнаружены в доступных свечах" else touches.sorted().joinToString{ "TP"+(it+1) })+". Не подтверждает исполнение DEMO.",style=MaterialTheme.typography.bodySmall)
+            fun labels(xs:Set<Int>)=if(xs.isEmpty())"нет" else xs.sorted().joinToString{"TP"+(it+1)}
+            Text("Сохранённый результат по сделкам рынка: "+labels((0 until f.hits).toSet())+". Это наблюдение, не исполнение ордера.",style=MaterialTheme.typography.bodySmall)
+            audit?.let{a->
+                Text("M1 внутри интервала: "+labels(a.confirmed),style=MaterialTheme.typography.labelMedium)
+                val boundary=a.possible-a.confirmed
+                if(boundary.isNotEmpty())Text("Касания в пограничных свечах: "+labels(boundary)+" · порядок внутри минуты по OHLC неизвестен.",style=MaterialTheme.typography.labelSmall)
+                if(a.missing>0)Text("Сверка неполная: отсутствует "+a.missing+" M1, включая незакрытую минуту при наличии.",color=Amber,style=MaterialTheme.typography.bodySmall)
+                else if(a.conflict)Text("РАСХОЖДЕНИЕ: сохранённые касания не подтверждаются диапазоном всех свечей M1. Результат требует сверки.",color=Negative,style=MaterialTheme.typography.bodySmall)
+                else if(f.endedAt!=null)Text("Диапазон закрытых M1 согласуется с сохранёнными касаниями. Это не подтверждение порядка сделок.",style=MaterialTheme.typography.labelSmall)
+            }
         }else if(!loading)Text("Свечи недоступны — только сохранённые уровни.",color=Amber,style=MaterialTheme.typography.bodySmall)
         if(loading)LinearProgressIndicator(Modifier.fillMaxWidth())
         error?.let{Text(it,color=Amber,style=MaterialTheme.typography.bodySmall);TextButton(onClick={retry++}){Text("Повторить")}}
