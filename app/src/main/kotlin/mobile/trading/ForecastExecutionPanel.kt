@@ -88,7 +88,7 @@ import org.json.JSONObject
             val sign=if(p.side==Side.LONG)1 else -1
             val net=p.realized+sign*(currentStop-p.entry)*p.remaining-currentStop*p.remaining*p.feeRate
             Text("VIRTUAL · итог при текущем SL ≈ "+java.math.BigDecimal.valueOf(net).setScale(6,java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()+" USDT · без будущего funding",color=if(net>=0)Positive else Negative,style=MaterialTheme.typography.bodySmall)
-            TradeEstimatePanel(p.side==Side.LONG,BigDecimal.valueOf(p.entry),BigDecimal.valueOf(candidate.invalidation),List(p.targetCount){BigDecimal.valueOf(p.targetQuantity(it))},candidate.targets.take(p.targetCount).map{BigDecimal.valueOf(it)},BigDecimal.valueOf(p.feeRate))
+
         }
     }
     val live=info?.live?.state
@@ -110,7 +110,7 @@ import org.json.JSONObject
             if(live.filled.signum()>0&&live.allocation.isEmpty())Text("Фактический план TP ещё не подтверждён",color=Amber)
             val q=if(live.allocation.isNotEmpty())live.allocation.map{it.qty}else live.plan.quantities
             val prices=if(live.allocation.isNotEmpty())live.allocation.map{it.price}else live.plan.targets
-            TradeEstimatePanel(live.plan.side=="BUY",live.average?:live.plan.entry,live.plan.stop,q,prices,live.plan.fee)
+
         }
         LiveProgressVisual(live,info?.liveTargets.orEmpty(),now,liveResult)
         if(live.phase!=LiveCyclePhase.DONE)Text("Последний SL "+(live.activePrice?.toPlainString()?:"не подтверждён")+" · ступень "+live.stage+" · "+live.message,style=MaterialTheme.typography.bodySmall)
@@ -144,7 +144,7 @@ import org.json.JSONObject
             val prices=(0 until plan.length()).mapNotNull{plan.optJSONObject(it)?.optString("p")?.toBigDecimalOrNull()}
             val levels=s.optJSONArray("targets")
             val labels=prices.map{px->val i=(0 until (levels?.length()?:0)).firstOrNull{k->levels?.optString(k)?.toBigDecimalOrNull()?.compareTo(px)==0};if(i==null)"Цель" else "TP"+(i+1)}
-            TradeEstimatePanel(s.optString("side")=="BUY",avg,stop,q,prices,fee,labels)
+
         }
     }
     if(settled&&net!=null)Text("Чистый результат DEMO: "+net.stripTrailingZeros().toPlainString()+" USDT",color=if(net.signum()>0)Positive else if(net.signum()<0)Negative else MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.titleMedium)

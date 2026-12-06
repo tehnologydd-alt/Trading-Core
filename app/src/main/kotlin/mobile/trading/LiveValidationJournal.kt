@@ -45,6 +45,20 @@ internal class LiveValidationJournal(context:Context):SQLiteOpenHelper(context.a
             }
         }
     }
+    fun acceptedPlans(account:String,ids:Set<String>):Map<String,LiveOrderPlan>{
+        require(account.matches(Regex("[a-f0-9]{64}"))&&ids.size<=501)
+        if(ids.isEmpty())return emptyMap()
+        return readableDatabase.rawQuery("SELECT signal,symbol,plan FROM validation WHERE account=? AND status='TEST_ACCEPTED' AND signal IN ("+ids.joinToString(","){"?"}+") ORDER BY seq DESC",arrayOf(account,*ids.toTypedArray())).use{c->buildMap{
+            while(c.moveToNext()){
+                val signal=c.getString(0)
+                if(!containsKey(signal))runCatching{
+                    val j=JSONObject(c.getString(2))
+                    fun decimals(key:String)=j.getJSONArray(key).let{a->List(a.length()){a.getString(it).toBigDecimal()}}
+                    put(signal,LiveOrderPlan(signal,c.getString(1),j.getString("side"),j.getString("entry").toBigDecimal(),j.getString("stop").toBigDecimal(),decimals("quantities"),decimals("targets"),j.getInt("leverage"),j.getString("fee").toBigDecimal()))
+                }
+            }
+        }}
+    }
     fun latest(account:String):List<LiveValidationRow>{
         require(account.matches(Regex("[a-f0-9]{64}")))
         return readableDatabase.rawQuery("SELECT client_id,symbol,mode,status,checked,detail FROM validation WHERE account=? ORDER BY seq DESC LIMIT 30",arrayOf(account)).use{c->buildList{

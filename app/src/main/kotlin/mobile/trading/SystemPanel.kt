@@ -8,6 +8,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -24,21 +26,25 @@ internal fun android.content.Context.monitorActivity():ComponentActivity?{
     }
     return c as? ComponentActivity
 }
-@Composable internal fun MonitorPanel(runtime:TradingRuntime){
+@Composable internal fun MonitorPanel(runtime:TradingRuntime,initiallyExpanded:Boolean=false){
     val s by runtime.status.collectAsState()
     val context=LocalContext.current
+    var expanded by rememberSaveable{mutableStateOf(initiallyExpanded)}
     CoreFrame(Modifier.fillMaxWidth()){
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+            Row(Modifier.fillMaxWidth().clickable{expanded=!expanded}.heightIn(min=44.dp),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
                 TradeGlyph("timeline")
                 Spacer(Modifier.width(7.dp))
                 Text("Фоновое наблюдение",style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
                 StatusPill(if(s.running)"Активно" else if(s.busy)"Запуск" else "Остановлено",if(s.running)Positive else Amber)
+                Text(if(expanded)"⌃" else "⌄",Modifier.padding(start=6.dp),color=CoreLightBlue,style=MaterialTheme.typography.titleMedium)
             }
+            if(expanded){
             Text(s.detail,style=MaterialTheme.typography.bodySmall)
-            if(s.running)runtime.lastStopReason()?.let{r->Text("Предыдущая остановка: "+r+" · "+java.util.Date(runtime.lastStopTime()),style=MaterialTheme.typography.labelSmall)}
+            if(s.running)runtime.lastStopReason()?.let{r->Text("Предыдущая остановка: "+r+" · "+java.text.SimpleDateFormat("dd.MM.yyyy HH:mm:ss",java.util.Locale.getDefault()).format(java.util.Date(runtime.lastStopTime())),style=MaterialTheme.typography.labelSmall)}
             if(s.running||s.busy) OutlinedButton(onClick={runtime.stop()},enabled=s.running){Text("Остановить")} else Button(onClick={context.monitorActivity()?.let{runtime.startIfIdle(it)}}){Text("Запустить")}
             Text("Остановка запрещает новые входы LIVE; активные циклы продолжают сопровождаться до завершения. Android 15+: dataSync — до 6 часов за 24 ч в фоне. При открытии приложения активные циклы восстанавливаются, авто LIVE остаётся выключенным после перезапуска.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }else if(!s.running)Text(s.detail,style=MaterialTheme.typography.labelSmall,color=Amber)
         }
     }
 }
@@ -74,7 +80,7 @@ internal fun android.content.Context.monitorActivity():ComponentActivity?{
             }
         }){Text("Восстановить")}},dismissButton={TextButton(onClick={restoreUri=null}){Text("Отмена")}})
     }
-    MonitorPanel(runtime)
+    MonitorPanel(runtime,initiallyExpanded=true)
     CoreDetails("Уведомления","Выбор отдельных уведомлений — в разделе «Настройки → Уведомления».")
     CoreFrame(Modifier.fillMaxWidth()){
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
