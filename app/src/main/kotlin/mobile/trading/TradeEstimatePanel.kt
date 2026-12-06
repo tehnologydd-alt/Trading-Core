@@ -33,6 +33,7 @@ import core.TradeEstimate
             "layers"->{for(y in listOf(.08f,.31f,.54f)){l(.12f,y+.17f,.50f,y);l(.50f,y,.88f,y+.17f);l(.88f,y+.17f,.50f,y+.34f);l(.50f,y+.34f,.12f,y+.17f)}}
             "calculator"->{rect(.23f,.10f,.54f,.80f);l(.30f,.31f,.70f,.31f);for(y in listOf(.48f,.65f,.79f)){l(.33f,y,.41f,y);l(.59f,y,.67f,y)}}
             "timeline"->{for(y in listOf(.22f,.50f,.78f)){drawCircle(ink,w*.045f,Offset(w*.18f,h*y));l(.34f,y,.87f,y)}}
+            "bell"->{l(.22f,.69f,.78f,.69f);l(.22f,.69f,.30f,.48f);l(.78f,.69f,.70f,.48f);l(.30f,.48f,.30f,.30f);l(.70f,.48f,.70f,.30f);l(.30f,.30f,.50f,.16f);l(.50f,.16f,.70f,.30f);l(.43f,.81f,.57f,.81f)}
             else->{drawCircle(ink,w*.39f,style=androidx.compose.ui.graphics.drawscope.Stroke(sw));drawCircle(ink,w*.23f,style=androidx.compose.ui.graphics.drawscope.Stroke(sw));drawCircle(ink,w*.07f)}
         }
     }

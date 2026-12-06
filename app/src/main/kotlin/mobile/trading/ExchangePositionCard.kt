@@ -86,7 +86,7 @@ private fun decimal(v:String?)=v?.toBigDecimalOrNull()
         }
         Text("ID "+o.id+" · "+o.status,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
+    CoreFrame(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                 Text(p.symbol,style=MaterialTheme.typography.titleLarge)

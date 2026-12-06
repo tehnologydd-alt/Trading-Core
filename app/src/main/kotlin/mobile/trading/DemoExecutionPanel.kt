@@ -34,7 +34,7 @@ import kotlinx.coroutines.*
             finally{busy=false}
         }
     }
-    Card(Modifier.fillMaxWidth()){
+    CoreFrame(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text("DEMO · тест исполнения",style=MaterialTheme.typography.titleMedium)
             Text("Лимитный GTC, One-way, ручное подтверждение. Номинал до 1000 USDT тестового счёта. Плечо и TP/SL не меняются автоматически.",style=MaterialTheme.typography.bodySmall)

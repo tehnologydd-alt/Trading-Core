@@ -28,7 +28,7 @@ import core.AccountEnvironment
         catch(e:Exception){error=e.message?:"Журнал "+environment.name+" недоступен"}
         finally{busy=false}
     }
-    Card(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+    CoreFrame(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         Text("Журнал исполнений "+environment.name,style=MaterialTheme.typography.titleMedium)
         if(environment==AccountEnvironment.DEMO)DemoVerifiedResults()
         else Text("Фактические исполнения счёта Binance, отдельный локальный журнал. Не подтверждение принадлежности к прогнозу.",style=MaterialTheme.typography.bodySmall)

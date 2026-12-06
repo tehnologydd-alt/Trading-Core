@@ -163,6 +163,49 @@ jobs:
           adb install -r "$(find apks/test -name '*.apk' -print -quit)"
           adb shell am instrument -w -r mobile.trading.core.test/androidx.test.runner.AndroidJUnitRunner | tee instrumentation.log
           grep -Eq 'OK \([0-9]+ tests?\)' instrumentation.log
+          # Capture real debug app screens on the same isolated emulator, without exchange credentials.
+          mkdir -p visual-check
+          adb shell am force-stop mobile.trading.core
+          adb shell pm grant mobile.trading.core android.permission.POST_NOTIFICATIONS || true
+          adb shell am start -W -n mobile.trading.core/mobile.trading.MainActivity
+          sleep 3
+          capture() {
+            adb exec-out screencap -p > "visual-check/$1.png"
+          }
+          tap_label() {
+            timeout 15 adb shell uiautomator dump /sdcard/trading-ui.xml >/dev/null || return 1
+            adb pull /sdcard/trading-ui.xml visual-check/layout.xml >/dev/null || return 1
+            local xy
+            xy=$(python3 -c 'import sys,xml.etree.ElementTree as E,re
+          root=E.parse("visual-check/layout.xml").getroot()
+          candidates=[n for n in root.iter("node") if n.get("text")==sys.argv[1] or n.get("content-desc")==sys.argv[1]]
+          if not candidates: sys.exit(1)
+          node=candidates[-1]
+          a,b,c,d=map(int,re.findall(r"\d+",node.get("bounds","")))
+          print((a+c)//2,(b+d)//2)' "$1") || return 1
+            adb shell input tap $xy
+            sleep 2
+          }
+          capture 01-overview
+          if tap_label 'Прогнозы'; then capture 02-forecasts; else echo 'Could not open forecasts' >> visual-check/status.txt; fi
+          if tap_label 'Торговля'; then
+            capture 03-trading
+            if tap_label 'LIVE'; then
+              capture 04-live-top
+              adb shell input swipe 250 700 250 300 400
+              sleep 1
+              capture 05-live-lower
+            else echo 'Could not open LIVE' >> visual-check/status.txt; fi
+          else echo 'Could not open trading' >> visual-check/status.txt; fi
+          if tap_label 'История'; then capture 06-history; else echo 'Could not open history' >> visual-check/status.txt; fi
+          if tap_label 'Настройки'; then capture 07-settings; else echo 'Could not open settings' >> visual-check/status.txt; fi
+          rm -f visual-check/layout.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-visual-check
+          path: visual-check/
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:

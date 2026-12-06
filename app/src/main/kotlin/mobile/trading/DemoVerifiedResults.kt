@@ -25,10 +25,12 @@ import java.math.BigDecimal
     val verified=results.filter{it.optString("status")=="VERIFIED"}
     val nets=verified.map{it.getString("net").toBigDecimal()}
     val net=nets.fold(BigDecimal.ZERO){a,b->a+b}
+    TradeVisualCard("Сверенные циклы DEMO"){
     Text("Сверенные циклы: "+verified.size+" · ожидают сверки: "+results.count{it.optString("status")=="PENDING"},style=MaterialTheme.typography.bodySmall)
     if(verified.isNotEmpty()){
         Text("Чистый P&L: "+net.stripTrailingZeros().toPlainString()+" USDT",color=if(net.signum()>=0)Positive else Negative,style=MaterialTheme.typography.titleMedium)
-        Text("Плюс: "+nets.count{it.signum()>0}+" · минус: "+nets.count{it.signum()<0}+" · ноль: "+nets.count{it.signum()==0},style=MaterialTheme.typography.bodySmall)
+        ResultDistribution(nets.count{it.signum()>0},nets.count{it.signum()<0},nets.count{it.signum()==0})
     }
     Text("Только полностью сверенные связанные циклы. Не весь счёт.",style=MaterialTheme.typography.labelSmall)
+    }
 }

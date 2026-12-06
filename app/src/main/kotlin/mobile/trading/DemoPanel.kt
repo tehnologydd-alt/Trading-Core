@@ -146,11 +146,11 @@ import core.LiveCycleRecord
 
     }
     if(!live && configured) {
-        val automatic=DemoAutoPanel()
         val riskStore=remember{DemoRiskStore(context.applicationContext,{core.PaperManager(runtime.ledger).risk()})}
-        var showRisk by remember{mutableStateOf(false)}
+        var showRisk by remember{mutableStateOf(true)}
         OutlinedButton(onClick={showRisk=!showRisk},modifier=Modifier.fillMaxWidth()){Text(if(showRisk)"Скрыть настройки сделок DEMO" else "Настройки сделок DEMO")}
         if(showRisk)DemoRiskPanel(riskStore,"DEMO",displayed,visualStale)
+        val automatic=DemoAutoPanel()
         val unknown=snapshot?.positions.orEmpty().any{p->snapshot?.let{observedOwner(p,it,cycles,accountFingerprint)}==null}
         if(!automatic&&!unknown)DemoExecutionPanel(favorites,onUpdated={refreshRequest++})
         val assets=(favorites+DemoAutoStore(context).states().map{it.optString("symbol")}+snapshot?.positions.orEmpty().map{it.symbol}+snapshot?.orders.orEmpty().map{it.symbol}).filter{it.matches(Regex("[A-Z0-9]{1,20}USDT"))}.distinct().take(10)

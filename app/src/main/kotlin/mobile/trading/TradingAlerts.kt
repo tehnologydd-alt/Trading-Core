@@ -162,7 +162,7 @@ internal object TradingAlerts{
     }
     OutlinedButton(onClick={context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,context.packageName))}){Text("Звук, вибрация и приоритет Android")}
     key(refresh){for(g in AlertGroup.entries){
-        Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+        CoreFrame(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
             val selected=g.types.count{TradingAlerts.enabled(context,g,it)}
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 Column(Modifier.weight(1f)){Text(g.label,style=MaterialTheme.typography.titleMedium);Text("Включено "+selected+" / "+g.types.size,style=MaterialTheme.typography.labelSmall)}

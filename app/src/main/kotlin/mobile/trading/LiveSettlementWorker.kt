@@ -54,13 +54,18 @@ internal class LiveSettlementWorker(private val context:Context){
     val verified=results.filter{it.optString("status")=="VERIFIED"}
     val nets=verified.map{it.getString("net").toBigDecimal()}
     val net=nets.fold(BigDecimal.ZERO){a,b->a+b}
-    Card{Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+    CoreFrame(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
         Text("LIVE · подтверждённые торговые циклы",style=MaterialTheme.typography.titleMedium)
         Text("Сверено "+verified.size+" · ожидают сверки "+results.count{it.optString("status")=="PENDING"},style=MaterialTheme.typography.bodySmall)
         if(verified.isNotEmpty()){
             Text("Чистый результат "+net.stripTrailingZeros().toPlainString()+" USDT",color=if(net.signum()>=0)Positive else Negative,style=MaterialTheme.typography.titleMedium)
-            Text("Прибыльных "+nets.count{it.signum()>0}+" · убыточных "+nets.count{it.signum()<0}+" · нулевых "+nets.count{it.signum()==0},style=MaterialTheme.typography.bodySmall)
-            Text("Win rate: "+java.lang.String.format(java.util.Locale.US,"%.1f",100.0*nets.count{it.signum()>0}/nets.size)+"%",style=MaterialTheme.typography.bodySmall)
+            val wins=nets.count{it.signum()>0};val losses=nets.count{it.signum()<0}
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                MetricTile("Win rate",java.lang.String.format(java.util.Locale.US,"%.1f",100.0*wins/nets.size)+"%",Modifier.weight(1f))
+                MetricTile("Сверено",verified.size.toString(),Modifier.weight(1f))
+            }
+            ResultDistribution(wins,losses,nets.size-wins-losses)
+            CumulativeNetChart(verified.sortedBy{it.optLong("closed")}.map{it.getString("net").toDouble()},"Сверенный накопленный P&L · LIVE")
         }
         Text("Только связанные полностью сверенные сделки, не весь счёт Binance.",style=MaterialTheme.typography.labelSmall)
         results.sortedByDescending{it.optLong("checked")}.take(10).forEach{r->

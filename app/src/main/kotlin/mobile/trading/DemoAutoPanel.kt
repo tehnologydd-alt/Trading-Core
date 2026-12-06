@@ -24,7 +24,7 @@ import kotlinx.coroutines.*
     val scope=rememberCoroutineScope()
     LaunchedEffect(Unit){while(true){enabled=store.enabled();active=store.active();status=store.status();cycles=store.states();delay(1000)}}
     fun change(v:Boolean){scope.launch{try{withContext(Dispatchers.IO){store.enable(v)};enabled=v;error=null}catch(e:CancellationException){throw e}catch(e:Exception){error=e.message?:"Ошибка настройки"}}}
-    Card(Modifier.fillMaxWidth()){
+    CoreFrame(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
                 Text("Авто DEMO",style=MaterialTheme.typography.titleMedium)

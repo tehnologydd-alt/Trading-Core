@@ -178,7 +178,7 @@ internal class LiveOrderObserver(private val runtime:TradingRuntime){
             delay(5000)
         }
     }
-    Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+    CoreFrame(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
         Text("LIVE · Сверка ордеров",style=MaterialTheme.typography.titleMedium)
         Text("Последнее подтверждение Binance. Не означает владение ордером или закрытие позиции.",style=MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick={expanded=!expanded}){Text(if(expanded)"Скрыть" else "Открыть сверку")}
