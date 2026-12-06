@@ -7,7 +7,30 @@ import kotlin.math.abs
 enum class VirtualEntryResult {
     OPENED, SHADOW_OPENED, DISABLED, FILTER_SHADOW, NO_FRESH_BOOK, NO_RULES_OR_BOOK, INVALID_FORECAST,
     ALREADY_OPEN, BOOK_AFTER_TRADE_OR_OLD, NO_LEVEL, IOC_PRICE, UNCERTAIN_POSITION, ASSET_BUSY,
-    POSITION_LIMIT, DAILY_LOSS, INSUFFICIENT_BALANCE, EXCHANGE_MINIMUM, INVALID_QUANTITY, SHADOW_LIMIT
+    POSITION_LIMIT, DAILY_LOSS, INSUFFICIENT_BALANCE, EXCHANGE_MINIMUM, INVALID_QUANTITY, SHADOW_LIMIT,
+    WAITING_RETRY, RETRY_EXPIRED, RETRY_CANCELLED
+}
+/** A bounded retry window after the observed model entry, never after TP1 or a stop. */
+object VirtualEntryWindow{
+    const val DURATION=30_000L
+    fun retryable(result:VirtualEntryResult)=result in setOf(
+        VirtualEntryResult.NO_FRESH_BOOK,VirtualEntryResult.NO_RULES_OR_BOOK,
+        VirtualEntryResult.BOOK_AFTER_TRADE_OR_OLD,VirtualEntryResult.NO_LEVEL,
+        VirtualEntryResult.IOC_PRICE,VirtualEntryResult.EXCHANGE_MINIMUM)
+    fun active(f:TrackedForecast,now:Long)=f.status==ForecastStatus.ACTIVE&&f.hits==0&&
+        f.enteredAt?.let{now-it in 0..DURATION}==true
+    fun inside(f:TrackedForecast,p:Double):Boolean{
+        val c=f.candidate
+        return p.isFinite()&&if(c.key.side==Side.LONG)p>c.invalidation&&p<c.targets.first()
+            else p<c.invalidation&&p>c.targets.first()
+    }
+    fun freshEvidence(f:TrackedForecast,book:BookSnapshot,now:Long,trade:MarketTrade?):Boolean{
+        val entered=f.enteredAt?:return false
+        return active(f,now)&&BookExecution.fresh(book,now)&&book.time>entered&&trade!=null&&
+            trade.time>=entered&&now-trade.time in 0..5000L&&kotlin.math.abs(book.time-trade.time)<=1000L&&
+            inside(f,trade.price)&&book.bids.firstOrNull()?.let{inside(f,it.price)}==true&&
+            book.asks.firstOrNull()?.let{inside(f,it.price)}==true
+    }
 }
 object BookExecution {
     const val PREFIX="book:"
@@ -32,14 +55,22 @@ object BookExecution {
     }
     fun exitQuote(p:PaperPosition,book:BookSnapshot):Double?=
         sweep(if(p.side==Side.LONG)book.bids else book.asks,p.remaining,buy=p.side==Side.SHORT)?.average
-    fun open(tx:PaperTransaction,f:TrackedForecast,book:BookSnapshot,now:Long,fee:Double,defaultNotional:Double,rules:VirtualSymbolRules?=null):VirtualEntryResult{
+    fun open(tx:PaperTransaction,f:TrackedForecast,book:BookSnapshot,now:Long,fee:Double,defaultNotional:Double,rules:VirtualSymbolRules?=null,retry:Boolean=false):VirtualEntryResult{
         val c=f.candidate
         if(!fresh(book,now))return VirtualEntryResult.NO_FRESH_BOOK
         if(f.status!=ForecastStatus.ACTIVE||f.stored.route!=OutcomeMode.WORKING)return VirtualEntryResult.INVALID_FORECAST
         if(!tx.paperEnabled())return VirtualEntryResult.DISABLED
         if(tx.paperPosition(c.id)!=null)return VirtualEntryResult.ALREADY_OPEN
-        val time=f.enteredAt?:return VirtualEntryResult.INVALID_FORECAST
-        if(book.time>time||time-book.time>1000)return VirtualEntryResult.BOOK_AFTER_TRADE_OR_OLD
+        val entered=f.enteredAt?:return VirtualEntryResult.INVALID_FORECAST
+        // Initial attempt uses the original synchronized snapshot. Retrying uses a new
+        // observed snapshot and its timestamp, never a simulated historical fill.
+        val time=if(retry){
+            if(!VirtualEntryWindow.active(f,now)||book.time<=entered||rules==null)return VirtualEntryResult.INVALID_FORECAST
+            book.time
+        }else{
+            if(book.time>entered||entered-book.time>1000)return VirtualEntryResult.BOOK_AFTER_TRADE_OR_OLD
+            entered
+        }
         val long=c.key.side==Side.LONG
         val level=(if(long)book.asks else book.bids).firstOrNull()?:return VirtualEntryResult.NO_LEVEL
         val entry=level.price

@@ -38,6 +38,7 @@ import org.json.JSONObject
     }
     val virtualText=when{
         info==null->"Загрузка"
+        p==null&&info.virtualEntry==VirtualEntryResult.WAITING_RETRY->"Ожидает входа · до 30 с"
         p==null&&info.virtualEntry==VirtualEntryResult.SHADOW_OPENED->"Теневой контроль"
         p==null->"Не открывалась"
         p.status==PaperStatus.OPEN->"Открыта · симуляция"
@@ -72,6 +73,9 @@ import org.json.JSONObject
             VirtualEntryResult.EXCHANGE_MINIMUM->"Объём не проходит фильтры Binance или недостаточна видимая ликвидность"
             VirtualEntryResult.INVALID_QUANTITY->"Недопустимый объём"
             VirtualEntryResult.SHADOW_LIMIT->"Достигнут лимит контрольных позиций"
+            VirtualEntryResult.WAITING_RETRY->"Ожидание свежего стакана и допустимой цены · повторная проверка до 30 с"
+            VirtualEntryResult.RETRY_EXPIRED->"Окно виртуального входа истекло · за 30 с подходящие условия не получены"
+            VirtualEntryResult.RETRY_CANCELLED->"Ожидание входа отменено · цель/стоп, разрыв данных или отключение счёта"
             null->"Причина не записана (старый прогноз или попытки входа ещё не было)"
         }
         Text("VIRTUAL · "+reason,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)

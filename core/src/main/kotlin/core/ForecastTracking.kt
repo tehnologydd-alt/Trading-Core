@@ -58,6 +58,15 @@ interface TrackingLedger : ForecastLedger {
 class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle: ForecastLifecycle = ForecastLifecycle(), filter: SignalFilter = SignalFilter(), private val paper: PaperEngine = PaperEngine(), private val simulatePaper:Boolean=true,private val applyFilter:Boolean=true) {
     private val coordinator=ForecastCoordinator(ledger,filter)
     private val active=linkedMapOf<String,TrackedForecast>()
+    private data class PendingEntry(val account:Long,val asset:String)
+    private val pending=linkedMapOf<String,PendingEntry>()
+    private fun tryEntry(tx:PaperTransaction,f:TrackedForecast,book:BookSnapshot?,now:Long,rules:VirtualSymbolRules?,retry:Boolean=false):VirtualEntryResult=when{
+        !tx.paperEnabled()->VirtualEntryResult.DISABLED
+        book==null||rules==null->VirtualEntryResult.NO_RULES_OR_BOOK
+        f.stored.route==OutcomeMode.SHADOW&&tx is VirtualEvidenceTransaction->VirtualEvidence.openShadow(tx,f,book,now,paper,rules,retry)
+        f.stored.route==OutcomeMode.SHADOW->VirtualEntryResult.FILTER_SHADOW
+        else->paper.openFromBook(tx,f,book,now,rules,retry)
+    }
     private var selectedAssets: Set<String>? = null
     @Synchronized fun configureAssets(next:Set<String>,persist:()->Unit = {}) {
         require(next.size in 1..3 && next.all { it.matches(Regex("[A-Z0-9]{1,20}USDT")) })
@@ -72,17 +81,21 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
         require(next.size in 1..3 && next.all{it.matches(Regex("[A-Z0-9]{1,20}USDT"))})
         persist()
         active.clear()
+        pending.clear()
         selectedAssets=next.toSet()
     }
     @Synchronized fun gap(now: Long,asset:String?=null) {
-        ledger.trackingTransaction { openTracked().filter { asset==null || it.candidate.key.asset==asset }.forEach { val next=lifecycle.gap(it,now); saveTracked(next); if(simulatePaper)(this as? PaperTransaction)?.let { tx -> paper.transition(tx,next) } } }
+        ledger.trackingTransaction { openTracked().filter { asset==null || it.candidate.key.asset==asset }.forEach { val next=lifecycle.gap(it,now); saveTracked(next); if(virtualEntry(it.candidate.id)==VirtualEntryResult.WAITING_RETRY)saveVirtualEntry(it.candidate.id,VirtualEntryResult.RETRY_CANCELLED); if(simulatePaper)(this as? PaperTransaction)?.let { tx -> paper.transition(tx,next) } } }
         if(simulatePaper)ledger.trackingTransaction{
             (this as? PaperTransaction)?.let{tx->tx.paperPositions(100).filter{BookExecution.usesBook(it.id)&&it.status==PaperStatus.OPEN&&(asset==null||it.asset==asset)}.forEach{p->tx.savePaperPosition(p.copy(status=PaperStatus.UNVERIFIED,endedAt=maxOf(now,p.openedAt),closeReason="GAP_RECOVERY"))}}
         }
         if(simulatePaper)ledger.trackingTransaction{
             (this as? VirtualEvidenceTransaction)?.let{tx->tx.shadowPositions().filter{it.status==PaperStatus.OPEN&&(asset==null||it.asset==asset)}.forEach{p->tx.saveShadowPosition(p.copy(status=PaperStatus.UNVERIFIED,endedAt=maxOf(now,p.openedAt),closeReason="GAP_RECOVERY"))}}
         }
-        if(asset==null) active.clear() else active.entries.removeAll { it.value.candidate.key.asset==asset }
+        if(asset==null){active.clear();pending.clear()} else{
+            active.entries.removeAll { it.value.candidate.key.asset==asset }
+            pending.entries.removeAll{it.value.asset==asset}
+        }
     }
     @Synchronized fun publish(c: Candidate, now: Long): TrackedForecast? {
         if(selectedAssets?.contains(c.key.asset)==false || active.values.any { it.candidate.key==c.key }) return null
@@ -107,6 +120,8 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
             }==true
         }
         if(changed.isEmpty() && protective.isEmpty()) return
+        val added=linkedMapOf<String,PendingEntry>()
+        val cancelled=mutableSetOf<String>()
         ledger.trackingTransaction {
             if(simulatePaper)(this as? PaperTransaction)?.let { tx -> protective.forEach { paper.onPrice(tx,it,t) } }
             changed.forEach { f ->
@@ -114,25 +129,40 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
                 if(simulatePaper)(this as? PaperTransaction)?.let { tx->
                     val opening=active[f.candidate.id]?.status==ForecastStatus.WAITING
                     if(BookExecution.usesBook(f.candidate.id)){
+                        val id=f.candidate.id
                         if(opening){
-                            val result=when{
-                                !tx.paperEnabled()->VirtualEntryResult.DISABLED
-                                book==null->VirtualEntryResult.NO_RULES_OR_BOOK
-                                f.stored.route==OutcomeMode.SHADOW&&tx is VirtualEvidenceTransaction->VirtualEvidence.openShadow(tx,f,book,now,paper,rules)
-                                f.stored.route==OutcomeMode.SHADOW->VirtualEntryResult.FILTER_SHADOW
-                                else->paper.openFromBook(tx,f,book,now,rules)
-                            }
-                            saveVirtualEntry(f.candidate.id,result)
+                            val result=tryEntry(tx,f,book,now,rules)
+                            if(VirtualEntryWindow.retryable(result)&&VirtualEntryWindow.active(f,now)){
+                                saveVirtualEntry(id,VirtualEntryResult.WAITING_RETRY)
+                                added[id]=PendingEntry(tx.paperAccount().sessionId,asset)
+                            }else saveVirtualEntry(id,result)
+                        }else if(id in pending&&!VirtualEntryWindow.active(f,now)){
+                            saveVirtualEntry(id,if(f.status==ForecastStatus.ACTIVE&&f.hits==0)VirtualEntryResult.RETRY_EXPIRED else VirtualEntryResult.RETRY_CANCELLED)
+                            cancelled.add(id)
                         }
                     }else paper.transition(tx,f,opening)
                 }
                 if(f.netR!=null) coordinator.settleIn(this,f.candidate.id,checkNotNull(f.endedAt),f.netR)
             }
         }
+        pending.putAll(added)
+        cancelled.forEach{pending.remove(it)}
         changed.forEach { if(it.open) active[it.candidate.id]=it else active.remove(it.candidate.id) }
     }
-    @Synchronized fun onBook(asset:String,book:BookSnapshot,now:Long){
-        if(!simulatePaper||!BookExecution.fresh(book,now))return
+    @Synchronized fun onEntryClock(asset:String,now:Long){
+        if(!simulatePaper)return
+        val expired=pending.filter{(id,p)->p.asset==asset&&active[id]?.let{!VirtualEntryWindow.active(it,now)}!=false}.keys
+        if(expired.isEmpty())return
+        ledger.trackingTransaction{
+            expired.forEach{id->saveVirtualEntry(id,if(active[id]?.let{it.status==ForecastStatus.ACTIVE&&it.hits==0}==true)VirtualEntryResult.RETRY_EXPIRED else VirtualEntryResult.RETRY_CANCELLED)}
+        }
+        expired.forEach{pending.remove(it)}
+    }
+    @Synchronized fun onBook(asset:String,book:BookSnapshot,now:Long,rules:VirtualSymbolRules?=null,latest:MarketTrade?=null){
+        if(!simulatePaper)return
+        onEntryClock(asset,now)
+        if(!BookExecution.fresh(book,now))return
+        val resolved=mutableSetOf<String>()
         ledger.trackingTransaction{
             val tx=this as? PaperTransaction?:return@trackingTransaction
             tx.paperPositions(100).filter{it.asset==asset&&BookExecution.usesBook(it.id)&&it.status!=PaperStatus.CLOSED}.forEach{p->
@@ -145,7 +175,24 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
                 val next=BookExecution.advance(p,c,book,now){fill->tx.appendVirtualFill(p.id,fill)}
                 if(next!=p)tx.saveShadowPosition(next)
             }
+            // Execute only new entries after existing positions have consumed this snapshot.
+            // One candidate may use the book for a working fill; no duplicate working fill on the same snapshot.
+            var workingFilled=false
+            for((id,p) in pending){
+                if(p.asset!=asset)continue
+                val f=active[id]?:continue
+                if(!tx.paperEnabled()||tx.paperAccount().sessionId!=p.account){
+                    saveVirtualEntry(id,VirtualEntryResult.RETRY_CANCELLED);resolved.add(id);continue
+                }
+                if(rules==null||!VirtualEntryWindow.freshEvidence(f,book,now,latest))continue
+                if(workingFilled&&f.stored.route==OutcomeMode.WORKING)continue
+                val result=tryEntry(tx,f,book,now,rules,retry=true)
+                if(VirtualEntryWindow.retryable(result))continue
+                saveVirtualEntry(id,result);resolved.add(id)
+                if(result==VirtualEntryResult.OPENED)workingFilled=true
+            }
         }
+        resolved.forEach{pending.remove(it)}
     }
     @Synchronized fun recoverPaper(asset:String,t:MarketTrade): Boolean = ledger.trackingTransaction { if(!simulatePaper)return@trackingTransaction true; val tx=this as? RiskTransaction ?: return@trackingTransaction true; paper.recover(tx,asset,t); tx.uncertainPositions(asset).none{!BookExecution.usesBook(it.id)} }
     fun list(workingOnly: Boolean=true,limit: Int=100): List<TrackedForecast> = ledger.trackingTransaction { listTracked(workingOnly,limit.coerceIn(1,500)) }

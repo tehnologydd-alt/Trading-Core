@@ -19,7 +19,7 @@ object VirtualEvidence {
         if(!risk.isFinite()||risk<=0||!p.realized.isFinite())return null
         return Outcome(p.id,time,p.realized/risk,stored.route)
     }
-    fun openShadow(tx:VirtualEvidenceTransaction,f:TrackedForecast,book:BookSnapshot,now:Long,paper:PaperEngine,rules:VirtualSymbolRules?=null):VirtualEntryResult{
+    fun openShadow(tx:VirtualEvidenceTransaction,f:TrackedForecast,book:BookSnapshot,now:Long,paper:PaperEngine,rules:VirtualSymbolRules?=null,retry:Boolean=false):VirtualEntryResult{
         if(f.stored.route!=OutcomeMode.SHADOW)return VirtualEntryResult.INVALID_FORECAST
         if(!tx.paperEnabled())return VirtualEntryResult.DISABLED
         if(tx.shadowPosition(f.candidate.id)!=null)return VirtualEntryResult.SHADOW_OPENED
@@ -37,7 +37,7 @@ object VirtualEvidence {
             override fun paperAssetBusy(asset:String)=false
             override fun closedNetSince(time:Long)=0.0
         }
-        val result=paper.openFromBook(isolated,f.copy(stored=f.stored.copy(route=OutcomeMode.WORKING)),book,now,rules)
+        val result=paper.openFromBook(isolated,f.copy(stored=f.stored.copy(route=OutcomeMode.WORKING)),book,now,rules,retry)
         return if(result==VirtualEntryResult.OPENED)VirtualEntryResult.SHADOW_OPENED else result
     }
 }

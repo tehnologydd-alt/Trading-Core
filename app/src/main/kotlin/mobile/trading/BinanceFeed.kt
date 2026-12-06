@@ -121,7 +121,13 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
                     val marketAge=lastMarketEvent.takeIf{it>0}?.let{now-it}
                     FeedWatchdog.reconnectReason(now-initializedAt,depthAge,marketAge)?.let{error(it)}
                     val snapshot=book.snapshot(now)
-                    if(environment==AccountEnvironment.LIVE&&snapshot!=null&&snapshot.id>lastBookId){tracker.onBook(symbol,snapshot,now);lastBookId=snapshot.id}
+                    if(environment==AccountEnvironment.LIVE){
+                        tracker.onEntryClock(symbol,now)
+                        if(snapshot!=null&&snapshot.id>lastBookId){
+                            tracker.onBook(symbol,snapshot,now,rules,if(pendingTrade==null)trades.latest() else null)
+                            lastBookId=snapshot.id
+                        }
+                    }
                     val b=book.totals(now); val t=trades.totals(now); val latest=trades.latest()
                     val tradeAge=latest?.let{now-it.time}
                     val tradeFresh=FeedWatchdog.tradeFresh(tradeAge)
