@@ -134,19 +134,20 @@ import core.LiveCycleRecord
             error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
         }
     }
-    if(live)LivePreparationPanel()
+    val displayed=if(configured&&accountFingerprint.isNotBlank()&&observed.account==accountFingerprint&&(observed.snapshot?.received?:0)>(snapshot?.received?:0))observed.snapshot else snapshot
+    val visualStale=stale||(displayed?.let{System.currentTimeMillis()-it.received !in 0..30_000}?:true)
+    if(live)LivePreparationPanel(displayed,visualStale,if(configured)accountFingerprint else "")
     if(!live && configured) {
         val automatic=DemoAutoPanel()
         val riskStore=remember{DemoRiskStore(context.applicationContext,{core.PaperManager(runtime.ledger).risk()})}
         var showRisk by remember{mutableStateOf(false)}
         OutlinedButton(onClick={showRisk=!showRisk},modifier=Modifier.fillMaxWidth()){Text(if(showRisk)"Скрыть настройки сделок DEMO" else "Настройки сделок DEMO")}
-        if(showRisk)DemoRiskPanel(riskStore)
+        if(showRisk)DemoRiskPanel(riskStore,"DEMO",displayed,visualStale)
         val unknown=snapshot?.positions.orEmpty().any{p->snapshot?.let{observedOwner(p,it,cycles,accountFingerprint)}==null}
         if(!automatic&&!unknown)DemoExecutionPanel(favorites,onUpdated={refreshRequest++})
         val assets=(favorites+DemoAutoStore(context).states().map{it.optString("symbol")}+snapshot?.positions.orEmpty().map{it.symbol}+snapshot?.orders.orEmpty().map{it.symbol}).filter{it.matches(Regex("[A-Z0-9]{1,20}USDT"))}.distinct().take(10)
         DemoJournalPanel(assets)
     }
-    val displayed=if(configured&&accountFingerprint.isNotBlank()&&observed.account==accountFingerprint&&(observed.snapshot?.received?:0)>(snapshot?.received?:0))observed.snapshot else snapshot
     val useServiceBook=monitor.running&&observed.account==accountFingerprint&&accountFingerprint.isNotBlank()
     val bookSymbols=if(configured&&autoRefresh&&!useServiceBook)displayed?.positions.orEmpty().map{it.symbol}.distinct().sorted().take(20).toSet()else emptySet()
     LaunchedEffect(environment,bookSymbols){screenBook.run(bookSymbols)}

@@ -10,11 +10,11 @@ import core.*
 import kotlinx.coroutines.*
 import java.math.BigDecimal
 
-@Composable internal fun LivePreparationPanel(){
+@Composable internal fun LivePreparationPanel(snapshot:DemoSnapshot?=null,stale:Boolean=false,account:String=""){
     val context=LocalContext.current.applicationContext
     val store=remember{LivePreparationStore(context)}
     var mode by remember{mutableStateOf(store.mode())}
-    var showRisk by remember{mutableStateOf(false)}
+    var showRisk by remember{mutableStateOf(true)}
     var error by remember{mutableStateOf<String?>(null)}
     Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
         Text("Настройки исполнения LIVE",style=MaterialTheme.typography.titleMedium)
@@ -26,14 +26,16 @@ import java.math.BigDecimal
         }
         Text("Сопровождение независимо от режима входа: биржевой SL, TP, контроль остатка.",style=MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick={showRisk=!showRisk}){Text(if(showRisk)"Скрыть настройки" else "Настройки сделок LIVE")}
-        if(showRisk)DemoRiskPanel(store.risk,"LIVE")
+
         error?.let{Text(it,color=Amber)}
         Text("Тест API не требует пополнения счёта и не создаёт биржевой ордер. Полная проверка готовности учитывает реальный баланс.",style=MaterialTheme.typography.labelSmall)
         if(DemoVault(context,AccountEnvironment.LIVE).exists())LiveApiDiagnostic("BTCUSDT","BUY")
-        LiveEntryControlPanel(context)
-        LiveCycleStatusPanel(context)
-        LiveValidationJournalPanel(context)
     }}
+    if(showRisk)DemoRiskPanel(store.risk,"LIVE",snapshot,stale)
+    LiveVisualCyclePanel(context,account)
+    LiveEntryControlPanel(context)
+    LiveCycleStatusPanel(context)
+    LiveValidationJournalPanel(context)
 }
 @Composable internal fun LiveForecastCheck(f:TrackedForecast){
     val context=LocalContext.current.applicationContext
@@ -61,8 +63,11 @@ import java.math.BigDecimal
         Text("Тестовая заявка принята · "+java.util.Date(r.checked),color=Positive,style=MaterialTheme.typography.titleSmall)
         Text("Снимок проверки, не активная сделка. "+p.side+" "+p.symbol+" · "+p.leverage+"×",style=MaterialTheme.typography.bodySmall)
         Text("Client ID: "+r.intentId,style=MaterialTheme.typography.labelSmall)
-        Text("Цена "+fmt(p.entry)+" · объём "+fmt(p.quantity)+" · маржа "+fmt(p.margin)+" USDT")
-        Text("Номинал "+fmt(p.notional)+" USDT · расчётный риск "+fmt(p.risk)+" USDT")
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            MetricTile("Маржа, USDT",fmt(p.margin),Modifier.weight(1f))
+            MetricTile("Номинал, USDT",fmt(p.notional),Modifier.weight(1f))
+        }
+        Text("Цена "+fmt(p.entry)+" · объём "+fmt(p.quantity)+" · риск "+fmt(p.risk)+" USDT")
         Text("SL "+fmt(p.stop)+" · комиссия "+fmt(p.fee.movePointRight(2))+"% (оценка)")
         TradeEstimatePanel(p.side=="BUY",p.entry,p.stop,p.quantities,p.targets,p.fee)
         Text("Тест не подтверждает фактическое исполнение или размещение SL.",style=MaterialTheme.typography.labelSmall)

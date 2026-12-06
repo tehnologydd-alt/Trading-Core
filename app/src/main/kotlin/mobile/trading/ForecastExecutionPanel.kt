@@ -112,26 +112,7 @@ import org.json.JSONObject
             val prices=if(live.allocation.isNotEmpty())live.allocation.map{it.price}else live.plan.targets
             TradeEstimatePanel(live.plan.side=="BUY",live.average?:live.plan.entry,live.plan.stop,q,prices,live.plan.fee)
         }
-        if(live.allocation.isNotEmpty()){
-            Text("LIVE · цели по ответам Binance",style=MaterialTheme.typography.titleSmall)
-            live.allocation.forEachIndexed{i,t->
-                val row=info?.liveTargets?.get(live.child("t"+i))
-                val v=row?.value
-                val valid=v!=null&&v.symbol==live.plan.symbol&&v.side==live.opposite&&v.positionSide=="BOTH"&&v.reduceOnly&&v.quantity.compareTo(t.qty)==0
-                val evidence=TargetObservation.orderEvidence(true,if(valid)v?.orderId else null,if(valid)v?.status else null,t.qty.toPlainString(),if(valid)v?.executed?.toPlainString() else null,row!=null&&now-row.checked in 0..30_000)
-                val status=when(evidence){
-                    TargetObservation.OrderEvidence.FILLED->"Исполнен ✓"
-                    TargetObservation.OrderEvidence.OPEN->"Размещён"
-                    TargetObservation.OrderEvidence.PARTIAL->"Частично исполнен"
-                    TargetObservation.OrderEvidence.STALE->"Последнее: "+v?.status+" · устарело"
-                    TargetObservation.OrderEvidence.TERMINAL->v?.status?:"Завершён"
-                    TargetObservation.OrderEvidence.NOT_PLACED->"Не размещён"
-                    TargetObservation.OrderEvidence.INCONSISTENT->"Расхождение"
-                    else->"Нет подтверждения"
-                }
-                Text("TP"+(i+1)+" · "+t.price.toPlainString()+" · "+(if(valid)v?.executed?.toPlainString() else "—")+" / "+t.qty.toPlainString()+" · "+status,color=if(evidence==TargetObservation.OrderEvidence.FILLED)Positive else MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
-            }
-        }
+        LiveProgressVisual(live,info?.liveTargets.orEmpty(),now,liveResult)
         if(live.phase!=LiveCyclePhase.DONE)Text("Последний SL "+(live.activePrice?.toPlainString()?:"не подтверждён")+" · ступень "+live.stage+" · "+live.message,style=MaterialTheme.typography.bodySmall)
         if(liveResult?.optString("status")=="VERIFIED"){
             val netLive=liveResult.getString("net").toBigDecimal()
