@@ -11,6 +11,43 @@ import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class LedgerIntegrationTest {
+    @Test fun pairedBookExecutionPersistsAndSettlesWithoutWalletChanges(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val name="integration-execution-pair.db";val file=context.getDatabasePath(name)
+        SQLiteDatabase.deleteDatabase(file)
+        var ledger=SqlLedger(context,name)
+        try{
+            val c=Candidate("book:pair",SignalKey("BTCUSDT",60_000,Setup.BREAKOUT,Phase.RANGE,Side.LONG),100,100.0,90.0,listOf(110.0,120.0,130.0))
+            val alt=c.copy(targets=listOf(107.5,115.5,123.5))
+            val stored=ForecastCoordinator(ledger).register(c)
+            val f=ForecastLifecycle().start(stored,200).copy(status=ForecastStatus.ACTIVE,enteredAt=210,entry=100.0)
+            fun d(v:String)=v.toBigDecimal()
+            val rules=VirtualSymbolRules(d("0.1"),d("0.1"),d("100000"),d("0.001"),d("0.001"),d("100"),d("0.001"),d("0.001"),d("100"),d("5"))
+            val before=ledger.trackingTransaction{val tx=this as RiskTransaction;tx.setPaperEnabled(true);tx.paperAccount()}
+            val book=BookSnapshot(1,220,listOf(Level(99.9,10.0)),listOf(Level(100.0,10.0)))
+            val pair=ledger.trackingTransaction{
+                val p=checkNotNull(PairedExecution.open(this as RiskTransaction,f,alt,book,220,rules,PaperEngine()))
+                saveExecutionPair(p)
+                assertEquals(before,(this as RiskTransaction).paperAccount())
+                p
+            }
+            assertEquals("TP",pair.variant)
+            assertEquals(pair.left.entry,pair.right.entry,0.0)
+            val done=PairedExecution.advance(pair,BookSnapshot(2,300,listOf(Level(130.0,10.0)),listOf(Level(130.1,10.0))),300)
+            assertEquals("PENDING",done.state)
+            ledger.trackingTransaction{saveExecutionPair(done)}
+            assertEquals(0,ledger.executionPairStats(0)[Setup.BREAKOUT.name]!!.single().verified)
+            ledger.close();ledger=SqlLedger(context,name)
+            val job=checkNotNull(ledger.pendingPair(600_000))
+            ledger.settlePair(job,emptyList(),emptyList(),600_000)
+            val stats=ledger.executionPairStats(0)[Setup.BREAKOUT.name]!!.single()
+            assertEquals(1,stats.verified)
+            assertEquals(done.left.realized/pair.budget,stats.baseR!!,0.000001)
+            assertEquals(done.right.realized/pair.budget,stats.altR!!,0.000001)
+            assertEquals(before,ledger.trackingTransaction{(this as RiskTransaction).paperAccount()})
+            assertNull(ledger.pendingPair(700_000))
+        }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
+    }
     @Test fun adaptiveSnapshotKeepsBaselineWhenTrainingIsUnavailable(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val name="integration-adaptive-quality.db";val file=context.getDatabasePath(name)
