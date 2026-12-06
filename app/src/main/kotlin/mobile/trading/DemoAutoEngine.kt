@@ -107,7 +107,7 @@ private class DemoAutoApi(private val api:String,private val key:ByteArray){
     }
     fun symbolConfig(symbol:String)=list("/fapi/v1/symbolConfig","symbol="+symbol).single{it.getString("symbol")==symbol}
     fun leverage(symbol:String,wanted:Int):JSONObject{
-        require(wanted in 1..20)
+        require(wanted in 1..MAX_TRADING_LEVERAGE)
         val before=symbolConfig(symbol)
         if(before.getInt("leverage")!=wanted){
             val changed=post("/fapi/v1/leverage","symbol="+symbol+"&leverage="+wanted)

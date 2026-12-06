@@ -22,8 +22,8 @@ import kotlinx.coroutines.withContext
     draft?.let { p ->
         Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Text("Плечо: ${p.leverage}×",style=MaterialTheme.typography.titleMedium)
-            Slider(p.leverage.toFloat(),{draft=p.copy(leverage=it.toInt().coerceIn(1,20))},valueRange=1f..20f,steps=18,enabled=!busy)
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("1×");Text("20×")}
+            Slider(p.leverage.toFloat(),{draft=p.copy(leverage=it.toInt().coerceIn(1,MAX_TRADING_LEVERAGE))},valueRange=1f..MAX_TRADING_LEVERAGE.toFloat(),steps=MAX_TRADING_LEVERAGE-2,enabled=!busy)
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("1×");Text(MAX_TRADING_LEVERAGE.toString()+"×")}
             Text("Количество тейк-профитов")
             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
                 (0..3).forEach{n->FilterChip(selected=p.targetCount==n,onClick={draft=p.copy(targetCount=n)},label={Text(if(n==0)"Авто" else n.toString()+" TP")},enabled=!busy)}

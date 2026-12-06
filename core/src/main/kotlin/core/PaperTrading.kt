@@ -1,5 +1,7 @@
 package core
 
+const val MAX_TRADING_LEVERAGE=75
+
 /** Local simulation only. No exchange order or fill is implied. */
 enum class PaperStatus { OPEN, CLOSED, UNVERIFIED }
 data class PaperPosition(val id: String, val asset: String, val side: Side, val openedAt: Long,
@@ -25,7 +27,7 @@ interface PaperTransaction {
     fun setPaperEnabled(enabled: Boolean)
 }
 data class RiskPolicy(val maxNotional: Double = 100.0, val riskPercent: Double = 1.0, val dailyLoss: Double = 30.0, val maxPositions: Int = 3, val breakEven: Boolean = true, val leverage: Int = 1, val targetCount:Int=0) {
-    init { require(targetCount in 0..3); require(maxNotional.isFinite() && maxNotional in 1.0..1000000.0 && riskPercent.isFinite() && riskPercent in 0.1..10.0 && dailyLoss.isFinite() && dailyLoss in 1.0..1000000.0 && maxPositions in 1..20 && leverage in 1..20) }
+    init { require(targetCount in 0..3); require(maxNotional.isFinite() && maxNotional in 1.0..1000000.0 && riskPercent.isFinite() && riskPercent in 0.1..10.0 && dailyLoss.isFinite() && dailyLoss in 1.0..1000000.0 && maxPositions in 1..20 && leverage in 1..MAX_TRADING_LEVERAGE) }
 }
 interface RiskTransaction : PaperTransaction {
     fun riskPolicy(): RiskPolicy
@@ -90,7 +92,7 @@ class PaperEngine(private val notional: Double = 100.0, private val feeRate: Dou
 }
 // Simplified isolated-margin threshold (fixed 0.5% maintenance + exit fee); not exchange liquidation.
 fun modelLiquidationPrice(entry:Double,leverage:Int,side:Side,fee:Double):Double {
-    require(leverage in 1..20)
+    require(leverage in 1..MAX_TRADING_LEVERAGE)
     val mm=0.005+fee
     return if(side==Side.LONG) entry*(1-1.0/leverage)/(1-mm) else entry*(1+1.0/leverage)/(1+mm)
 }

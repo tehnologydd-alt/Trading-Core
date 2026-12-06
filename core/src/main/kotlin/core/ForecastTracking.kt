@@ -116,7 +116,7 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
                 // TP2 must wake the protective check even if forecast hits/status did not change.
                 val long=f.candidate.key.side==Side.LONG
                 val crossed=if(f.hits>=2)ProtectionPolicy.stopReached(long,t.price,f.candidate.targets.first()) else f.hits>0&&ProtectionPolicy.stopReached(long,t.price,feeAdjustedEntry(entry,0.0005,f.candidate.key.side))
-                liquidationReached(entry,20,f.candidate.key.side,0.0005,t.price)||crossed
+                liquidationReached(entry,MAX_TRADING_LEVERAGE,f.candidate.key.side,0.0005,t.price)||crossed
             }==true
         }
         if(changed.isEmpty() && protective.isEmpty()) return

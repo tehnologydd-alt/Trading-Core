@@ -156,7 +156,7 @@ class LedgerIntegrationTest {
             val paper=PaperManager(ledger)
             paper.newAccount(100.0);paper.deposit(50.0)
             assertEquals(150.0,paper.snapshot().first.balance,0.000001)
-            paper.configureRisk(RiskPolicy(leverage=20,targetCount=2))
+            paper.configureRisk(RiskPolicy(leverage=75,targetCount=2))
             val tracker=ForecastTracker(ledger)
             tracker.configureAssets(setOf("BTCUSDT","ETHUSDT"))
             fun candidate(asset:String,id:String)=Candidate(id,SignalKey(asset,60000,Setup.BREAKOUT,Phase.RANGE,Side.LONG),100,100.0,90.0,listOf(110.0,120.0,130.0))
@@ -175,7 +175,7 @@ class LedgerIntegrationTest {
             }
             ledger.close();ledger=SqlLedger(context,dbName)
             assertEquals(150.0,PaperManager(ledger).snapshot().first.balance,0.000001)
-            assertEquals(20,PaperManager(ledger).risk().leverage)
+            assertEquals(75,PaperManager(ledger).risk().leverage)
             assertEquals(2,PaperManager(ledger).risk().targetCount)
             ForecastTracker(ledger).gap(400)
             assertEquals(ForecastStatus.UNVERIFIED,ledger.trackingTransaction{tracked("eth")!!.status})

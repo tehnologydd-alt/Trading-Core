@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import core.RiskPolicy
+import core.MAX_TRADING_LEVERAGE
 import kotlinx.coroutines.*
 import java.math.BigDecimal
 
@@ -50,8 +51,9 @@ private fun exactRiskValue(value:Double)=BigDecimal.valueOf(value).stripTrailing
                 Text("Плечо",style=MaterialTheme.typography.titleMedium)
                 Text(leverage.toString()+"×",style=MaterialTheme.typography.titleLarge,color=MaterialTheme.colorScheme.primary)
             }
-            Slider(leverage.toFloat(),{leverage=kotlin.math.round(it).toInt().coerceIn(1,20)},valueRange=1f..20f,steps=18,enabled=!busy)
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("1×");Text("20×")}
+            Slider(leverage.toFloat(),{leverage=kotlin.math.round(it).toInt().coerceIn(1,MAX_TRADING_LEVERAGE)},valueRange=1f..MAX_TRADING_LEVERAGE.toFloat(),steps=MAX_TRADING_LEVERAGE-2,enabled=!busy)
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("1×");Text(MAX_TRADING_LEVERAGE.toString()+"×")}
+            Text("Лимит приложения; доступное плечо контракта подтверждает Binance. Повышение плеча не повышает установленный лимит риска.",style=MaterialTheme.typography.bodySmall)
             if(m!=null&&m in 1.0..1000000.0){
                 MetricTile("Предельный номинал, USDT",exactRiskValue(minOf(1000.0,m*leverage)),Modifier.fillMaxWidth())
                 if(m*leverage>1000.0)Text("Предельный номинал "+mode+": 1000 USDT.",color=Amber,style=MaterialTheme.typography.bodySmall)

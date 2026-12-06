@@ -10,6 +10,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import java.util.Date
 import core.AccountEnvironment
+import core.LiveCycleRecord
 
 @Composable internal fun DemoPanel(environment:AccountEnvironment=AccountEnvironment.DEMO,favorites:List<String> = listOf("BTCUSDT")){
     val mode=environment.name

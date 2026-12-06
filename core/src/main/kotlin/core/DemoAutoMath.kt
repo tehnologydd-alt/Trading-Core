@@ -35,7 +35,7 @@ object DemoAutoMath {
         return qty*((entry-stop).abs()+(entry+stop)*fee)
     }
     fun riskQuantity(entry:BigDecimal,stop:BigDecimal,fee:BigDecimal,balance:BigDecimal,available:BigDecimal,maxMargin:BigDecimal,riskPercent:BigDecimal,dailyRemaining:BigDecimal,leverage:Int,exchangeCap:BigDecimal,rules:DemoSymbolRules):BigDecimal{
-        require(leverage in 1..20&&entry.signum()>0&&stop.signum()>0&&entry!=stop&&fee.signum()>=0&&fee<BigDecimal("0.01"))
+        require(leverage in 1..MAX_TRADING_LEVERAGE&&entry.signum()>0&&stop.signum()>0&&entry!=stop&&fee.signum()>=0&&fee<BigDecimal("0.01"))
         require(balance.signum()>0&&available.signum()>0&&maxMargin.signum()>0&&dailyRemaining.signum()>0&&exchangeCap.signum()>0)
         val lev=BigDecimal(leverage)
         val unitRisk=(entry-stop).abs()+(entry+stop)*fee
