@@ -61,6 +61,8 @@ class LedgerIntegrationTest {
             val snapshot=checkNotNull(ledger.adaptiveQuality(c.id))
             assertEquals(AdaptiveReason.NOT_ENOUGH,snapshot.reason)
             assertFalse(snapshot.accepted)
+            assertEquals(DeploymentStage.BASELINE,snapshot.deployment?.stage)
+            assertEquals(snapshot.baseline,checkNotNull(snapshot.deployment).score,0.000001)
             assertEquals(q.score!!,snapshot.baseline,0.000001)
             assertEquals(snapshot.baseline,snapshot.adjusted,0.000001)
             ledger.close();ledger=SqlLedger(context,name)
@@ -263,7 +265,7 @@ class LedgerIntegrationTest {
             assertFalse(ledger.pendingEvents().any{it.seq==first.seq})
             ledger.snapshotTo(copy)
             SQLiteDatabase.openDatabase(copy.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{db->
-                assertEquals(17,db.version)
+                assertEquals(18,db.version)
                 db.rawQuery("SELECT COUNT(*) FROM virtual_deposit",null).use{c->assertTrue(c.moveToFirst());assertEquals(1,c.getInt(0))}
             }
             ledger.close();ledger=SqlLedger(context,dbName)
@@ -317,6 +319,7 @@ class LedgerIntegrationTest {
                 db.execSQL("DROP TABLE forecast_quality")
                 db.execSQL("DROP TABLE structural_trial")
                 db.execSQL("DROP TABLE stop_trial")
+                db.execSQL("DROP TABLE adaptive_deployment")
                 db.execSQL("DROP TABLE adaptive_quality")
                 db.execSQL("DROP TABLE execution_pair")
                 db.execSQL("DROP TABLE virtual_target_plan")
