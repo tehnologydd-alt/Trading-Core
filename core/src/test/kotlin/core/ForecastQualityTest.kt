@@ -37,5 +37,24 @@ fun main(){
     check(e.n==4&&e.mean==.25&&e.avgWin==1.0&&e.avgLoss== -1.0&&!e.ready)
     check(ExperienceEstimate.of(List(30){.2}).ready)
     check(ExperienceEstimate.of(emptyList()).mean==null)
-    println("PASS: quality, structural targets, non-widening structural stop and expectation")
+    val sample=(0 until 140).map{i->
+        val signal=(i%10)*10.0
+        AdaptiveSample(1000L+i*10,1005L+i*10,listOf(signal,90-signal,90-signal,90-signal,90-signal,signal),signal/30-1.5)
+    }
+    val fit=AdaptiveQuality.fit(sample,3000)
+    check(fit.training>=60&&fit.validation==40)
+    check(kotlin.math.abs(fit.weights.sum()-1)<1e-9)
+    check(fit.weights.all{it>0})
+    check(!AdaptiveQuality.fit(sample.take(50),3000).accepted)
+    check(AdaptiveQuality.fit(sample+sample.map{it.copy(measured=4000,closed=4001)},3000)==fit)
+    check(!AdaptiveQuality.fit(sample.map{it.copy(netR=0.0)},3000).accepted)
+    val strong=(0 until 200).map{i->
+        val x=(i%20)*5.0
+        val y=(i*7%19)*5.0
+        AdaptiveSample(1000L+i*10,1005L+i*10,listOf(x,y,y,y,y,y),x/30-1.5)
+    }
+    val accepted=AdaptiveQuality.fit(strong,4000)
+    check(accepted.accepted&&accepted.weights[0]>.20)
+    check(AdaptiveQuality.fit(strong.map{if(it.measured<2600)it.copy(closed=3900)else it},4000).reason==AdaptiveReason.NOT_ENOUGH)
+    println("PASS: quality, structural levels, expectation and chronological adaptive weighting")
 }

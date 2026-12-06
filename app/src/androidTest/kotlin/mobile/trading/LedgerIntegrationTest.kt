@@ -24,6 +24,7 @@ class LedgerIntegrationTest {
             assertNotNull(tracker.publish(c,200,quality,alt))
             assertNull(tracker.publish(c,201,quality,alt))
             assertEquals(quality,ledger.quality(c.id))
+            assertNull(ledger.adaptiveQuality(c.id))
             assertEquals(alt.targets,ledger.structuralTrial(c.id)?.targets)
             tracker.onTrade("BTCUSDT",MarketTrade(1,201,100.0,1.0,false))
             tracker.onTrade("BTCUSDT",MarketTrade(2,202,124.0,1.0,false))
@@ -204,7 +205,7 @@ class LedgerIntegrationTest {
             assertFalse(ledger.pendingEvents().any{it.seq==first.seq})
             ledger.snapshotTo(copy)
             SQLiteDatabase.openDatabase(copy.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{db->
-                assertEquals(15,db.version)
+                assertEquals(16,db.version)
                 db.rawQuery("SELECT COUNT(*) FROM virtual_deposit",null).use{c->assertTrue(c.moveToFirst());assertEquals(1,c.getInt(0))}
             }
             ledger.close();ledger=SqlLedger(context,dbName)
@@ -258,6 +259,7 @@ class LedgerIntegrationTest {
                 db.execSQL("DROP TABLE forecast_quality")
                 db.execSQL("DROP TABLE structural_trial")
                 db.execSQL("DROP TABLE stop_trial")
+                db.execSQL("DROP TABLE adaptive_quality")
                 db.execSQL("DROP TABLE virtual_target_plan")
                 db.execSQL("DROP TABLE virtual_funding_charge")
                 db.execSQL("DROP TABLE virtual_fill")

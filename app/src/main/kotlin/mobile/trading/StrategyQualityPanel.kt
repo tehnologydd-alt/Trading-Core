@@ -18,6 +18,37 @@ import core.*
 import kotlinx.coroutines.*
 import kotlin.math.roundToInt
 
+internal data class AdaptiveView(val measured:Long,val weights:List<Double>,val baseline:Double,val adjusted:Double,val training:Int,val validation:Int,val baseCorr:Double?,val trialCorr:Double?,val accepted:Boolean,val reason:AdaptiveReason)
+private fun adaptiveReason(reason:AdaptiveReason)=when(reason){
+    AdaptiveReason.NOT_ENOUGH->"Недостаточно закрытых измеренных сделок"
+    AdaptiveReason.NO_VARIATION->"Недостаточный разброс данных"
+    AdaptiveReason.NOT_IMPROVED->"Проверка не подтвердила улучшение"
+    AdaptiveReason.ACCEPTED->"Контрольные веса прошли историческую проверку"
+}
+@Composable private fun AdaptiveWeights(v:AdaptiveView?,forward:AdaptiveForward?=null){
+    Text("Адаптивные веса · контроль",style=MaterialTheme.typography.titleSmall)
+    Text(v?.let{adaptiveReason(it.reason)}?:"Ожидание полных оценок",color=if(v?.accepted==true)Positive else Amber,style=MaterialTheme.typography.labelSmall)
+    QualityComponent.entries.forEachIndexed{i,c->
+        val w=v?.weights?.getOrNull(i)?.times(100)?:c.weight.toDouble()
+        val delta=w-c.weight
+        val change=if(kotlin.math.abs(delta)<.05)"" else " ("+(if(delta>0)"+" else "")+String.format(java.util.Locale.US,"%.1f",delta)+")"
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+            Text(c.label,Modifier.weight(1f),style=MaterialTheme.typography.labelSmall)
+            Text(String.format(java.util.Locale.US,"%.1f%%",w)+change,color=CoreLightBlue,style=MaterialTheme.typography.labelSmall)
+        }
+        Box(Modifier.fillMaxWidth().height(5.dp).background(CoreBorder,RoundedCornerShape(4.dp))){
+            Box(Modifier.fillMaxWidth((w/100).toFloat().coerceIn(0f,1f)).fillMaxHeight().background(CoreLightBlue,RoundedCornerShape(4.dp)))
+        }
+    }
+    if(v!=null){
+        Text("Обучение: "+v.training+" · проверка: "+v.validation,style=MaterialTheme.typography.labelSmall)
+        Text("Корреляция с net R на проверке: "+(v.baseCorr?.let{price(it)}?:"—")+" → "+(v.trialCorr?.let{price(it)}?:"—"),style=MaterialTheme.typography.labelSmall)
+    }
+    if(forward!=null){
+        Text("Последующие закрытия: "+forward.n+" · корреляция исходной / адаптивной оценки: "+(forward.baseCorrelation?.let{price(it)}?:"—")+" / "+(forward.adaptiveCorrelation?.let{price(it)}?:"—"),style=MaterialTheme.typography.labelSmall)
+    }
+    Text("Вес — вклад в оценку, не вероятность прибыли. Торговые правила не меняются.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+}
 internal data class StructuralTrialView(val targets:List<Double>,val status:String,val hits:Int,val netR:Double?)
 internal data class StructuralStatsRow(val key:String,val proposed:Int,val paired:Int,val baseline:Double?,val alternative:Double?,val better:Int,val unverified:Int)
 internal data class QualityStatsRow(val key:String,val forecasts:Int,val working:Int,val measured:Int,val score:Double?,val complete:Int,val parts:List<Double?>,val coverage:List<Int>,val results:Int,val wins:Int,val meanR:Double?)
@@ -57,6 +88,7 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
 @Composable internal fun ForecastQualityPanel(c:Candidate){
     val context=LocalContext.current.applicationContext
     var q by remember(c.id){mutableStateOf<ForecastQuality?>(null)}
+    var adaptive by remember(c.id){mutableStateOf<AdaptiveView?>(null)}
     var trial by remember(c.id){mutableStateOf<StructuralTrialView?>(null)}
     var sl by remember(c.id){mutableStateOf<Double?>(null)}
     var loaded by remember(c.id){mutableStateOf(false)}
@@ -65,8 +97,8 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
     LaunchedEffect(c.id){
         try{
             val ledger=TradingRuntime.get(context).ledger
-            val pair=withContext(Dispatchers.IO){Triple(ledger.quality(c.id),ledger.structuralTrial(c.id),ledger.stopTrial(c.id))}
-            q=pair.first;trial=pair.second;sl=pair.third
+            val pair=withContext(Dispatchers.IO){Triple(ledger.quality(c.id),ledger.structuralTrial(c.id),ledger.stopTrial(c.id) to ledger.adaptiveQuality(c.id))}
+            q=pair.first;trial=pair.second;sl=pair.third.first;adaptive=pair.third.second
         }
         catch(e:CancellationException){throw e}catch(_:Exception){error=true}finally{loaded=true}
     }
@@ -76,7 +108,8 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
         else{
             QualityGauge(item.score,if(item.score==null)"Неполная оценка" else if(item.score!!>=75)"Высокая оценка" else "Оценка анализа",c.key.asset+" · "+c.key.side.name+"\n"+setupLabel(c.key.setup)+" · "+item.coverage+"/6 компонентов")
             TextButton(onClick={expanded=!expanded}){Text(if(expanded)"Свернуть компоненты" else "Компоненты качества")}
-            if(expanded){QualityBars(item.parts);Text("Выборка опыта: "+item.sample+" / минимум 20",style=MaterialTheme.typography.labelSmall)}
+            adaptive?.let{v->Text("Исходная: "+fmtScore(v.baseline)+" / 100 · адаптивная: "+fmtScore(v.adjusted)+" / 100",style=MaterialTheme.typography.bodyMedium,color=CoreLightBlue)}
+            if(expanded){QualityBars(item.parts);Text("Выборка опыта: "+item.sample+" / минимум 20",style=MaterialTheme.typography.labelSmall);adaptive?.let{AdaptiveWeights(it)}}
             Text("Эвристика при публикации · не вероятность прибыли",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -100,10 +133,12 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
     var trials by remember{mutableStateOf<List<StructuralStatsRow>>(emptyList())}
     var stopRows by remember{mutableStateOf<List<StructuralStatsRow>>(emptyList())}
     var expectancy by remember{mutableStateOf<Map<String,ExperienceEstimate>>(emptyMap())}
+    var adaptiveRows by remember{mutableStateOf<Map<String,AdaptiveView>>(emptyMap())}
+    var forwardRows by remember{mutableStateOf<Map<String,AdaptiveForward>>(emptyMap())}
     var error by remember{mutableStateOf<String?>(null)}
     var loading by remember{mutableStateOf(true)}
     LaunchedEffect(ledger,period,selected){
-        loading=true;rows=emptyList();details=emptyMap();trials=emptyList();stopRows=emptyList();expectancy=emptyMap()
+        loading=true;rows=emptyList();details=emptyMap();trials=emptyList();stopRows=emptyList();expectancy=emptyMap();adaptiveRows=emptyMap();forwardRows=emptyMap()
         while(isActive){
             try{
                 val now=System.currentTimeMillis()
@@ -111,9 +146,9 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
                 val result=withContext(Dispatchers.IO){
                     val all=ledger.qualityStats(since)
                     val setup=selected?.let{Setup.valueOf(it)}
-                    Triple(all,if(setup==null)emptyMap() else listOf("asset","hour","day").associateWith{ledger.qualityStats(since,it,setup)},Triple(ledger.structuralStats(since),ledger.stopStats(since),ledger.expectation(since)))
+                    Triple(all,if(setup==null)emptyMap() else listOf("asset","hour","day").associateWith{ledger.qualityStats(since,it,setup)},Triple(ledger.structuralStats(since),ledger.stopStats(since),ledger.expectation(since) to (ledger.adaptiveOverview() to ledger.adaptiveForward(since))))
                 }
-                rows=result.first;details=result.second;trials=result.third.first;stopRows=result.third.second;expectancy=result.third.third;error=null
+                rows=result.first;details=result.second;trials=result.third.first;stopRows=result.third.second;expectancy=result.third.third.first;adaptiveRows=result.third.third.second.first;forwardRows=result.third.third.second.second;error=null
             }catch(e:CancellationException){throw e}catch(_:Exception){error="Не удалось прочитать статистику"}
             finally{loading=false}
             delay(5000)
@@ -170,6 +205,9 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
             Text("Последних сделок: "+(e?.n?:0)+" / максимум 100 · "+if(e?.ready==true)"30+ наблюдений; оценка описательная" else "мало данных (<30)",style=MaterialTheme.typography.labelSmall,color=if(e?.ready==true)MaterialTheme.colorScheme.onSurfaceVariant else Amber)
             OutlinedButton(onClick={selected=if(selected==setup.name)null else setup.name},modifier=Modifier.fillMaxWidth()){Text(if(selected==setup.name)"Свернуть детали" else "Подробнее")}
             if(selected==setup.name){
+                Text("Последний сохранённый профиль · вне фильтра периода",style=MaterialTheme.typography.labelSmall)
+                AdaptiveWeights(adaptiveRows[setup.name],forwardRows[setup.name])
+                HorizontalDivider()
                 for((k,title) in listOf("asset" to "По активам","hour" to "По часам UTC","day" to "По дням UTC")){
                     Text(title,style=MaterialTheme.typography.titleSmall)
                     details[k].orEmpty().takeLast(if(k=="day")30 else 100).forEach{d->
@@ -184,5 +222,5 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
             }
         }
     }
-    CoreDetails("Методика оценки","Веса: структура 20%, старшие ТФ 15%, ликвидность 20%, импульс 15%, вход 15%, опыт 15%. Компоненты — эвристические измерения; полный балл только при всех шести. Средние компонентов могут иметь разные выборки. Старые прогнозы без измерений не оцениваются задним числом. Качество пока не влияет на допуск и порядок входов. DEMO и LIVE не смешиваются с VIRTUAL.")
+    CoreDetails("Методика оценки","Веса: структура 20%, старшие ТФ 15%, ликвидность 20%, импульс 15%, вход 15%, опыт 15%. Компоненты — эвристические измерения; полный балл только при всех шести. Средние компонентов могут иметь разные выборки. Старые прогнозы без измерений не оцениваются задним числом. Контрольные адаптивные веса рассчитываются только из ранее завершённых VIRTUAL-сделок, после временного разделения обучения и проверки. Качество пока не влияет на допуск и порядок входов. DEMO и LIVE не смешиваются с VIRTUAL.")
 }

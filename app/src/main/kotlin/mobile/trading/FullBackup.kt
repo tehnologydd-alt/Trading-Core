@@ -80,7 +80,7 @@ internal object FullBackup {
     private fun checkDb(f:File,version:Int){
         require(f.length() in 1..MAX)
         SQLiteDatabase.openDatabase(f.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{db->
-            check(db.version==version||(version==15&&db.version in 10..14)){"Версия "+f.name+" несовместима"}
+            check(db.version==version||(version==16&&db.version in 10..15)){"Версия "+f.name+" несовместима"}
             db.rawQuery("PRAGMA integrity_check",null).use{check(it.moveToFirst()&&it.getString(0)=="ok"&&!it.moveToNext()){"Повреждена "+f.name}}
             db.rawQuery("PRAGMA foreign_key_check",null).use{check(!it.moveToFirst()){"Нарушены связи "+f.name}}
         }
@@ -108,7 +108,7 @@ internal object FullBackup {
         names.forEach{f->java.io.RandomAccessFile(File(dir,f),"rw").use{it.fd.sync()}}
     }
     private fun validate(dir:File):JSONObject{
-        dbNames.zip(listOf(15,15,2,1)).forEach{(n,v)->checkDb(File(dir,n),v)}
+        dbNames.zip(listOf(16,16,2,1)).forEach{(n,v)->checkDb(File(dir,n),v)}
         if(archiveNames(dir)==names){
             liveNames.zip(listOf(1,2,1,1,2)).forEach{(n,v)->checkDb(File(dir,n),v)}
             SQLiteDatabase.openDatabase(File(dir,liveNames[4]).absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{db->

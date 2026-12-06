@@ -1,0 +1,53 @@
+package core
+
+import kotlin.math.sqrt
+
+data class AdaptiveSample(val measured:Long,val closed:Long,val parts:List<Double>,val netR:Double){
+    val valid get()=measured>0&&closed>measured&&parts.size==6&&parts.all{it.isFinite()&&it in 0.0..100.0}&&netR.isFinite()
+}
+enum class AdaptiveReason{NOT_ENOUGH,NO_VARIATION,NOT_IMPROVED,ACCEPTED}
+data class AdaptiveFit(val weights:List<Double>,val training:Int,val validation:Int,val baselineCorrelation:Double?,val trialCorrelation:Double?,val accepted:Boolean,val reason:AdaptiveReason)
+data class AdaptiveForward(val n:Int,val baseCorrelation:Double?,val adaptiveCorrelation:Double?)
+
+/** Past-only, bounded exploratory weighting. Never used by order or signal admission. */
+object AdaptiveQuality{
+    const val MODEL=1
+    val baseline get()=QualityComponent.entries.map{it.weight/100.0}
+    fun score(parts:List<Double>,weights:List<Double>):Double{
+        require(parts.size==6&&weights.size==6&&parts.all{it.isFinite()}&&weights.all{it.isFinite()&&it>=0})
+        return parts.zip(weights).sumOf{(p,w)->p*w}.coerceIn(0.0,100.0)
+    }
+    private fun corr(x:List<Double>,y:List<Double>):Double?{
+        if(x.size!=y.size||x.size<2||x.any{!it.isFinite()}||y.any{!it.isFinite()})return null
+        val a=x.average();val b=y.average()
+        var xx=0.0;var yy=0.0;var xy=0.0
+        for(i in x.indices){val p=x[i]-a;val q=y[i]-b;xx+=p*p;yy+=q*q;xy+=p*q}
+        if(xx<=1e-10||yy<=1e-10)return null
+        return (xy/sqrt(xx*yy)).takeIf{it.isFinite()}?.coerceIn(-1.0,1.0)
+    }
+    fun fit(input:List<AdaptiveSample>,now:Long):AdaptiveFit{
+        val rows=input.filter{it.valid&&it.closed<now&&it.measured<now}.sortedBy{it.measured}.takeLast(240)
+        val valid=rows.takeLast(40)
+        val split=valid.firstOrNull()?.measured?:now
+        val train=rows.dropLast(valid.size).filter{it.closed<split}
+        fun fallback(reason:AdaptiveReason,a:Double?=null,b:Double?=null)=AdaptiveFit(baseline,train.size,valid.size,a,b,false,reason)
+        if(train.size<60||valid.size<40)return fallback(AdaptiveReason.NOT_ENOUGH)
+        val outcomes=train.map{it.netR.coerceIn(-3.0,3.0)}
+        val component=(0..5).map{i->corr(train.map{it.parts[i]},outcomes)}
+        if(component.count{it!=null}<2)return fallback(AdaptiveReason.NO_VARIATION)
+        val c=component.map{it?:0.0}
+        val weighted=c.zip(baseline).sumOf{(r,w)->r*w}
+        val weights=baseline.mapIndexed{i,w->w*(1+.2*(c[i]-weighted))}
+        val y=valid.map{it.netR.coerceIn(-3.0,3.0)}
+        val a=corr(valid.map{score(it.parts,baseline)},y)
+        val b=corr(valid.map{score(it.parts,weights)},y)
+        if(a==null||b==null)return fallback(AdaptiveReason.NO_VARIATION,a,b)
+        if(b<=0||b-a<.05)return fallback(AdaptiveReason.NOT_IMPROVED,a,b)
+        return AdaptiveFit(weights,train.size,valid.size,a,b,true,AdaptiveReason.ACCEPTED)
+    }
+    fun forward(rows:List<Triple<Double,Double,Double>>):AdaptiveForward{
+        val v=rows.filter{it.first.isFinite()&&it.second.isFinite()&&it.third.isFinite()}
+        val y=v.map{it.third.coerceIn(-3.0,3.0)}
+        return AdaptiveForward(v.size,if(v.size>=30)corr(v.map{it.first},y)else null,if(v.size>=30)corr(v.map{it.second},y)else null)
+    }
+}
