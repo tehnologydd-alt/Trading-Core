@@ -91,6 +91,7 @@ internal class LiveCycleDb(context:Context,databaseName:String="live_cycles.db")
         }}
     override fun get(account:String,signal:String)=rows("account=? AND signal=?",arrayOf(account,signal)).singleOrNull()
     fun latest(account:String)=rows("account=?",arrayOf(account)," ORDER BY updated DESC LIMIT 10")
+    fun updatedAt(record:LiveCycleRecord):Long=readableDatabase.rawQuery("SELECT updated FROM cycles WHERE account=? AND signal=?",arrayOf(record.account,record.state.plan.signal)).use{c->if(c.moveToFirst())c.getLong(0)else Long.MAX_VALUE}
     fun forSignals(account:String,ids:Set<String>):Map<String,LiveCycleRecord>{
         if(ids.isEmpty())return emptyMap()
         require(ids.size<=501)

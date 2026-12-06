@@ -99,10 +99,10 @@ private fun exactRiskValue(value:Double)=BigDecimal.valueOf(value).stripTrailing
             val est=visual?.estimate()
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)){
                 TradeMetric("Предельная маржа",m?.let{exactRiskValue(it)}?:"—",Modifier.weight(1f))
-                TradeMetric("Номинал плана",p?.notional?.stripTrailingZeros()?.toPlainString()?:"—",Modifier.weight(1f))
+                TradeMetric(if(p!=null)"Номинал плана" else "Лимит номинала",p?.notional?.stripTrailingZeros()?.toPlainString()?:m?.let{exactRiskValue(minOf(1000.0,it*leverage))}?:"—",Modifier.weight(1f))
                 TradeMetric("Комиссии ≈",est?.totalFees?.stripTrailingZeros()?.toPlainString()?:"—",Modifier.weight(1f))
             }
-            Text(if(visual!=null)visual.label() else "USDT · выберите прогноз для расчёта плана",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(if(visual!=null)"USDT · "+visual.label() else "USDT · лимиты, не размер заявки. Комиссии после расчёта плана.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
         afterSummary(targetCount)
         OutlinedButton(onClick={editDetails=!editDetails},modifier=Modifier.fillMaxWidth()){Text(if(editDetails)"Скрыть лимиты риска" else "Маржа и лимиты риска")}

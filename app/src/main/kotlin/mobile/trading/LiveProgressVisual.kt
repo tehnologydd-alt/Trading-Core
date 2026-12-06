@@ -24,7 +24,7 @@ internal data class VisualCycle(val plan:LiveOrderPlan,val record:LiveCycleRecor
     fun entry()=record?.state?.average?:plan.entry
     fun estimate()=runCatching{TradeEstimate.calculate(plan.side=="BUY",entry(),plan.stop,quantities(),prices(),plan.fee)}.getOrNull()
     fun label()=plan.symbol+" · "+when{
-        record==null->"Последний тестовый план · не сделка"
+        record==null->"Тестовый план · не сделка"+(testedAt?.let{" · "+SimpleDateFormat("dd.MM HH:mm",Locale.getDefault()).format(Date(it))}?:"")
         record.state.phase==LiveCyclePhase.READY->"Подготовленный план · вход не отправлен"
         record.state.phase==LiveCyclePhase.DONE->"Последний закрытый цикл"
         else->"Активный цикл · исходный план"
@@ -40,10 +40,12 @@ internal data class VisualCycle(val plan:LiveOrderPlan,val record:LiveCycleRecor
                 data=withContext(Dispatchers.IO){
                     LiveCycleDb(context).use{db->
                         val active=db.active().singleOrNull{it.account==account}
+                        val last=active?:db.latest(account).firstOrNull()
                         val latest=if(active==null)LiveValidationJournal(context).use{it.latestAcceptedPlan(account)} else null
                         val now=System.currentTimeMillis()
-                        if(active==null&&latest!=null)VisualCycle(latest.first,null,emptyMap(),null,now,latest.second)
-                        else (active?:db.latest(account).firstOrNull())?.let{r->
+                        val useTest=active==null&&latest!=null&&(last==null||(last.state.plan.signal!=latest.first.signal&&latest.second>db.updatedAt(last)))
+                        if(useTest&&latest!=null)VisualCycle(latest.first,null,emptyMap(),null,now,latest.second)
+                        else last?.let{r->
                             VisualCycle(r.state.plan,r,LiveOrderJournal(context).use{it.cycleTargets(r)},db.settlements(account)[r.state.plan.signal],now)
                         }
                     }
