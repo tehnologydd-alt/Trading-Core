@@ -11,6 +11,40 @@ import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class LedgerIntegrationTest {
+    @Test fun qualityAndStructuralTrialPersistWithoutTradingSideEffects(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val name="integration-quality.db";val file=context.getDatabasePath(name)
+        SQLiteDatabase.deleteDatabase(file)
+        var ledger=SqlLedger(context,name)
+        try{
+            val c=Candidate("book:quality-test",SignalKey("BTCUSDT",60_000,Setup.BREAKOUT,Phase.RANGE,Side.LONG),100,100.0,90.0,listOf(110.0,120.0,130.0))
+            val alt=c.copy(targets=listOf(107.5,115.5,123.5))
+            val tracker=ForecastTracker(ledger)
+            val quality=ForecastQuality(200,listOf(80.0,70.0,null,60.0,90.0,null))
+            assertNotNull(tracker.publish(c,200,quality,alt))
+            assertNull(tracker.publish(c,201,quality,alt))
+            assertEquals(quality,ledger.quality(c.id))
+            assertEquals(alt.targets,ledger.structuralTrial(c.id)?.targets)
+            tracker.onTrade("BTCUSDT",MarketTrade(1,201,100.0,1.0,false))
+            tracker.onTrade("BTCUSDT",MarketTrade(2,202,124.0,1.0,false))
+            assertEquals("TARGETS",ledger.structuralTrial(c.id)?.status)
+            assertEquals(0,ledger.structuralStats(0).single().paired)
+            tracker.onTrade("BTCUSDT",MarketTrade(3,203,89.0,1.0,false))
+            val pair=ledger.structuralStats(0).single()
+            assertEquals(1,pair.paired)
+            assertNotNull(pair.baseline)
+            assertNotNull(pair.alternative)
+            assertEquals(0,ledger.qualityStats(0).single().results)
+            val c2=c.copy(id="book:quality-gap",time=300)
+            assertNotNull(tracker.publish(c2,400,quality.copy(measured=400),alt.copy(id=c2.id,time=300)))
+            tracker.gap(500,"BTCUSDT")
+            assertEquals("UNVERIFIED",ledger.structuralTrial(c2.id)?.status)
+            ledger.close();ledger=SqlLedger(context,name)
+            assertEquals(1,ledger.structuralStats(0).single().paired)
+            assertEquals(1,ledger.structuralStats(0).single().unverified)
+            assertEquals(quality,ledger.quality(c.id))
+        }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
+    }
     @Test fun liveCycleCompareAndSetSurvivesReopen(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val name="integration-live-cycle.db";val file=context.getDatabasePath(name)
