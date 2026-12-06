@@ -18,8 +18,19 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private data class VisualCycle(val record:LiveCycleRecord,val targets:Map<String,LiveJournalRow>,val settlement:JSONObject?,val checked:Long)
-@Composable internal fun LiveVisualCyclePanel(context:Context,account:String){
+internal data class VisualCycle(val plan:LiveOrderPlan,val record:LiveCycleRecord?,val targets:Map<String,LiveJournalRow>,val settlement:JSONObject?,val checked:Long,val testedAt:Long?=null){
+    fun quantities()=record?.state?.allocation?.takeIf{it.isNotEmpty()}?.map{it.qty}?:plan.quantities
+    fun prices()=record?.state?.allocation?.takeIf{it.isNotEmpty()}?.map{it.price}?:plan.targets
+    fun entry()=record?.state?.average?:plan.entry
+    fun estimate()=runCatching{TradeEstimate.calculate(plan.side=="BUY",entry(),plan.stop,quantities(),prices(),plan.fee)}.getOrNull()
+    fun label()=plan.symbol+" · "+when{
+        record==null->"Последний тестовый план · не сделка"
+        record.state.phase==LiveCyclePhase.READY->"Подготовленный план · вход не отправлен"
+        record.state.phase==LiveCyclePhase.DONE->"Последний закрытый цикл"
+        else->"Активный цикл · исходный план"
+    }
+}
+@Composable internal fun rememberLiveVisualCycle(context:Context,account:String):Pair<VisualCycle?,Boolean>{
     var data by remember(account){mutableStateOf<VisualCycle?>(null)}
     var error by remember(account){mutableStateOf(false)}
     LaunchedEffect(account){
@@ -28,8 +39,13 @@ private data class VisualCycle(val record:LiveCycleRecord,val targets:Map<String
             try{
                 data=withContext(Dispatchers.IO){
                     LiveCycleDb(context).use{db->
-                        val record=db.active().singleOrNull{it.account==account}?:db.latest(account).firstOrNull()
-                        record?.let{r->VisualCycle(r,LiveOrderJournal(context).use{it.cycleTargets(r)},db.settlements(account)[r.state.plan.signal],System.currentTimeMillis())}
+                        val active=db.active().singleOrNull{it.account==account}
+                        val latest=if(active==null)LiveValidationJournal(context).use{it.latestAcceptedPlan(account)} else null
+                        val now=System.currentTimeMillis()
+                        if(active==null&&latest!=null)VisualCycle(latest.first,null,emptyMap(),null,now,latest.second)
+                        else (active?:db.latest(account).firstOrNull())?.let{r->
+                            VisualCycle(r.state.plan,r,LiveOrderJournal(context).use{it.cycleTargets(r)},db.settlements(account)[r.state.plan.signal],now)
+                        }
                     }
                 }
                 error=false
@@ -37,32 +53,36 @@ private data class VisualCycle(val record:LiveCycleRecord,val targets:Map<String
             delay(3000)
         }
     }
-    val item=data
+    return data to error
+}
+@Composable internal fun LiveVisualCyclePanel(item:VisualCycle?,error:Boolean,count:Int){
     if(item==null){
-        TradeVisualCard("Расчёт TP / SL · USDT"){
-            Text(if(error)"Не удалось прочитать сохранённый план" else "Параметры появятся после проверки конкретного прогноза или подготовки сделки LIVE.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        TradeVisualCard("Сопровождение позиции"){
-            Text("Нет данных о связанном цикле LIVE",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        return
+        EmptyTradeEstimate(count,if(error)"Не удалось прочитать план" else "Нет рассчитанной сделки · выполните проверку готовности прогноза")
+        EmptyLiveProgress(count)
+    }else{
+        TradeEstimatePanel(item.plan.side=="BUY",item.entry(),item.plan.stop,item.quantities(),item.prices(),item.plan.fee)
+        val r=item.record
+        if(r!=null)LiveProgressVisual(r.state,item.targets,item.checked,item.settlement)
+        else EmptyLiveProgress(item.plan.targets.size)
     }
-    val s=item.record.state
-    val p=s.plan
-    TradeVisualCard("Параметры "+p.symbol){
-        Text(when(s.phase){LiveCyclePhase.READY->"Сохранённый план · вход не отправлен";LiveCyclePhase.DONE->"Последний завершённый цикл";else->"Активный цикл · "+s.phase.name},style=MaterialTheme.typography.labelSmall,color=Amber)
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-            MetricTile("Плечо плана","×"+p.leverage,Modifier.weight(1f))
-            MetricTile("Маржа плана",p.margin.setScale(6,java.math.RoundingMode.CEILING).stripTrailingZeros().toPlainString(),Modifier.weight(1f))
-            MetricTile("Номинал плана",p.notional.stripTrailingZeros().toPlainString(),Modifier.weight(1f))
+    Text("Расчёты оценочные, без funding и проскальзывания. Исполнения подтверждаются биржей.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+}
+@Composable private fun EmptyLiveProgress(count:Int){
+    TradeVisualCard("Сопровождение позиции"){
+        val n=if(count in 1..3)count else 3
+        val names=buildList{
+            add("Вход исполнен");add("Stop Loss установлен");add("Цели размещены")
+            repeat(n){i->add("TP"+(i+1)+" исполнен");if(i<n-1)add(if(i==0)"SL перенесён в безубыток" else "SL перенесён на TP1")}
         }
-        Text("USDT · исходный план, не текущий биржевой остаток",style=MaterialTheme.typography.labelSmall)
-        Text("Исполнено: "+s.filled.toPlainString()+" · средняя цена: "+(s.average?.toPlainString()?:"—"),style=MaterialTheme.typography.bodySmall)
+        names.forEach{label->
+            Row(Modifier.fillMaxWidth().heightIn(min=26.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                Text("○",color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.titleMedium)
+                Text(label,Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
+                Text("—",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Text("Нет подтверждённого входа LIVE",style=MaterialTheme.typography.labelSmall,color=Amber)
     }
-    val q=if(s.allocation.isNotEmpty())s.allocation.map{it.qty}else p.quantities
-    val prices=if(s.allocation.isNotEmpty())s.allocation.map{it.price}else p.targets
-    TradeEstimatePanel(p.side=="BUY",s.average?:p.entry,p.stop,q,prices,p.fee)
-    LiveProgressVisual(s,item.targets,item.checked,item.settlement)
 }
 @Composable internal fun LiveProgressVisual(s:LiveCycleState,targets:Map<String,LiveJournalRow>,now:Long,settlement:JSONObject?){
     TradeVisualCard("Сопровождение позиции"){
@@ -70,7 +90,7 @@ private data class VisualCycle(val record:LiveCycleRecord,val targets:Map<String
         @Composable fun step(title:String,detail:String,done:Boolean,at:Long?=null,last:Boolean=false){
             val ink=if(done)Positive else MaterialTheme.colorScheme.onSurfaceVariant
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.Top,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                Canvas(Modifier.width(23.dp).height(42.dp)){
+                Canvas(Modifier.width(23.dp).height(34.dp)){
                     val c=Offset(size.width/2,10.dp.toPx());val radius=8.dp.toPx()
                     if(!last)drawLine(ink.copy(alpha=.35f),Offset(c.x,c.y+radius),Offset(c.x,size.height),2.dp.toPx(),StrokeCap.Round)
                     if(done){
@@ -81,7 +101,7 @@ private data class VisualCycle(val record:LiveCycleRecord,val targets:Map<String
                     }else drawCircle(ink.copy(alpha=.7f),radius,c,style=androidx.compose.ui.graphics.drawscope.Stroke(1.6.dp.toPx()))
                 }
                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
-                    Text(title,style=MaterialTheme.typography.bodyMedium,color=if(done)MaterialTheme.colorScheme.onSurface else ink)
+                    Text(title,style=MaterialTheme.typography.bodySmall,color=if(done)MaterialTheme.colorScheme.onSurface else ink)
                     Text(detail,style=MaterialTheme.typography.labelSmall,color=ink)
                 }
                 Text(time(at),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant,textAlign=TextAlign.End)

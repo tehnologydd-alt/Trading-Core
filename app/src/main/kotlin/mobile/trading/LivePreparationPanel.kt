@@ -14,28 +14,29 @@ import java.math.BigDecimal
     val context=LocalContext.current.applicationContext
     val store=remember{LivePreparationStore(context)}
     var mode by remember{mutableStateOf(store.mode())}
-    var showRisk by remember{mutableStateOf(true)}
     var error by remember{mutableStateOf<String?>(null)}
-    Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-        Text("Настройки исполнения LIVE",style=MaterialTheme.typography.titleMedium)
-        Text("Реальные входы только после явного подтверждения. Автовход после перезапуска выключен.",color=Amber,style=MaterialTheme.typography.bodySmall)
+    var technical by remember{mutableStateOf(false)}
+    val (visual,visualError)=rememberLiveVisualCycle(context,account)
+    DemoRiskPanel(store.risk,"LIVE",snapshot,stale,visual){count->
+        LiveVisualCyclePanel(visual,visualError,count)
+    }
+    LiveEntryControlPanel(context)
+    TradeVisualCard("Режим входа LIVE"){
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
             listOf("MANUAL" to "Ручной","AUTO" to "Авто").forEach{(v,label)->
                 FilterChip(selected=mode==v,onClick={try{store.saveMode(v);mode=v;error=null}catch(e:Exception){error=e.message}},label={Text(label)})
             }
         }
-        Text("Сопровождение независимо от режима входа: биржевой SL, TP, контроль остатка.",style=MaterialTheme.typography.bodySmall)
-        OutlinedButton(onClick={showRisk=!showRisk}){Text(if(showRisk)"Скрыть настройки" else "Настройки сделок LIVE")}
-
+        Text("Сопровождение автоматически. Реальные входы требуют разрешения.",style=MaterialTheme.typography.labelSmall,color=Amber)
         error?.let{Text(it,color=Amber)}
-        Text("Тест API не требует пополнения счёта и не создаёт биржевой ордер. Полная проверка готовности учитывает реальный баланс.",style=MaterialTheme.typography.labelSmall)
+    }
+    OutlinedButton(onClick={technical=!technical},modifier=Modifier.fillMaxWidth()){Text(if(technical)"Скрыть диагностику LIVE" else "Диагностика и журналы LIVE")}
+    if(technical){
+        Text("Тест API не создаёт ордер и не меняет плечо.",style=MaterialTheme.typography.labelSmall)
         if(DemoVault(context,AccountEnvironment.LIVE).exists())LiveApiDiagnostic("BTCUSDT","BUY")
-    }}
-    if(showRisk)DemoRiskPanel(store.risk,"LIVE",snapshot,stale)
-    LiveVisualCyclePanel(context,account)
-    LiveEntryControlPanel(context)
-    LiveCycleStatusPanel(context)
-    LiveValidationJournalPanel(context)
+        LiveCycleStatusPanel(context)
+        LiveValidationJournalPanel(context)
+    }
 }
 @Composable internal fun LiveForecastCheck(f:TrackedForecast){
     val context=LocalContext.current.applicationContext

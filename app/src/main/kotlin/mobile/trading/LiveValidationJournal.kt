@@ -35,6 +35,16 @@ internal class LiveValidationJournal(context:Context):SQLiteOpenHelper(context.a
         require(LiveValidationLifecycle.transition(LiveValidationStatus.TEST_PENDING,status)&&now>0)
         check(writableDatabase.update("validation",ContentValues().apply{put("status",status.name);put("checked",now);put("detail",detail)},"seq=? AND status=?",arrayOf(seq.toString(),LiveValidationStatus.TEST_PENDING.name))==1)
     }
+    fun latestAcceptedPlan(account:String):Pair<LiveOrderPlan,Long>?{
+        require(account.matches(Regex("[a-f0-9]{64}")))
+        return readableDatabase.rawQuery("SELECT signal,symbol,plan,checked FROM validation WHERE account=? AND status='TEST_ACCEPTED' ORDER BY seq DESC LIMIT 1",arrayOf(account)).use{c->
+            if(!c.moveToFirst())null else {
+                val j=JSONObject(c.getString(2))
+                fun decimals(key:String)=j.getJSONArray(key).let{a->List(a.length()){a.getString(it).toBigDecimal()}}
+                LiveOrderPlan(c.getString(0),c.getString(1),j.getString("side"),j.getString("entry").toBigDecimal(),j.getString("stop").toBigDecimal(),decimals("quantities"),decimals("targets"),j.getInt("leverage"),j.getString("fee").toBigDecimal()) to c.getLong(3)
+            }
+        }
+    }
     fun latest(account:String):List<LiveValidationRow>{
         require(account.matches(Regex("[a-f0-9]{64}")))
         return readableDatabase.rawQuery("SELECT client_id,symbol,mode,status,checked,detail FROM validation WHERE account=? ORDER BY seq DESC LIMIT 30",arrayOf(account)).use{c->buildList{

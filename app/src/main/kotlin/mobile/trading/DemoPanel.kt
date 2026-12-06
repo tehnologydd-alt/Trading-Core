@@ -68,6 +68,15 @@ import core.LiveCycleRecord
             if(autoRefresh)delay(retry)
         }while(autoRefresh && isActive)
     }
+    val displayed=if(configured&&accountFingerprint.isNotBlank()&&observed.account==accountFingerprint&&(observed.snapshot?.received?:0)>(snapshot?.received?:0))observed.snapshot else snapshot
+    val visualStale=stale||(displayed?.let{System.currentTimeMillis()-it.received !in 0..30_000}?:true)
+    if(live)LivePreparationPanel(displayed,visualStale,if(configured)accountFingerprint else "")
+    var showConnection by remember(environment){mutableStateOf(false)}
+    if(live&&configured){
+        OutlinedButton(onClick={showConnection=!showConnection},modifier=Modifier.fillMaxWidth()){Text(if(showConnection)"Скрыть подключение Binance" else "Подключение Binance LIVE")}
+        if(stale)Text(error?:"Снимок счёта устарел",color=Amber,style=MaterialTheme.typography.bodySmall)
+    }
+    if(!live||!configured||showConnection){
     SectionHeading("Binance $mode",if(live)"USDⓈ-M Futures · реальный счёт" else "USDⓈ-M Futures · тестовое исполнение")
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -134,9 +143,8 @@ import core.LiveCycleRecord
             error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
         }
     }
-    val displayed=if(configured&&accountFingerprint.isNotBlank()&&observed.account==accountFingerprint&&(observed.snapshot?.received?:0)>(snapshot?.received?:0))observed.snapshot else snapshot
-    val visualStale=stale||(displayed?.let{System.currentTimeMillis()-it.received !in 0..30_000}?:true)
-    if(live)LivePreparationPanel(displayed,visualStale,if(configured)accountFingerprint else "")
+
+    }
     if(!live && configured) {
         val automatic=DemoAutoPanel()
         val riskStore=remember{DemoRiskStore(context.applicationContext,{core.PaperManager(runtime.ledger).risk()})}

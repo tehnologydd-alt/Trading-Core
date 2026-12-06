@@ -3,6 +3,8 @@ package mobile.trading
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -19,19 +21,78 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 import core.TradeEstimate
 
+@Composable internal fun TradeGlyph(kind:String){
+    val ink=Color(0xFF38A8FC)
+    Canvas(Modifier.size(24.dp)){
+        val w=size.width;val h=size.height;val sw=1.8.dp.toPx()
+        fun l(x:Float,y:Float,a:Float,b:Float)=drawLine(ink,Offset(w*x,h*y),Offset(w*a,h*b),sw,StrokeCap.Round)
+        fun rect(x:Float,y:Float,ww:Float,hh:Float)=drawRoundRect(ink,Offset(w*x,h*y),androidx.compose.ui.geometry.Size(w*ww,h*hh),androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()),style=androidx.compose.ui.graphics.drawscope.Stroke(sw))
+        when(kind){
+            "wallet"->{rect(.14f,.22f,.72f,.59f);rect(.58f,.42f,.32f,.24f);l(.2f,.34f,.8f,.34f)}
+            "link"->{l(.23f,.62f,.42f,.43f);l(.58f,.57f,.77f,.38f);l(.30f,.77f,.15f,.62f);l(.15f,.62f,.15f,.48f);l(.15f,.48f,.38f,.25f);l(.62f,.75f,.85f,.52f);l(.85f,.52f,.85f,.38f);l(.85f,.38f,.70f,.23f)}
+            "layers"->{for(y in listOf(.08f,.31f,.54f)){l(.12f,y+.17f,.50f,y);l(.50f,y,.88f,y+.17f);l(.88f,y+.17f,.50f,y+.34f);l(.50f,y+.34f,.12f,y+.17f)}}
+            "calculator"->{rect(.23f,.10f,.54f,.80f);l(.30f,.31f,.70f,.31f);for(y in listOf(.48f,.65f,.79f)){l(.33f,y,.41f,y);l(.59f,y,.67f,y)}}
+            "timeline"->{for(y in listOf(.22f,.50f,.78f)){drawCircle(ink,w*.045f,Offset(w*.18f,h*y));l(.34f,y,.87f,y)}}
+            else->{drawCircle(ink,w*.39f,style=androidx.compose.ui.graphics.drawscope.Stroke(sw));drawCircle(ink,w*.23f,style=androidx.compose.ui.graphics.drawscope.Stroke(sw));drawCircle(ink,w*.07f)}
+        }
+    }
+}
 @Composable internal fun TradeVisualCard(title:String,content:@Composable ColumnScope.()->Unit){
-    Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),border=BorderStroke(1.dp,MaterialTheme.colorScheme.outline.copy(alpha=.35f))){
-        Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                val ink=MaterialTheme.colorScheme.primary
-                Canvas(Modifier.size(20.dp)){
-                    drawCircle(ink,radius=size.minDimension*.40f,style=androidx.compose.ui.graphics.drawscope.Stroke(1.8.dp.toPx()))
-                    drawCircle(ink,radius=size.minDimension*.13f)
-                }
-                Text(title,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+    Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(13.dp),colors=CardDefaults.cardColors(containerColor=Color(0xFF101923)),border=BorderStroke(1.dp,Color(0xFF30465B))){
+        Column(Modifier.background(Brush.verticalGradient(listOf(Color(0xFF172433),Color(0xFF0D151F)))).padding(10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+            if(title.isNotBlank())Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                TradeGlyph(when{title.startsWith("Параметры")->"layers";title.startsWith("Расчёт")->"calculator";title.startsWith("Сопровождение")->"timeline";else->"target"})
+                Text(title,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold,color=Color(0xFFF2F6FA))
             }
             content()
         }
+    }
+}
+@Composable internal fun TradeMetric(label:String,value:String,modifier:Modifier=Modifier){
+    Surface(modifier=modifier,shape=RoundedCornerShape(10.dp),color=Color(0xFF192838),border=BorderStroke(1.dp,Color(0xFF30465B))){
+        Column(Modifier.padding(horizontal=7.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+            Text(label,style=MaterialTheme.typography.labelSmall,color=Color(0xFFB8CDDF),maxLines=2)
+            Text(value,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold,color=Color.White)
+        }
+    }
+}
+@Composable internal fun TradeTableHeader(){
+    Row(Modifier.fillMaxWidth().background(Color(0xFF192838),RoundedCornerShape(7.dp)).padding(horizontal=5.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically){
+        Text("Уровень",Modifier.weight(.82f),style=MaterialTheme.typography.labelSmall,color=Color(0xFFC4D7E8))
+        Text("Цена",Modifier.weight(1.25f),style=MaterialTheme.typography.labelSmall,textAlign=TextAlign.End)
+        Text("Объём",Modifier.weight(.78f),style=MaterialTheme.typography.labelSmall,textAlign=TextAlign.End)
+        Text("Чистый P&L",Modifier.weight(1.35f),style=MaterialTheme.typography.labelSmall,textAlign=TextAlign.End)
+    }
+}
+@Composable internal fun TradeTableLine(label:String,px:String,share:String,net:String,ink:Color,netInk:Color){
+    Row(Modifier.fillMaxWidth().padding(horizontal=5.dp,vertical=2.dp),verticalAlignment=Alignment.CenterVertically){
+        Box(Modifier.weight(.82f)){StatusPill(label,ink)}
+        Text(px,Modifier.weight(1.25f),style=MaterialTheme.typography.bodySmall,textAlign=TextAlign.End)
+        Text(share,Modifier.weight(.78f),style=MaterialTheme.typography.bodySmall,textAlign=TextAlign.End)
+        Text(net,Modifier.weight(1.35f),style=MaterialTheme.typography.bodySmall,textAlign=TextAlign.End,fontWeight=FontWeight.SemiBold,color=netInk)
+    }
+    HorizontalDivider(color=Color(0xFF30465B).copy(alpha=.5f))
+}
+@Composable internal fun TradeTotals(all:String,stop:String,allInk:Color,stopInk:Color){
+    Row(Modifier.fillMaxWidth().background(Color(0xFF192838),RoundedCornerShape(8.dp)).padding(7.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        Column(Modifier.weight(1f)){
+            Text("Все цели",style=MaterialTheme.typography.labelSmall)
+            Text(all,style=MaterialTheme.typography.titleMedium,color=allInk,fontWeight=FontWeight.Bold)
+        }
+        Column(Modifier.weight(1f)){
+            Text("Исходный SL",style=MaterialTheme.typography.labelSmall)
+            Text(stop,style=MaterialTheme.typography.titleMedium,color=stopInk,fontWeight=FontWeight.Bold)
+        }
+    }
+}
+@Composable internal fun EmptyTradeEstimate(count:Int,detail:String){
+    TradeVisualCard("Расчёт TP / SL · USDT"){
+        TradeTableHeader()
+        val ink=MaterialTheme.colorScheme.onSurfaceVariant
+        repeat(if(count in 1..3)count else 3){TradeTableLine("TP"+(it+1),"—","—","—",Positive,ink)}
+        TradeTableLine("SL","—","—","—",Negative,ink)
+        TradeTotals("—","—",ink,ink)
+        Text(detail,style=MaterialTheme.typography.labelSmall,color=ink)
     }
 }
 private fun money(n:BigDecimal):String{
@@ -48,36 +109,13 @@ private fun money(n:BigDecimal):String{
         }
         val total=quantities.fold(BigDecimal.ZERO,BigDecimal::add)
         Text("Вход "+entry.stripTrailingZeros().toPlainString()+" · объём "+total.stripTrailingZeros().toPlainString(),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant,RoundedCornerShape(8.dp)).padding(horizontal=5.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically){
-            Text("Уровень",Modifier.weight(.82f),style=MaterialTheme.typography.labelSmall)
-            Text("Цена",Modifier.weight(1.25f),style=MaterialTheme.typography.labelSmall,textAlign=TextAlign.End)
-            Text("Объём",Modifier.weight(.78f),style=MaterialTheme.typography.labelSmall,textAlign=TextAlign.End)
-            Text("Чистый P&L",Modifier.weight(1.35f),style=MaterialTheme.typography.labelSmall,textAlign=TextAlign.End)
-        }
-        @Composable fun line(label:String,px:BigDecimal,share:String,net:BigDecimal,ink:Color){
-            Row(Modifier.fillMaxWidth().padding(horizontal=5.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
-                Box(Modifier.weight(.82f)){StatusPill(label,ink)}
-                Text(px.stripTrailingZeros().toPlainString(),Modifier.weight(1.25f),style=MaterialTheme.typography.bodySmall,textAlign=TextAlign.End)
-                Text(share,Modifier.weight(.78f),style=MaterialTheme.typography.bodySmall,textAlign=TextAlign.End)
-                Text(money(net),Modifier.weight(1.35f),style=MaterialTheme.typography.bodySmall,textAlign=TextAlign.End,fontWeight=FontWeight.SemiBold,color=if(net.signum()>=0)Positive else Negative)
-            }
-            HorizontalDivider(color=MaterialTheme.colorScheme.outline.copy(alpha=.18f))
-        }
+        TradeTableHeader()
         estimate.targets.forEachIndexed{i,t->
             val percent=t.qty.multiply(BigDecimal(100)).divide(total,1,RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()+"%"
-            line(labels.getOrNull(i)?:"TP",t.price,percent,t.net,Positive)
+            TradeTableLine(labels.getOrNull(i)?:"TP",t.price.stripTrailingZeros().toPlainString(),percent,money(t.net),Positive,if(t.net.signum()>=0)Positive else Negative)
         }
-        line("SL",stop,"100%",estimate.stopNet,Negative)
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-            Column(Modifier.weight(1f).background(Positive.copy(alpha=.09f),RoundedCornerShape(10.dp)).padding(9.dp)){
-                Text("Все цели",style=MaterialTheme.typography.labelSmall)
-                Text(money(estimate.totalNet),style=MaterialTheme.typography.titleMedium,color=if(estimate.totalNet.signum()>=0)Positive else Negative)
-            }
-            Column(Modifier.weight(1f).background(Negative.copy(alpha=.09f),RoundedCornerShape(10.dp)).padding(9.dp)){
-                Text("Исходный SL",style=MaterialTheme.typography.labelSmall)
-                Text(money(estimate.stopNet),style=MaterialTheme.typography.titleMedium,color=if(estimate.stopNet.signum()>=0)Positive else Negative)
-            }
-        }
+        TradeTableLine("SL",stop.stripTrailingZeros().toPlainString(),"100%",money(estimate.stopNet),Negative,if(estimate.stopNet.signum()>=0)Positive else Negative)
+        TradeTotals(money(estimate.totalNet),money(estimate.stopNet),if(estimate.totalNet.signum()>=0)Positive else Negative,if(estimate.stopNet.signum()>=0)Positive else Negative)
         Text("Комиссии всех целей ≈ "+estimate.totalFees.stripTrailingZeros().toPlainString()+" USDT",style=MaterialTheme.typography.labelSmall)
         Text("Расчёт полного плана · не исполнение. Учтены оценочные комиссии входа и выхода; без funding и проскальзывания.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
     }

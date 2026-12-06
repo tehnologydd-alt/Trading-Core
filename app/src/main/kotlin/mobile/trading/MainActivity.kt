@@ -128,8 +128,9 @@ private enum class Screen(val title: String) {
             NavigationBarItem(selected = tab == screen.name, onClick = { tab = screen.name; refresh++ }, icon = { NavGlyph(screen.ordinal,tab==screen.name) }, label = { Text(screen.title,style=MaterialTheme.typography.labelSmall,maxLines=1) })
         } }
     }) { padding ->
-        val scroll = remember(tab,settings,settingsTab) { ScrollState(0) }
-        Column(Modifier.padding(padding).fillMaxSize().verticalScroll(scroll).padding(horizontal=16.dp,vertical=12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        val scroll = remember(tab,settings,settingsTab,accountView) { ScrollState(0) }
+        val compactLive=!settings&&tab==Screen.TRADING.name&&accountView=="LIVE"
+        Column(Modifier.padding(padding).fillMaxSize().verticalScroll(scroll).padding(horizontal=if(compactLive)10.dp else 16.dp,vertical=if(compactLive)8.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(if(compactLive)7.dp else 12.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) { Text(if(settings) "Настройки" else "TRADING CORE",style=MaterialTheme.typography.titleLarge); Text(if(settings) "Управление приложением" else Screen.valueOf(tab).title,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant) }
                 OutlinedButton(onClick = { settings = !settings }) { Text(if(settings) "Назад" else "Настройки") }
@@ -142,7 +143,7 @@ private enum class Screen(val title: String) {
                     0 -> FilterPanel(filters)
                     1 -> RiskPanel(paper)
                     3 -> NotificationSettingsPanel()
-                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — отдельное реальное исполнение с явным включением."); InfoCard("Trading Core","Версия 0.18.29 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
+                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — отдельное реальное исполнение с явным включением."); InfoCard("Trading Core","Версия 0.18.30 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
                 }
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
