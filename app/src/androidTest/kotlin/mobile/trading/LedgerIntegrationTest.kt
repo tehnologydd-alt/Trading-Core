@@ -138,7 +138,7 @@ class LedgerIntegrationTest {
             assertEquals(virtual.copy(maxPositions=3,breakEven=true),store.read())
             virtual=RiskPolicy(leverage=3)
             assertEquals(12,store.read().leverage)
-            val saved=store.read().copy(leverage=20,maxNotional=30.5,riskPercent=0.5,dailyLoss=12.0,maxPositions=2,breakEven=true)
+            val saved=store.read().copy(leverage=20,maxNotional=30.5,riskPercent=0.5,dailyLoss=12.0,maxPositions=2,breakEven=true,targetCount=2)
             store.save(saved)
             assertEquals(saved,DemoRiskStore(context,{virtual},name).read())
             assertEquals(3,virtual.leverage)
@@ -156,7 +156,7 @@ class LedgerIntegrationTest {
             val paper=PaperManager(ledger)
             paper.newAccount(100.0);paper.deposit(50.0)
             assertEquals(150.0,paper.snapshot().first.balance,0.000001)
-            paper.configureRisk(RiskPolicy(leverage=20))
+            paper.configureRisk(RiskPolicy(leverage=20,targetCount=2))
             val tracker=ForecastTracker(ledger)
             tracker.configureAssets(setOf("BTCUSDT","ETHUSDT"))
             fun candidate(asset:String,id:String)=Candidate(id,SignalKey(asset,60000,Setup.BREAKOUT,Phase.RANGE,Side.LONG),100,100.0,90.0,listOf(110.0,120.0,130.0))
@@ -170,12 +170,13 @@ class LedgerIntegrationTest {
             assertFalse(ledger.pendingEvents().any{it.seq==first.seq})
             ledger.snapshotTo(copy)
             SQLiteDatabase.openDatabase(copy.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{db->
-                assertEquals(11,db.version)
+                assertEquals(12,db.version)
                 db.rawQuery("SELECT COUNT(*) FROM virtual_deposit",null).use{c->assertTrue(c.moveToFirst());assertEquals(1,c.getInt(0))}
             }
             ledger.close();ledger=SqlLedger(context,dbName)
             assertEquals(150.0,PaperManager(ledger).snapshot().first.balance,0.000001)
             assertEquals(20,PaperManager(ledger).risk().leverage)
+            assertEquals(2,PaperManager(ledger).risk().targetCount)
             ForecastTracker(ledger).gap(400)
             assertEquals(ForecastStatus.UNVERIFIED,ledger.trackingTransaction{tracked("eth")!!.status})
         }finally{ledger.close();copy.delete();SQLiteDatabase.deleteDatabase(dbFile)}
@@ -188,13 +189,14 @@ class LedgerIntegrationTest {
         val ledger=SqlLedger(context,name)
         try{
             val manager=PaperManager(ledger)
-            manager.newAccount(100.0);manager.deposit(25.0);manager.configureRisk(RiskPolicy(leverage=17))
+            manager.newAccount(100.0);manager.deposit(25.0);manager.configureRisk(RiskPolicy(leverage=17,targetCount=1))
             manager.setEnabled(true);ledger.snapshotTo(copy)
             manager.deposit(500.0)
             assertEquals(625.0,manager.snapshot().first.balance,0.000001)
             ledger.restoreSnapshot(copy,setOf("BTCUSDT"))
             assertEquals(125.0,manager.snapshot().first.balance,0.000001)
             assertEquals(17,manager.risk().leverage)
+            assertEquals(1,manager.risk().targetCount)
             assertFalse(manager.snapshot().third)
             manager.deposit(1.0)
             try{ledger.restoreSnapshot(copy,setOf("BTCUSDT")){error("test rollback")};fail("Expected rollback")}catch(_:IllegalStateException){}
@@ -218,6 +220,7 @@ class LedgerIntegrationTest {
                 names.forEach{db.execSQL("DROP TRIGGER "+it)}
                 db.execSQL("DROP TABLE monitor_event")
                 db.execSQL("DROP TABLE virtual_entry_audit")
+                db.execSQL("DROP TABLE risk_target_count")
                 db.execSQL("DROP TABLE virtual_target_plan")
                 db.execSQL("DROP TABLE virtual_funding_charge")
                 db.execSQL("DROP TABLE virtual_fill")

@@ -83,7 +83,13 @@ import org.json.JSONObject
     if(p?.status==PaperStatus.OPEN)Text("VIRTUAL · SL "+price(virtualProtectiveStop(p,candidate))+" · "+when{p.stopStage>=2->"TP1";p.stopStage>=1->"безубыток";else->"исходный"},style=MaterialTheme.typography.bodySmall)
     if(p!=null){
         Text("VIRTUAL · исполнено целей "+p.hits+" / "+p.targetCount,style=MaterialTheme.typography.labelSmall)
-        if(p.status==PaperStatus.OPEN)TradeEstimatePanel(p.side==Side.LONG,BigDecimal.valueOf(p.entry),BigDecimal.valueOf(candidate.invalidation),List(p.targetCount){BigDecimal.valueOf(p.targetQuantity(it))},candidate.targets.take(p.targetCount).map{BigDecimal.valueOf(it)},BigDecimal.valueOf(p.feeRate))
+        if(p.status==PaperStatus.OPEN){
+            val currentStop=virtualProtectiveStop(p,candidate)
+            val sign=if(p.side==Side.LONG)1 else -1
+            val net=p.realized+sign*(currentStop-p.entry)*p.remaining-currentStop*p.remaining*p.feeRate
+            Text("VIRTUAL · итог при текущем SL ≈ "+java.math.BigDecimal.valueOf(net).setScale(6,java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()+" USDT · без будущего funding",color=if(net>=0)Positive else Negative,style=MaterialTheme.typography.bodySmall)
+            TradeEstimatePanel(p.side==Side.LONG,BigDecimal.valueOf(p.entry),BigDecimal.valueOf(candidate.invalidation),List(p.targetCount){BigDecimal.valueOf(p.targetQuantity(it))},candidate.targets.take(p.targetCount).map{BigDecimal.valueOf(it)},BigDecimal.valueOf(p.feeRate))
+        }
     }
     val live=info?.live?.state
     val liveResult=info?.liveSettlement
@@ -105,6 +111,26 @@ import org.json.JSONObject
             val q=if(live.allocation.isNotEmpty())live.allocation.map{it.qty}else live.plan.quantities
             val prices=if(live.allocation.isNotEmpty())live.allocation.map{it.price}else live.plan.targets
             TradeEstimatePanel(live.plan.side=="BUY",live.average?:live.plan.entry,live.plan.stop,q,prices,live.plan.fee)
+        }
+        if(live.allocation.isNotEmpty()){
+            Text("LIVE · цели по ответам Binance",style=MaterialTheme.typography.titleSmall)
+            live.allocation.forEachIndexed{i,t->
+                val row=info?.liveTargets?.get(live.child("t"+i))
+                val v=row?.value
+                val valid=v!=null&&v.symbol==live.plan.symbol&&v.side==live.opposite&&v.positionSide=="BOTH"&&v.reduceOnly&&v.quantity.compareTo(t.qty)==0
+                val evidence=TargetObservation.orderEvidence(true,if(valid)v?.orderId else null,if(valid)v?.status else null,t.qty.toPlainString(),if(valid)v?.executed?.toPlainString() else null,row!=null&&now-row.checked in 0..30_000)
+                val status=when(evidence){
+                    TargetObservation.OrderEvidence.FILLED->"Исполнен ✓"
+                    TargetObservation.OrderEvidence.OPEN->"Размещён"
+                    TargetObservation.OrderEvidence.PARTIAL->"Частично исполнен"
+                    TargetObservation.OrderEvidence.STALE->"Последнее: "+v?.status+" · устарело"
+                    TargetObservation.OrderEvidence.TERMINAL->v?.status?:"Завершён"
+                    TargetObservation.OrderEvidence.NOT_PLACED->"Не размещён"
+                    TargetObservation.OrderEvidence.INCONSISTENT->"Расхождение"
+                    else->"Нет подтверждения"
+                }
+                Text("TP"+(i+1)+" · "+t.price.toPlainString()+" · "+(if(valid)v?.executed?.toPlainString() else "—")+" / "+t.qty.toPlainString()+" · "+status,color=if(evidence==TargetObservation.OrderEvidence.FILLED)Positive else MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+            }
         }
         if(live.phase!=LiveCyclePhase.DONE)Text("Последний SL "+(live.activePrice?.toPlainString()?:"не подтверждён")+" · ступень "+live.stage+" · "+live.message,style=MaterialTheme.typography.bodySmall)
         if(liveResult?.optString("status")=="VERIFIED"){

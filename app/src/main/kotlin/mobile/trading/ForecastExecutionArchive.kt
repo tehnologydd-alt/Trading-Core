@@ -42,7 +42,7 @@ internal class DemoExecutionArchive(context:Context):SQLiteOpenHelper(context.ap
         }}
     }
 }
-internal data class ForecastExecution(val paper:PaperPosition?,val demo:JSONObject?,val fills:List<DemoFill>,val settlement:JSONObject?=null,val virtualEntry:VirtualEntryResult?=null,val live:LiveCycleRecord?=null,val liveSettlement:JSONObject?=null)
+internal data class ForecastExecution(val paper:PaperPosition?,val demo:JSONObject?,val fills:List<DemoFill>,val settlement:JSONObject?=null,val virtualEntry:VirtualEntryResult?=null,val live:LiveCycleRecord?=null,val liveSettlement:JSONObject?=null,val liveTargets:Map<String,LiveJournalRow> = emptyMap())
 internal fun loadForecastExecutions(context:Context,ledger:SqlLedger,ids:Set<String>):Map<String,ForecastExecution>{
     if(ids.isEmpty())return emptyMap()
     val (paper,audit)=ledger.trackingTransaction{val tx=this as PaperTransaction;ids.associateWith{tx.paperPosition(it)} to ids.associateWith{virtualEntry(it)}}
@@ -63,6 +63,8 @@ internal fun loadForecastExecutions(context:Context,ledger:SqlLedger,ids:Set<Str
             targets?.keys()?.forEach{k->targets.optJSONObject(k)?.optString("orderId")?.takeIf{it.matches(Regex("[0-9]+"))&&it!="0"}?.let{orderIds.add(it)}}
             db.fillsForOrders(s.getString("account"),s.getString("symbol"),orderIds)
         }
-        ForecastExecution(paper[id],s,fills,s?.let{settlements.settlement(it.getString("account"),id)},audit[id],live?.first?.get(id),live?.second?.get(id))
+        val cycle=live?.first?.get(id)
+        val targets=cycle?.let{r->runCatching{LiveOrderJournal(context).use{it.cycleTargets(r)}}.getOrDefault(emptyMap())}.orEmpty()
+        ForecastExecution(paper[id],s,fills,s?.let{settlements.settlement(it.getString("account"),id)},audit[id],cycle,live?.second?.get(id),targets)
     }}}
 }

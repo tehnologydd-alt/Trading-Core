@@ -65,6 +65,11 @@ internal class LiveOrderJournal(context:Context):SQLiteOpenHelper(context.applic
     }
     fun pending(account:String)=read(readableDatabase,"account=? AND status IN ('NEW','PARTIALLY_FILLED')",arrayOf(account),"checked ASC LIMIT 10")
     fun latest(account:String)=read(readableDatabase,"account=?",arrayOf(account),"updated DESC LIMIT 50")
+    fun cycleTargets(r:LiveCycleRecord):Map<String,LiveJournalRow>{
+        val state=r.state
+        val ids=(0..2).map{state.child("t"+it)}
+        return read(readableDatabase,"account=? AND symbol=? AND client IN (?,?,?)",arrayOf(r.account,state.plan.symbol,*ids.toTypedArray()),"updated DESC").groupBy{it.value.clientId}.mapNotNull{(id,rows)->rows.singleOrNull()?.let{id to it}}.toMap()
+    }
     @Synchronized fun save(account:String,v:LiveOrderObservation,checked:Long){
         require(account.matches(Regex("[a-f0-9]{64}"))&&checked>0)
         val db=writableDatabase;db.beginTransaction()

@@ -39,6 +39,14 @@ import core.AccountEnvironment
     val screenQuotes by screenBook.state.collectAsState()
     var accountFingerprint by remember{mutableStateOf("")}
     var cycles by remember{mutableStateOf<List<org.json.JSONObject>>(emptyList())}
+    var liveCycles by remember{mutableStateOf<List<LiveCycleRecord>>(emptyList())}
+    LaunchedEffect(live,configured,accountFingerprint){
+        liveCycles=emptyList()
+        if(live&&configured&&accountFingerprint.isNotBlank())while(true){
+            liveCycles=withContext(Dispatchers.IO){runCatching{LiveCycleDb(context).use{it.active()}.filter{it.account==accountFingerprint}}.getOrDefault(emptyList())}
+            delay(1000)
+        }
+    }
     LaunchedEffect(live,configured){if(!live&&configured){while(true){cycles=DemoAutoStore(context).states();delay(1000)}}}
     // One sequential refresh loop, cancelled when DEMO leaves composition.
     LaunchedEffect(configured,autoRefresh,refreshRequest){
@@ -158,7 +166,13 @@ import core.AccountEnvironment
         SectionHeading("Позиции · ${s.positions.size}",if(live)"Все активы реального счёта" else "Все активы тестового счёта")
         if(s.positions.isEmpty())Text(if(stale||System.currentTimeMillis()-s.received>30_000) "Последний снимок без позиций · требуется обновление" else "Открытых позиций нет")
         s.positions.forEach{p->key(p.symbol,p.positionSide){
-            ExchangePositionCard(p,s,mode,if(live)null else observedOwner(p,s,cycles,accountFingerprint),stale||System.currentTimeMillis()-s.received>30_000,bookState.quotes[p.symbol])
+            val linked=if(live)liveCycles.singleOrNull{r->
+                val c=r.state
+                c.plan.symbol==p.symbol&&c.plan.side==(if(p.side=="LONG")"BUY" else "SELL")&&c.average?.compareTo(p.entry.toBigDecimalOrNull()?:java.math.BigDecimal.ZERO)==0&&
+                    p.amount.toBigDecimalOrNull()?.abs()?.let{it<=c.filled}==true&&
+                    (s.orders+s.conditionalOrders.orEmpty()).any{o->o.symbol==p.symbol&&o.clientId in (listOfNotNull(c.activeStop,c.pendingStop)+(0..2).map{c.child("t"+it)})}
+            }?.state else null
+            ExchangePositionCard(p,s,mode,if(live)null else observedOwner(p,s,cycles,accountFingerprint),stale||System.currentTimeMillis()-s.received>30_000,bookState.quotes[p.symbol],linked)
         }}
         SectionHeading("Обычные ордера · ${s.orders.size}","Данные Binance $mode")
         if(s.orders.isEmpty())Text("Нет открытых ордеров")

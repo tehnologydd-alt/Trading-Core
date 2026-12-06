@@ -22,12 +22,13 @@ private fun decimal(v:String?)=v?.toBigDecimalOrNull()
         Text(value,style=MaterialTheme.typography.bodyMedium)
     }
 }
-@Composable internal fun ExchangePositionCard(p:DemoPosition,s:DemoSnapshot,mode:String,owner:JSONObject?,stale:Boolean,streamQuote:core.TimedTopQuote?=null){
+@Composable internal fun ExchangePositionCard(p:DemoPosition,s:DemoSnapshot,mode:String,owner:JSONObject?,stale:Boolean,streamQuote:core.TimedTopQuote?=null,liveCycle:core.LiveCycleState?=null){
     val qty=decimal(p.amount)?.abs()?:BigDecimal.ZERO
     val asset=p.symbol.removeSuffix("USDT")
     val entry=decimal(p.entry)
-    val actualInitial=owner?.optString("filled")?.toBigDecimalOrNull()?.takeIf{it.signum()>0}
-    val actualAvg=owner?.optString("avgPrice")?.toBigDecimalOrNull()?.takeIf{it.signum()>0}
+    val actualInitial=liveCycle?.filled?.takeIf{it.signum()>0}?:owner?.optString("filled")?.toBigDecimalOrNull()?.takeIf{it.signum()>0}
+    val actualAvg=liveCycle?.average?:owner?.optString("avgPrice")?.toBigDecimalOrNull()?.takeIf{it.signum()>0}
+    val estimateFee=liveCycle?.plan?.fee?:owner?.optString("feeRate")?.toBigDecimalOrNull()?.takeIf{it.signum()>=0}
     val initialNotional=if(actualInitial!=null&&actualAvg!=null)actualInitial*actualAvg else null
     val opposite=if(p.side=="LONG")"SELL" else "BUY"
     fun same(o:DemoOrder)=o.symbol==p.symbol&&o.side==opposite&&o.positionSide==p.positionSide
@@ -50,6 +51,10 @@ private fun decimal(v:String?)=v?.toBigDecimalOrNull()
         return displayDecimal(q,12)+" "+asset+" · "+displayDecimal(share)+"%"+if(o.closePosition)" · весь остаток" else ""
     }
     fun goalLabel(o:DemoOrder):String{
+        if(liveCycle!=null){
+            val i=(0 until liveCycle.allocation.size).firstOrNull{liveCycle.child("t"+it)==o.clientId}
+            if(i!=null)return "TP"+(i+1)
+        }
         val base=owner?.optString("base").orEmpty()
         val plan=owner?.optJSONArray("plan")
         if(base.isNotBlank()&&o.clientId.startsWith(base+"-t")){
@@ -71,7 +76,14 @@ private fun decimal(v:String?)=v?.toBigDecimalOrNull()
         Text(allocation(o),style=MaterialTheme.typography.bodySmall)
         val q=remainder(o);val px=decimal(o.price)
         val gross=if(q!=null&&px!=null&&entry!=null&&q<=qty)ExchangePositionMath.grossAtExit(p.side=="LONG",entry,px,q)else null
-        if(gross!=null)Text("P&L при исполнении по уровню: "+displayDecimal(gross)+" USDT · до расходов",style=MaterialTheme.typography.labelSmall)
+        if(gross!=null){
+            val rate=estimateFee
+            if(rate!=null&&q!=null&&px!=null&&entry!=null){
+                val net=gross-(entry+px)*q*rate
+                Text("Чистый P&L этой части ≈ "+displayDecimal(net,6)+" USDT",color=if(net.signum()>=0)Positive else Negative,style=MaterialTheme.typography.bodySmall)
+                Text("Оценка с долей комиссии входа и выхода, без funding/проскальзывания",style=MaterialTheme.typography.labelSmall)
+            }else Text("P&L при исполнении по уровню: "+displayDecimal(gross)+" USDT · до расходов",style=MaterialTheme.typography.labelSmall)
+        }
         Text("ID "+o.id+" · "+o.status,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
     }
     Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
@@ -82,6 +94,7 @@ private fun decimal(v:String?)=v?.toBigDecimalOrNull()
             }
             Text(mode+" · "+(if(p.marginType.isBlank())"тип маржи не получен" else p.marginType)+" · "+(p.leverage.ifBlank{"—"})+"×",style=MaterialTheme.typography.labelMedium)
             if(stale)Text("Снимок устарел · требуется обновление",color=Amber,style=MaterialTheme.typography.bodySmall)
+            if(mode=="LIVE"&&liveCycle!=null)Text("Связанный цикл LIVE · "+liveCycle.phase.name+" · плечо плана "+liveCycle.plan.leverage+"×",style=MaterialTheme.typography.labelSmall)
             if(mode=="DEMO")Text(if(owner!=null)"Связанный цикл · "+owner.optString("phase") else "Связь с прогнозом не подтверждена",color=if(owner!=null&&!stale)Positive else Amber,style=MaterialTheme.typography.labelSmall)
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 MetricTile("Маржа позиции, USDT",displayDecimal(decimal(p.initialMargin)),Modifier.weight(1f))
@@ -137,7 +150,7 @@ private fun decimal(v:String?)=v?.toBigDecimalOrNull()
             if(s.conditionalOrders==null)Text("Условные ордера не проверены",color=Amber,style=MaterialTheme.typography.bodySmall)
             if(stops.isEmpty())Text("SL не подтверждён в снимке",color=Amber,style=MaterialTheme.typography.bodySmall)
             stops.forEach{o->ExitRow(if(o.type=="TRAILING_STOP_MARKET")"Trailing SL" else "SL",o,true)}
-            Text("Доля от текущего остатка. Стоп и цели — альтернативные выходы; их проценты не складываются. P&L по уровням — оценка до комиссий, funding и проскальзывания.",style=MaterialTheme.typography.labelSmall)
+            Text("Доля от текущего остатка. Стоп и цели — альтернативные выходы; их проценты не складываются. P&L по уровням — оценка на текущий остаток, не фактический итог всей сделки.",style=MaterialTheme.typography.labelSmall)
             if(mode=="DEMO"&&owner==null)Text("Непривязанная позиция только наблюдается. Новые автоматические входы блокируются до сверки.",color=Amber,style=MaterialTheme.typography.bodySmall)
         }
     }

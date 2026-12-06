@@ -84,6 +84,14 @@ private class LiveExchangeApi(private val runtime:TradingRuntime,private val api
         val quote=if(s.phase==LiveCyclePhase.MONITOR)JSONObject(raw("GET","/fapi/v2/ticker/price","symbol="+symbol,false)).also{check(it.getString("symbol")==symbol)}else null
         val price=quote?.getString("price")?.toBigDecimal()
         val time=now()
+        // Persist already obtained exact-ID evidence; journal failures must not delay protection.
+        if(record.account==demoFingerprint(api)&&owned)runCatching{
+            LiveOrderJournal(runtime.context).use{journal->
+                (listOfNotNull(entry,exit)+targets.values).forEach{v->
+                    if(v.symbol==symbol&&v.clientId in allowed)runCatching{journal.save(record.account,v,System.currentTimeMillis())}
+                }
+            }
+        }
         var reached=0
         if(price!=null&&quote!=null&&time-quote.getLong("time") in 0..2000L){
             val long=s.plan.side=="BUY"
