@@ -89,7 +89,7 @@ internal object TradingAlerts{
             if(forecast!=null)i.putExtra(MarketMonitorService.FORECAST_ID,forecast)
             val click=PendingIntent.getActivity(c,id,i,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             val body=if(g.forecast)detail+" · модель, не ордер" else detail
-            val note=Notification.Builder(c,ch).setSmallIcon(android.R.drawable.ic_dialog_info)
+            val note=Notification.Builder(c,ch).setSmallIcon(R.drawable.ic_trading_core_notification).setColor(0xFF38A8FC.toInt())
                 .setContentTitle(asset+" · "+g.label).setContentText(body).setStyle(Notification.BigTextStyle().bigText(body))
                 .setContentIntent(click).setAutoCancel(true).setOnlyAlertOnce(true).build()
             m.notify(id,note)

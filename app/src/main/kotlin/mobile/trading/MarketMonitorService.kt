@@ -214,7 +214,7 @@ class MarketMonitorService:Service(){
         val open=PendingIntent.getActivity(this,1,Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val stop=PendingIntent.getService(this,2,Intent(this,MarketMonitorService::class.java).setAction(STOP),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val detail=if(runtime.liveActive())"LIVE · сопровождение · "+LiveEntryControl.health.value.detail else if(runtime.wantsMonitoring())"Наблюдение за избранными активами" else "Завершение рабочих циклов"
-        return Notification.Builder(this,MONITOR_CHANNEL).setSmallIcon(android.R.drawable.ic_popup_sync).setContentTitle("Trading Core").setContentText(detail.take(160)).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this,android.R.drawable.ic_media_pause),"Остановить",stop).build()).build()
+        return Notification.Builder(this,MONITOR_CHANNEL).setSmallIcon(R.drawable.ic_trading_core_notification).setColor(0xFF38A8FC.toInt()).setContentTitle("Trading Core").setContentText(detail.take(160)).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this,android.R.drawable.ic_media_pause),"Остановить",stop).build()).build()
     }
     override fun onTimeout(startId:Int,fgsType:Int){
         reason="Достигнут системный лимит фоновой работы Android. При открытии приложения наблюдение возобновится, если оно включено."
