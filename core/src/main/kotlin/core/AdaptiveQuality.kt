@@ -51,3 +51,25 @@ object AdaptiveQuality{
         return AdaptiveForward(v.size,if(v.size>=30)corr(v.map{it.first},y)else null,if(v.size>=30)corr(v.map{it.second},y)else null)
     }
 }
+
+
+/** Forward-only deployment of one immutable candidate profile. No order routing. */
+enum class DeploymentStage { BASELINE, PENDING, ACTIVE, REJECTED }
+data class DeploymentDecision(val stage:DeploymentStage,val samples:Int)
+object AdaptiveDeployment {
+    const val WINDOW=30
+    fun evaluate(rows:List<Triple<Double,Double,Double>>):DeploymentDecision {
+        val valid=rows.filter{it.first.isFinite()&&it.second.isFinite()&&it.third.isFinite()}
+        val n=valid.size
+        if(n<2*WINDOW)return DeploymentDecision(DeploymentStage.PENDING,n)
+        val recent=valid.takeLast(2*WINDOW)
+        fun improves(block:List<Triple<Double,Double,Double>>):Boolean {
+            val r=AdaptiveQuality.forward(block)
+            val a=r.baseCorrelation?:return false
+            val b=r.adaptiveCorrelation?:return false
+            return b>0&&b-a>=.05
+        }
+        val ok=improves(recent.take(WINDOW))&&improves(recent.takeLast(WINDOW))
+        return DeploymentDecision(if(ok)DeploymentStage.ACTIVE else DeploymentStage.REJECTED,n)
+    }
+}
