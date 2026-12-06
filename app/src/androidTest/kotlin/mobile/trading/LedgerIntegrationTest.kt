@@ -11,6 +11,27 @@ import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class LedgerIntegrationTest {
+    @Test fun adaptiveSnapshotKeepsBaselineWhenTrainingIsUnavailable(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val name="integration-adaptive-quality.db";val file=context.getDatabasePath(name)
+        SQLiteDatabase.deleteDatabase(file)
+        var ledger=SqlLedger(context,name)
+        try{
+            val c=Candidate("book:adaptive",SignalKey("BTCUSDT",60_000,Setup.BREAKOUT,Phase.RANGE,Side.LONG),100,100.0,90.0,listOf(110.0,120.0,130.0))
+            ForecastCoordinator(ledger).register(c)
+            val q=ForecastQuality(200,listOf(80.0,70.0,60.0,50.0,90.0,40.0),20)
+            ledger.trackingTransaction{saveQuality(c.id,q)}
+            val snapshot=checkNotNull(ledger.adaptiveQuality(c.id))
+            assertEquals(AdaptiveReason.NOT_ENOUGH,snapshot.reason)
+            assertFalse(snapshot.accepted)
+            assertEquals(q.score!!,snapshot.baseline,0.000001)
+            assertEquals(snapshot.baseline,snapshot.adjusted,0.000001)
+            ledger.close();ledger=SqlLedger(context,name)
+            assertEquals(snapshot,ledger.adaptiveQuality(c.id))
+            assertEquals(snapshot,ledger.adaptiveOverview()[Setup.BREAKOUT.name])
+            assertTrue(ledger.adaptiveForward(0).isEmpty())
+        }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
+    }
     @Test fun qualityAndStructuralTrialPersistWithoutTradingSideEffects(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val name="integration-quality.db";val file=context.getDatabasePath(name)

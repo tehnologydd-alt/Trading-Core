@@ -98,7 +98,7 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
         try{
             val ledger=TradingRuntime.get(context).ledger
             val pair=withContext(Dispatchers.IO){Triple(ledger.quality(c.id),ledger.structuralTrial(c.id),ledger.stopTrial(c.id) to ledger.adaptiveQuality(c.id))}
-            q=pair.first;trial=pair.second;sl=pair.third.first;adaptive=pair.third.second
+            q=pair.first.first;trial=pair.first.second;sl=pair.first.third;adaptive=pair.second
         }
         catch(e:CancellationException){throw e}catch(_:Exception){error=true}finally{loaded=true}
     }

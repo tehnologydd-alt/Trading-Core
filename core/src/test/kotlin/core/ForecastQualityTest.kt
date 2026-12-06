@@ -50,7 +50,7 @@ fun main(){
     check(!AdaptiveQuality.fit(sample.map{it.copy(netR=0.0)},3000).accepted)
     val strong=(0 until 200).map{i->
         val x=(i%20)*5.0
-        val y=(i*7%19)*5.0
+        val y=(i*7%19)*3.0
         AdaptiveSample(1000L+i*10,1005L+i*10,listOf(x,y,y,y,y,y),x/30-1.5)
     }
     val accepted=AdaptiveQuality.fit(strong,4000)
