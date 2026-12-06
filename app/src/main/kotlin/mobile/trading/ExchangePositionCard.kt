@@ -54,7 +54,12 @@ private fun decimal(v:String?)=v?.toBigDecimalOrNull()
         val plan=owner?.optJSONArray("plan")
         if(base.isNotBlank()&&o.clientId.startsWith(base+"-t")){
             val i=o.clientId.substringAfterLast("-t").toIntOrNull()
-            if(i!=null&&i in 0..2)return if(plan?.length()==1&&i==0)"TP3" else if(plan?.length()==3)"TP"+(i+1)else "Цель"
+            if(i!=null&&i in 0..2){
+                val target=plan?.optJSONObject(i)?.optString("p")?.toBigDecimalOrNull()
+                val original=owner?.optJSONArray("targets")
+                val index=(0 until (original?.length()?:0)).firstOrNull{k->target!=null&&original?.optString(k)?.toBigDecimalOrNull()?.compareTo(target)==0}
+                if(index!=null)return "TP"+(index+1)
+            }
         }
         return if(o.type=="LIMIT")"Лимитный выход" else "TP"
     }
@@ -117,7 +122,7 @@ private fun decimal(v:String?)=v?.toBigDecimalOrNull()
             PositionLine("Ликвидация",displayDecimal(decimal(p.liquidation),5))
             HorizontalDivider()
             Text("Распределение выходов",style=MaterialTheme.typography.titleMedium)
-            if(owner?.optJSONArray("plan")?.length()==1)Text("TP1 и TP2 не выставлялись · одноцелевой план TP3",color=Amber,style=MaterialTheme.typography.bodySmall)
+            owner?.optJSONArray("plan")?.let{Text("Подтверждённый план · "+it.length()+" TP",style=MaterialTheme.typography.bodySmall)}
             if(goals.isEmpty())Text("Открытые цели не подтверждены",style=MaterialTheme.typography.bodySmall,color=Amber)
             goals.forEach{o->ExitRow(goalLabel(o),o,false)}
             val quantities=goals.map(::remainder)

@@ -24,8 +24,8 @@ interface PaperTransaction {
     fun paperEnabled(): Boolean
     fun setPaperEnabled(enabled: Boolean)
 }
-data class RiskPolicy(val maxNotional: Double = 100.0, val riskPercent: Double = 1.0, val dailyLoss: Double = 30.0, val maxPositions: Int = 3, val breakEven: Boolean = true, val leverage: Int = 1) {
-    init { require(maxNotional.isFinite() && maxNotional in 1.0..1000000.0 && riskPercent.isFinite() && riskPercent in 0.1..10.0 && dailyLoss.isFinite() && dailyLoss in 1.0..1000000.0 && maxPositions in 1..20 && leverage in 1..20) }
+data class RiskPolicy(val maxNotional: Double = 100.0, val riskPercent: Double = 1.0, val dailyLoss: Double = 30.0, val maxPositions: Int = 3, val breakEven: Boolean = true, val leverage: Int = 1, val targetCount:Int=0) {
+    init { require(targetCount in 0..3); require(maxNotional.isFinite() && maxNotional in 1.0..1000000.0 && riskPercent.isFinite() && riskPercent in 0.1..10.0 && dailyLoss.isFinite() && dailyLoss in 1.0..1000000.0 && maxPositions in 1..20 && leverage in 1..20) }
 }
 interface RiskTransaction : PaperTransaction {
     fun riskPolicy(): RiskPolicy

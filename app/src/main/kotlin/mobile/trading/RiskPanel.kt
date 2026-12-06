@@ -24,6 +24,10 @@ import kotlinx.coroutines.withContext
             Text("Плечо: ${p.leverage}×",style=MaterialTheme.typography.titleMedium)
             Slider(p.leverage.toFloat(),{draft=p.copy(leverage=it.toInt().coerceIn(1,20))},valueRange=1f..20f,steps=18,enabled=!busy)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("1×");Text("20×")}
+            Text("Количество тейк-профитов")
+            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                (0..3).forEach{n->FilterChip(selected=p.targetCount==n,onClick={draft=p.copy(targetCount=n)},label={Text(if(n==0)"Авто" else n.toString()+" TP")},enabled=!busy)}
+            }
             Text("Максимальная маржа: ${p.maxNotional.toInt()} USDT")
             Text("Предельный номинал до ограничений риска: ${price(p.maxNotional*p.leverage)} USDT",style=MaterialTheme.typography.bodySmall)
             Slider(p.maxNotional.toFloat(),{draft=p.copy(maxNotional=it.toDouble())},valueRange=10f..1000f,enabled=!busy)

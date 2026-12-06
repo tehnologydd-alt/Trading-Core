@@ -7,7 +7,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import core.*
 
-class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpenHelper(context.applicationContext, databaseName, null, 11), TrackingLedger {
+class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpenHelper(context.applicationContext, databaseName, null, 12), TrackingLedger {
     override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE forecast (id TEXT PRIMARY KEY NOT NULL, asset TEXT NOT NULL, tf INTEGER NOT NULL, setup TEXT NOT NULL, phase TEXT NOT NULL, side TEXT NOT NULL, version TEXT NOT NULL, created INTEGER NOT NULL, entry REAL NOT NULL, stop REAL NOT NULL, tp1 REAL NOT NULL, tp2 REAL NOT NULL, tp3 REAL NOT NULL, route TEXT NOT NULL)")
@@ -23,6 +23,10 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         createFundingJournal(db)
         createTargetPlan(db)
         createEntryAudit(db)
+        createRiskTargets(db)
+    }
+    private fun createRiskTargets(db:SQLiteDatabase){
+        db.execSQL("CREATE TABLE risk_target_count (id INTEGER PRIMARY KEY CHECK(id=1), count INTEGER NOT NULL CHECK(count BETWEEN 0 AND 3))")
     }
     private fun createEntryAudit(db:SQLiteDatabase){
         db.execSQL("CREATE TABLE virtual_entry_audit (id TEXT PRIMARY KEY NOT NULL REFERENCES forecast(id), result TEXT NOT NULL)")
@@ -72,7 +76,7 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         db.execSQL("CREATE INDEX paper_account ON paper_position(account_id,status)")
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        require(oldVersion in 1..10 && newVersion == 11)
+        require(oldVersion in 1..11 && newVersion == 12)
         if(oldVersion == 1) createTracking(db)
         if(oldVersion < 3) createFilter(db)
         if(oldVersion < 4) createPaper(db)
@@ -82,7 +86,8 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         if(oldVersion<8)createVirtualEvidence(db)
         if(oldVersion<9)createFundingJournal(db)
         if(oldVersion<10)createTargetPlan(db)
-        createEntryAudit(db)
+        if(oldVersion<11)createEntryAudit(db)
+        createRiskTargets(db)
     }
     private fun createEvents(db:SQLiteDatabase) {
         db.execSQL("CREATE TABLE monitor_event (seq INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT NOT NULL UNIQUE, forecast_id TEXT NOT NULL REFERENCES forecast(id), asset TEXT NOT NULL, kind TEXT NOT NULL, happened INTEGER NOT NULL, message TEXT NOT NULL, handled INTEGER NOT NULL DEFAULT 0)")
@@ -114,7 +119,7 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         source.copyTo(destination,overwrite=true)
         SQLiteDatabase.openDatabase(destination.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use { copy ->
             copy.rawQuery("PRAGMA quick_check",null).use { c -> check(c.moveToFirst() && c.getString(0)=="ok"){"Проверка копии SQLite не пройдена"} }
-            check(copy.version==11)
+            check(copy.version==12)
         }
     }
     // Restore rows, not a live database file. SQLite rolls back the whole operation on error.
@@ -122,20 +127,20 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         require(assets.size in 1..3 && assets.all{it.matches(Regex("[A-Z0-9]{1,20}USDT"))})
         val db=writableDatabase
         val restoredVersion=SQLiteDatabase.openDatabase(file.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{copy->
-            check(copy.version in 7..11){"Несовместимая версия базы"}
+            check(copy.version in 7..12){"Несовместимая версия базы"}
             copy.rawQuery("PRAGMA integrity_check",null).use{c->check(c.moveToFirst()&&c.getString(0)=="ok"&&!c.moveToNext()){"База повреждена"}}
             copy.rawQuery("PRAGMA foreign_key_check",null).use{c->check(!c.moveToFirst()){"Нарушены связи базы"}}
             copy.rawQuery("SELECT f.asset FROM tracking t JOIN forecast f ON f.id=t.id WHERE t.status IN ('WAITING','ACTIVE') UNION SELECT asset FROM paper_position WHERE status!='CLOSED'",null).use{c->while(c.moveToNext())check(c.getString(0) in assets){"В архиве нет активного инструмента в избранном"}}
             copy.version
         }
-        val tables=listOf("forecast","outcome","tracking","filter_policy","filter_control","virtual_account","virtual_deposit","paper_config","risk_policy","paper_position","monitor_event","virtual_filter_result","shadow_position","virtual_funding_state","virtual_fill","virtual_funding_charge","virtual_target_plan","virtual_entry_audit")
+        val tables=listOf("forecast","outcome","tracking","filter_policy","filter_control","virtual_account","virtual_deposit","paper_config","risk_policy","paper_position","monitor_event","virtual_filter_result","shadow_position","virtual_funding_state","virtual_fill","virtual_funding_charge","virtual_target_plan","virtual_entry_audit","risk_target_count")
         db.execSQL("ATTACH DATABASE ? AS restored",arrayOf(file.absolutePath))
         try{
             db.beginTransaction()
             try{
                 fun schema(prefix:String)=db.rawQuery("SELECT type,name,sql FROM $prefix.sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY type,name",null).use{c->buildList{while(c.moveToNext())add(Triple(c.getString(0),c.getString(1),c.getString(2).trim()))}}
                 val expected=schema("main")
-                val newNames=(if(restoredVersion<8)setOf("virtual_filter_result","shadow_position","shadow_active")else emptySet())+(if(restoredVersion<9)setOf("virtual_funding_state","funding_pending","virtual_fill","virtual_fill_id","virtual_funding_charge")else emptySet())+(if(restoredVersion<10)setOf("virtual_target_plan")else emptySet())+(if(restoredVersion<11)setOf("virtual_entry_audit")else emptySet())
+                val newNames=(if(restoredVersion<8)setOf("virtual_filter_result","shadow_position","shadow_active")else emptySet())+(if(restoredVersion<9)setOf("virtual_funding_state","funding_pending","virtual_fill","virtual_fill_id","virtual_funding_charge")else emptySet())+(if(restoredVersion<10)setOf("virtual_target_plan")else emptySet())+(if(restoredVersion<11)setOf("virtual_entry_audit")else emptySet())+(if(restoredVersion<12)setOf("risk_target_count")else emptySet())
                 val legacy=restoredVersion==7
                 check(expected.filterNot{it.second in newNames}==schema("restored")){"Схема архива не совпадает с приложением"}
                 val triggers=expected.filter{it.first=="trigger"}
@@ -361,8 +366,8 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         override fun paperPositions(limit: Int) = db.rawQuery("SELECT * FROM paper_position WHERE account_id=? ORDER BY CASE WHEN status='CLOSED' THEN 1 ELSE 0 END,opened DESC LIMIT ?",arrayOf(accountId().toString(),limit.toString())).use { c -> buildList { while(c.moveToNext()) add(c.readPaper()) } }
         override fun paperEnabled() = db.rawQuery("SELECT enabled FROM paper_config WHERE id=1",null).use { !it.moveToFirst() || it.getInt(0)!=0 }
         override fun setPaperEnabled(enabled: Boolean) { check(db.insertWithOnConflict("paper_config",null,ContentValues().apply { put("id",1); put("enabled",if(enabled) 1 else 0) },SQLiteDatabase.CONFLICT_REPLACE)!=-1L) }
-        override fun riskPolicy(): RiskPolicy = db.rawQuery("SELECT * FROM risk_policy WHERE id=1",null).use { c -> if(!c.moveToFirst()) RiskPolicy() else RiskPolicy(c.d("notional"),c.d("risk_pct"),c.d("daily_loss"),c.l("max_positions").toInt(),c.l("break_even")!=0L,c.l("leverage").toInt()) }
-        override fun saveRiskPolicy(value: RiskPolicy) { check(db.insertWithOnConflict("risk_policy",null,ContentValues().apply { put("id",1); put("notional",value.maxNotional); put("risk_pct",value.riskPercent); put("daily_loss",value.dailyLoss); put("max_positions",value.maxPositions); put("break_even",if(value.breakEven)1 else 0); put("leverage",value.leverage) },SQLiteDatabase.CONFLICT_REPLACE)!=-1L) }
+        override fun riskPolicy(): RiskPolicy = db.rawQuery("SELECT * FROM risk_policy WHERE id=1",null).use { c -> if(!c.moveToFirst()) RiskPolicy() else RiskPolicy(c.d("notional"),c.d("risk_pct"),c.d("daily_loss"),c.l("max_positions").toInt(),c.l("break_even")!=0L,c.l("leverage").toInt(),db.rawQuery("SELECT count FROM risk_target_count WHERE id=1",null).use{r->if(r.moveToFirst())r.getInt(0)else 0}) }
+        override fun saveRiskPolicy(value: RiskPolicy) { check(db.insertWithOnConflict("risk_policy",null,ContentValues().apply { put("id",1); put("notional",value.maxNotional); put("risk_pct",value.riskPercent); put("daily_loss",value.dailyLoss); put("max_positions",value.maxPositions); put("break_even",if(value.breakEven)1 else 0); put("leverage",value.leverage) },SQLiteDatabase.CONFLICT_REPLACE)!=-1L);check(db.insertWithOnConflict("risk_target_count",null,ContentValues().apply{put("id",1);put("count",value.targetCount)},SQLiteDatabase.CONFLICT_REPLACE)!=-1L) }
         override fun closedNetSince(time: Long): Double = db.rawQuery("SELECT COALESCE(SUM(realized),0) FROM paper_position WHERE account_id=? AND status='CLOSED' AND ended>=?",arrayOf(accountId().toString(),time.toString())).use { it.moveToFirst(); it.getDouble(0) }
         override fun uncertainPositions(asset: String): List<PaperPosition> = db.rawQuery("SELECT * FROM paper_position WHERE account_id=? AND asset=? AND status='UNVERIFIED'",arrayOf(accountId().toString(),asset)).use { c -> buildList { while(c.moveToNext()) add(c.readPaper()) } }
         override fun statistics(): StatisticsSnapshot {

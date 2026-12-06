@@ -49,7 +49,18 @@ object DemoAutoMath {
         val v=value.divide(step,0,if(up)RoundingMode.CEILING else RoundingMode.FLOOR).multiply(step).stripTrailingZeros()
         return if(v.scale()<0)v.setScale(0)else v
     }
-    fun targets(qty:BigDecimal,prices:List<BigDecimal>,step:BigDecimal,minQty:BigDecimal,minNotional:BigDecimal):List<DemoTarget>{
+    fun targets(qty:BigDecimal,prices:List<BigDecimal>,step:BigDecimal,minQty:BigDecimal,minNotional:BigDecimal,requested:Int=0):List<DemoTarget>{
+        require(requested in 0..3)
+        if(requested>0){
+            require(prices.size==3&&qty.signum()>0&&step.signum()>0&&qty.remainder(step).signum()==0)
+            val units=qty.divide(step,0,RoundingMode.DOWN)
+            val minimum=prices.take(requested).map{maxOf(minQty.divide(step,0,RoundingMode.CEILING),minNotional.divide(it*step,0,RoundingMode.CEILING))}
+            val extra=units-minimum.fold(BigDecimal.ZERO,BigDecimal::add)
+            require(extra.signum()>=0){"Недостаточный объём для выбранных "+requested+" TP"}
+            val share=extra.divide(BigDecimal(requested),0,RoundingMode.DOWN)
+            val remainder=extra-share*BigDecimal(requested)
+            return minimum.mapIndexed{i,v->DemoTarget(prices[i],(v+share+if(BigDecimal(i)<remainder)BigDecimal.ONE else BigDecimal.ZERO)*step)}
+        }
         require(prices.size==3&&qty.signum()>0&&step.signum()>0&&qty.remainder(step).signum()==0)
         val third=qty.divide(BigDecimal(3),18,RoundingMode.DOWN)
         val part=if(third<step)BigDecimal.ZERO else round(third,step,false);val last=qty-part-part

@@ -259,10 +259,10 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
             val draft=DemoLimitDraft(c.key.asset,if(long)"BUY" else "SELL",qty,entry)
             rules.validate(draft)
             // Verify a feasible exit before recording the entry.
-            DemoAutoMath.targets(qty,targets,rules.step,rules.minQty,rules.minNotional)
+            DemoAutoMath.targets(qty,targets,rules.step,rules.minQty,rules.minNotional,policy.targetCount)
             val s=JSONObject().put("phase","ENTRY_PENDING").put("signal",c.id).put("base","ta-"+UUID.randomUUID().toString().replace("-","").take(26))
                 .put("symbol",c.key.asset).put("side",draft.side).put("entry",plain(entry)).put("stop",plain(stop)).put("qty",plain(qty))
-                .put("targets",JSONArray(targets.map{plain(it)})).put("step",plain(rules.step)).put("minQty",plain(rules.minQty)).put("minNotional",plain(rules.minNotional))
+                .put("requestedTargets",policy.targetCount).put("targets",JSONArray(targets.map{plain(it)})).put("step",plain(rules.step)).put("minQty",plain(rules.minQty)).put("minNotional",plain(rules.minNotional))
                 .put("account",fingerprint(apiKey)).put("marketSource","DEMO").put("index",0)
                 .put("actualLeverage",config.getInt("leverage").toString()).put("marginType",config.optString("marginType"))
                 .put("tick",plain(rules.tick)).put("feeRate",plain(fee)).put("breakEven",true)
@@ -471,8 +471,8 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
         val first=prices.getString(0).toBigDecimal();val second=prices.getString(1).toBigDecimal()
         var reached=s.optInt("trailReached",0)
         val results=s.optJSONObject("targetResults")
-        if(s.optJSONArray("plan")?.length()==3){
-            for(i in 0..1)if(results?.optJSONObject(i.toString())?.optString("status")=="FILLED")reached=maxOf(reached,i+1)
+        if(s.optJSONArray("plan")?.length()==3||s.optInt("requestedTargets",0)>0){
+            for(i in 0 until minOf(2,s.optJSONArray("plan")?.length()?:0))if(results?.optJSONObject(i.toString())?.optString("status")=="FILLED")reached=maxOf(reached,i+1)
         }
         val (now,quote)=api.contractQuote(symbol)
         var entered=s.optLong("entryExchangeTime",0)
@@ -569,7 +569,7 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
                     if(!s.has("plan")){
                         val p=s.getJSONArray("targets")
                         val prices=List(p.length()){p.getString(it).toBigDecimal()}
-                        val plans=try{DemoAutoMath.targets(s.getString("filled").toBigDecimal(),prices,s.getString("step").toBigDecimal(),s.getString("minQty").toBigDecimal(),s.getString("minNotional").toBigDecimal())}catch(_:Exception){phase(s,"EMERGENCY");return@repeat}
+                        val plans=try{DemoAutoMath.targets(s.getString("filled").toBigDecimal(),prices,s.getString("step").toBigDecimal(),s.getString("minQty").toBigDecimal(),s.getString("minNotional").toBigDecimal(),s.optInt("requestedTargets",0))}catch(_:Exception){phase(s,"EMERGENCY");return@repeat}
                         s.put("plan",JSONArray(plans.map{JSONObject().put("p",plain(it.price)).put("q",plain(it.qty))}))
                         store.save(s)
                     }

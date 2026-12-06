@@ -21,13 +21,14 @@ private fun exactRiskValue(value:Double)=BigDecimal.valueOf(value).stripTrailing
     var risk by remember(store){mutableStateOf("")}
     var daily by remember(store){mutableStateOf("")}
     var positions by remember(store){mutableIntStateOf(3)}
+    var targetCount by remember(store){mutableIntStateOf(0)}
     var be by remember(store){mutableStateOf(true)}
     var busy by remember(store){mutableStateOf(false)}
     var error by remember(store){mutableStateOf<String?>(null)}
     val scope=rememberCoroutineScope()
     fun apply(p:RiskPolicy){
         loaded=p; margin=exactRiskValue(p.maxNotional); leverage=p.leverage
-        risk=exactRiskValue(p.riskPercent); daily=exactRiskValue(p.dailyLoss);positions=p.maxPositions;be=p.breakEven
+        risk=exactRiskValue(p.riskPercent); daily=exactRiskValue(p.dailyLoss);positions=p.maxPositions;be=p.breakEven;targetCount=p.targetCount
     }
     LaunchedEffect(store){
         try{apply(withContext(Dispatchers.IO){store.read()})}
@@ -35,7 +36,7 @@ private fun exactRiskValue(value:Double)=BigDecimal.valueOf(value).stripTrailing
     }
     fun number(s:String)=s.trim().replace(',','.').toDoubleOrNull()?.takeIf{it.isFinite()}
     val m=number(margin); val rp=number(risk); val dl=number(daily)
-    val draft=if(m!=null&&rp!=null&&dl!=null)runCatching{RiskPolicy(m,rp,dl,positions,be,leverage)}.getOrNull()else null
+    val draft=if(m!=null&&rp!=null&&dl!=null)runCatching{RiskPolicy(m,rp,dl,positions,be,leverage,targetCount)}.getOrNull()else null
     Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
             Text("Настройки сделок "+mode,style=MaterialTheme.typography.titleLarge)
@@ -55,6 +56,11 @@ private fun exactRiskValue(value:Double)=BigDecimal.valueOf(value).stripTrailing
                 MetricTile("Предельный номинал, USDT",exactRiskValue(minOf(1000.0,m*leverage)),Modifier.fillMaxWidth())
                 if(m*leverage>1000.0)Text("Предельный номинал "+mode+": 1000 USDT.",color=Amber,style=MaterialTheme.typography.bodySmall)
             }
+            Text("Количество тейк-профитов",style=MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                (0..3).forEach{n->FilterChip(selected=targetCount==n,onClick={targetCount=n},label={Text(if(n==0)"Авто" else n.toString()+" TP")},enabled=!busy)}
+            }
+            Text(if(targetCount==0)"Совместимый режим прежнего расчёта." else "Выбранное число ближайших целей. Недостаточный объём блокирует новый вход.",style=MaterialTheme.typography.bodySmall)
             OutlinedTextField(value=risk,onValueChange={risk=it},label={Text("Макс. риск на вход, % баланса")},singleLine=true,modifier=Modifier.fillMaxWidth(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),isError=rp==null||rp !in 0.1..10.0,enabled=!busy)
             OutlinedTextField(value=daily,onValueChange={daily=it},label={Text("Дневной лимит убытка, USDT")},singleLine=true,modifier=Modifier.fillMaxWidth(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),isError=dl==null||dl !in 1.0..1000000.0,enabled=!busy)
             Text("Дневной лимит UTC учитывает закрытый P&L, комиссии, funding и резерв открытых циклов.",style=MaterialTheme.typography.bodySmall)
@@ -68,7 +74,7 @@ private fun exactRiskValue(value:Double)=BigDecimal.valueOf(value).stripTrailing
             }
             HorizontalDivider()
             Text("Правила исполнения",style=MaterialTheme.typography.titleMedium)
-            Text(if(mode=="LIVE")"Проверка IOC · One-way · ближайшие допустимые TP1–TP3. Плечо на бирже не меняется. Реальное исполнение ещё заблокировано." else "Вход IOC · One-way · SL и TP из прогноза. При достаточном объёме три цели, иначе весь объём на TP3. При достижении TP1 — SL в безубыток; TP2 — SL на TP1. Не зависит от распределения ордеров.",style=MaterialTheme.typography.bodySmall)
+            Text("Вход IOC · One-way. При выбранном числе TP используются ближайшие цели. После частичного исполнения биржи план может потребовать защитного перерасчёта.",style=MaterialTheme.typography.bodySmall)
             Text("Фактический размер может быть меньше разрешённой суммы из-за риска, свободной маржи и ограничений биржи. Новый профиль действует на новые автоматические входы; существующие ордера не меняются.",style=MaterialTheme.typography.bodySmall)
             error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())

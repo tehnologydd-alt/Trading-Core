@@ -49,7 +49,7 @@ internal object LocalBackup {
             }
         }
         val m=checkNotNull(manifest){"Отсутствует manifest"}
-        check(gotDb && m.getString("format")=="trading-core-backup-v1" && m.getInt("schema") in 7..11){"Несовместимый архив"}
+        check(gotDb && m.getString("format")=="trading-core-backup-v1" && m.getInt("schema") in 7..12){"Несовместимый архив"}
         check(db.length()==m.getLong("databaseBytes") && sha(db).equals(m.getString("sha256"),ignoreCase=true)){"Контрольная сумма не совпадает"}
         val array=m.getJSONArray("favorites")
         val assets=List(array.length()){array.getString(it)}

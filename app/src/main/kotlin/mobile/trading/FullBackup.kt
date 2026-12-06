@@ -50,16 +50,16 @@ internal object FullBackup {
         check(!DemoAutoStore(c).active()){"Есть незавершённые циклы DEMO; резервирование и восстановление заблокированы"}
         check(DemoIntentJournal(c).read()?.let{DemoOrderProtocol.terminal(it.status)}!=false){"Есть незавершённый ручной ордер DEMO"}
     }
-    private fun policy(j:JSONObject)=RiskPolicy(j.getDouble("margin"),j.getDouble("risk"),j.getDouble("daily"),j.getInt("positions"),true,j.getInt("leverage")).also{require(it.maxPositions in 1..3)}
+    private fun policy(j:JSONObject)=RiskPolicy(j.getDouble("margin"),j.getDouble("risk"),j.getDouble("daily"),j.getInt("positions"),true,j.getInt("leverage"),j.optInt("targetCount",0)).also{require(it.maxPositions in 1..3)}
     private fun intent(j:JSONObject)=DemoIntent(j.getString("id"),j.getString("symbol"),j.getString("account"),j.getString("status"),j.getString("executed"),j.getString("exchangeId"),j.getString("detail"),j.getString("side"),j.getString("quantity"),j.getString("price"))
     private fun intentJson(i:DemoIntent)=JSONObject().put("id",i.id).put("symbol",i.symbol).put("account",i.account).put("status",i.status).put("executed",i.executed).put("exchangeId",i.exchangeId).put("detail",i.detail).put("side",i.side).put("quantity",i.quantity).put("price",i.price)
     private fun settings(r:TradingRuntime):JSONObject{
         val c=r.context;val store=DemoAutoStore(c)
         val p=DemoRiskStore(c,{PaperManager(r.ledger).risk()}).read()
         return JSONObject().put("liveFavorites",JSONArray(r.portfolio.favorites.value)).put("demoFavorites",JSONArray(r.demoPortfolio.favorites.value))
-            .put("risk",JSONObject().put("margin",p.maxNotional).put("risk",p.riskPercent).put("daily",p.dailyLoss).put("positions",p.maxPositions).put("leverage",p.leverage))
+            .put("risk",JSONObject().put("margin",p.maxNotional).put("risk",p.riskPercent).put("daily",p.dailyLoss).put("positions",p.maxPositions).put("leverage",p.leverage).put("targetCount",p.targetCount))
             .put("cycles",JSONArray(store.states())).put("attempt",store.lastAttempt())
-            .put("liveMode",LivePreparationStore(c).mode()).put("liveRisk",LivePreparationStore(c).risk.read().let{v->JSONObject().put("margin",v.maxNotional).put("risk",v.riskPercent).put("daily",v.dailyLoss).put("positions",v.maxPositions).put("leverage",v.leverage)})
+            .put("liveMode",LivePreparationStore(c).mode()).put("liveRisk",LivePreparationStore(c).risk.read().let{v->JSONObject().put("margin",v.maxNotional).put("risk",v.riskPercent).put("daily",v.dailyLoss).put("positions",v.maxPositions).put("leverage",v.leverage).put("targetCount",v.targetCount)})
             .put("manual",DemoIntentJournal(c).read()?.let(::intentJson)?:JSONObject.NULL)
             .put("alerts",TradingAlerts.exportSettings(c))
     }
@@ -80,7 +80,7 @@ internal object FullBackup {
     private fun checkDb(f:File,version:Int){
         require(f.length() in 1..MAX)
         SQLiteDatabase.openDatabase(f.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{db->
-            check(db.version==version||(version==11&&db.version==10)){"Версия "+f.name+" несовместима"}
+            check(db.version==version||(version==12&&db.version in 10..11)){"Версия "+f.name+" несовместима"}
             db.rawQuery("PRAGMA integrity_check",null).use{check(it.moveToFirst()&&it.getString(0)=="ok"&&!it.moveToNext()){"Повреждена "+f.name}}
             db.rawQuery("PRAGMA foreign_key_check",null).use{check(!it.moveToFirst()){"Нарушены связи "+f.name}}
         }
@@ -108,7 +108,7 @@ internal object FullBackup {
         names.forEach{f->java.io.RandomAccessFile(File(dir,f),"rw").use{it.fd.sync()}}
     }
     private fun validate(dir:File):JSONObject{
-        dbNames.zip(listOf(11,11,2,1)).forEach{(n,v)->checkDb(File(dir,n),v)}
+        dbNames.zip(listOf(12,12,2,1)).forEach{(n,v)->checkDb(File(dir,n),v)}
         if(archiveNames(dir)==names){
             liveNames.zip(listOf(1,2,1,1,2)).forEach{(n,v)->checkDb(File(dir,n),v)}
             SQLiteDatabase.openDatabase(File(dir,liveNames[4]).absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{db->
