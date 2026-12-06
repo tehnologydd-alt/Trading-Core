@@ -98,7 +98,7 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
         try{
             val ledger=TradingRuntime.get(context).ledger
             val pair=withContext(Dispatchers.IO){Triple(ledger.quality(c.id),ledger.structuralTrial(c.id),ledger.stopTrial(c.id) to ledger.adaptiveQuality(c.id))}
-            q=pair.first.first;trial=pair.first.second;sl=pair.first.third;adaptive=pair.second
+            q=pair.first;trial=pair.second;sl=pair.third.first;adaptive=pair.third.second
         }
         catch(e:CancellationException){throw e}catch(_:Exception){error=true}finally{loaded=true}
     }
@@ -135,10 +135,11 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
     var expectancy by remember{mutableStateOf<Map<String,ExperienceEstimate>>(emptyMap())}
     var adaptiveRows by remember{mutableStateOf<Map<String,AdaptiveView>>(emptyMap())}
     var forwardRows by remember{mutableStateOf<Map<String,AdaptiveForward>>(emptyMap())}
+    var executionRows by remember{mutableStateOf<Map<String,List<ExecutionPairStats>>>(emptyMap())}
     var error by remember{mutableStateOf<String?>(null)}
     var loading by remember{mutableStateOf(true)}
     LaunchedEffect(ledger,period,selected){
-        loading=true;rows=emptyList();details=emptyMap();trials=emptyList();stopRows=emptyList();expectancy=emptyMap();adaptiveRows=emptyMap();forwardRows=emptyMap()
+        loading=true;rows=emptyList();details=emptyMap();trials=emptyList();stopRows=emptyList();expectancy=emptyMap();adaptiveRows=emptyMap();forwardRows=emptyMap();executionRows=emptyMap()
         while(isActive){
             try{
                 val now=System.currentTimeMillis()
@@ -146,9 +147,9 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
                 val result=withContext(Dispatchers.IO){
                     val all=ledger.qualityStats(since)
                     val setup=selected?.let{Setup.valueOf(it)}
-                    Triple(all,if(setup==null)emptyMap() else listOf("asset","hour","day").associateWith{ledger.qualityStats(since,it,setup)},Triple(ledger.structuralStats(since),ledger.stopStats(since),ledger.expectation(since) to (ledger.adaptiveOverview() to ledger.adaptiveForward(since))))
+                    Triple(all,if(setup==null)emptyMap() else listOf("asset","hour","day").associateWith{ledger.qualityStats(since,it,setup)},Triple(ledger.structuralStats(since),ledger.stopStats(since),ledger.expectation(since) to (Triple(ledger.adaptiveOverview(),ledger.adaptiveForward(since),ledger.executionPairStats(since)))))
                 }
-                rows=result.first;details=result.second;trials=result.third.first;stopRows=result.third.second;expectancy=result.third.third.first;adaptiveRows=result.third.third.second.first;forwardRows=result.third.third.second.second;error=null
+                rows=result.first;details=result.second;trials=result.third.first;stopRows=result.third.second;expectancy=result.third.third.first;adaptiveRows=result.third.third.second.first;forwardRows=result.third.third.second.second;executionRows=result.third.third.second.third;error=null
             }catch(e:CancellationException){throw e}catch(_:Exception){error="Не удалось прочитать статистику"}
             finally{loading=false}
             delay(5000)
@@ -194,6 +195,19 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
             }
             Text("Парных завершений: "+(st?.paired?:0)+" / "+(st?.proposed?:0)+" · лучше: "+(st?.better?:0)+" · прерываний: "+(st?.unverified?:0),style=MaterialTheme.typography.labelSmall)
             Text("Общий знаменатель — исходный риск цены. Модель по тикам, не исполнение.",style=MaterialTheme.typography.labelSmall)
+            HorizontalDivider()
+            Text("Парное исполнение · VIRTUAL",style=MaterialTheme.typography.titleSmall)
+            val comparisons=executionRows[setup.name].orEmpty()
+            if(comparisons.isEmpty())Text("Ожидание двух допустимых входов по одному стакану",style=MaterialTheme.typography.labelSmall,color=Amber)
+            comparisons.forEach{p->
+                Text(p.variant+" · "+p.verified+" / "+p.total+" подтверждено",style=MaterialTheme.typography.bodyMedium)
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    MetricTile("Исходный R",p.baseR?.let{price(it)}?:"—",Modifier.weight(1f))
+                    MetricTile("Новый R",p.altR?.let{price(it)}?:"—",Modifier.weight(1f))
+                }
+                Text("Лучше: "+p.better+" · funding ожидается: "+p.pending+" · неполных: "+p.unverified,style=MaterialTheme.typography.labelSmall)
+            }
+            Text("Один снимок, одинаковый бюджет риска; R относительно этого бюджета. Комиссии и funding. Не баланс счёта.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             val e=expectancy[setup.name]
             HorizontalDivider()
             Text("Математическое ожидание · VIRTUAL",style=MaterialTheme.typography.titleSmall)

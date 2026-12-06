@@ -226,7 +226,7 @@ class LedgerIntegrationTest {
             assertFalse(ledger.pendingEvents().any{it.seq==first.seq})
             ledger.snapshotTo(copy)
             SQLiteDatabase.openDatabase(copy.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{db->
-                assertEquals(16,db.version)
+                assertEquals(17,db.version)
                 db.rawQuery("SELECT COUNT(*) FROM virtual_deposit",null).use{c->assertTrue(c.moveToFirst());assertEquals(1,c.getInt(0))}
             }
             ledger.close();ledger=SqlLedger(context,dbName)
@@ -281,6 +281,7 @@ class LedgerIntegrationTest {
                 db.execSQL("DROP TABLE structural_trial")
                 db.execSQL("DROP TABLE stop_trial")
                 db.execSQL("DROP TABLE adaptive_quality")
+                db.execSQL("DROP TABLE execution_pair")
                 db.execSQL("DROP TABLE virtual_target_plan")
                 db.execSQL("DROP TABLE virtual_funding_charge")
                 db.execSQL("DROP TABLE virtual_fill")

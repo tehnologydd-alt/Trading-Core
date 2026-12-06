@@ -53,6 +53,9 @@ interface TrackingTransaction : LedgerTransaction {
     fun saveQuality(id:String,value:ForecastQuality){}
     fun saveStructural(f:TrackedForecast){}
     fun saveStopTrial(f:TrackedForecast){}
+    fun hasExecutionPair(id:String):Boolean=false
+    fun saveExecutionPair(pair:ExecutionPair){}
+    fun invalidateExecutionPairs(now:Long,asset:String?){}
     fun invalidateStopTrials(now:Long,asset:String?){}
     fun invalidateStructural(now:Long,asset:String?){}
 }
@@ -66,6 +69,8 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
     // Independent model-only comparison, never forwarded to a paper or exchange executor.
     private val structural=linkedMapOf<String,TrackedForecast>()
     private val stopTrials=linkedMapOf<String,TrackedForecast>()
+    private val executionPairs=linkedMapOf<String,ExecutionPair>()
+    private val pairedIds=mutableSetOf<String>()
     private data class PendingEntry(val account:Long,val asset:String)
     private val pending=linkedMapOf<String,PendingEntry>()
     private fun tryEntry(tx:PaperTransaction,f:TrackedForecast,book:BookSnapshot?,now:Long,rules:VirtualSymbolRules?,retry:Boolean=false):VirtualEntryResult=when{
@@ -91,6 +96,7 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
         active.clear()
         structural.clear()
         stopTrials.clear()
+        executionPairs.clear();pairedIds.clear()
         pending.clear()
         selectedAssets=next.toSet()
     }
@@ -102,7 +108,8 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
         if(simulatePaper)ledger.trackingTransaction{
             (this as? VirtualEvidenceTransaction)?.let{tx->tx.shadowPositions().filter{it.status==PaperStatus.OPEN&&(asset==null||it.asset==asset)}.forEach{p->tx.saveShadowPosition(p.copy(status=PaperStatus.UNVERIFIED,endedAt=maxOf(now,p.openedAt),closeReason="GAP_RECOVERY"))}}
         }
-        ledger.trackingTransaction{invalidateStructural(now,asset);invalidateStopTrials(now,asset)}
+        ledger.trackingTransaction{invalidateStructural(now,asset);invalidateStopTrials(now,asset);invalidateExecutionPairs(now,asset)}
+        if(asset==null){executionPairs.clear();pairedIds.clear()}else executionPairs.entries.removeAll{it.value.base.key.asset==asset}
         if(asset==null)stopTrials.clear() else stopTrials.entries.removeAll{it.value.candidate.key.asset==asset}
         if(asset==null)structural.clear() else structural.entries.removeAll{it.value.candidate.key.asset==asset}
         if(asset==null){active.clear();pending.clear()} else{
@@ -230,6 +237,34 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
             }
         }
         resolved.forEach{pending.remove(it)}
+        compareExecution(asset,book,now,rules,latest)
+    }
+    private fun compareExecution(asset:String,book:BookSnapshot,now:Long,rules:VirtualSymbolRules?,latest:MarketTrade?){
+        val updates=mutableListOf<ExecutionPair>()
+        ledger.trackingTransaction{
+            val tx=this as? RiskTransaction?:return@trackingTransaction
+            for(p in executionPairs.values.filter{it.base.key.asset==asset}){
+                val next=PairedExecution.advance(p,book,now)
+                if(next!=p){saveExecutionPair(next);updates.add(next)}
+            }
+            if(rules==null||!tx.paperEnabled()||executionPairs.size+updates.count{it.state=="OPEN"}>=24)return@trackingTransaction
+            for(f in active.values.filter{it.candidate.key.asset==asset&&it.candidate.id !in pairedIds}){
+                val id=f.candidate.id
+                if(!VirtualEntryWindow.freshEvidence(f,book,now,latest))continue
+                if(hasExecutionPair(id)){pairedIds.add(id);continue}
+                val tp=structural[id]?.candidate
+                val sl=stopTrials[id]?.candidate
+                if(tp==null&&sl==null)continue
+                val alt=f.candidate.copy(targets=tp?.targets?:f.candidate.targets,invalidation=sl?.invalidation?:f.candidate.invalidation)
+                val trial=f.copy(stored=f.stored.copy(candidate=alt))
+                if(!VirtualEntryWindow.freshEvidence(trial,book,now,latest))continue
+                val p=PairedExecution.open(tx,f,alt,book,now,rules,paper)?:continue
+                saveExecutionPair(p);updates.add(p)
+                if(executionPairs.size+updates.count{it.state=="OPEN"}>=24)break
+            }
+        }
+        updates.forEach{p->pairedIds.add(p.base.id);if(p.state=="OPEN")executionPairs[p.base.id]=p else executionPairs.remove(p.base.id)}
+        pairedIds.retainAll(active.keys+executionPairs.keys)
     }
     @Synchronized fun recoverPaper(asset:String,t:MarketTrade): Boolean = ledger.trackingTransaction { if(!simulatePaper)return@trackingTransaction true; val tx=this as? RiskTransaction ?: return@trackingTransaction true; paper.recover(tx,asset,t); tx.uncertainPositions(asset).none{!BookExecution.usesBook(it.id)} }
     fun list(workingOnly: Boolean=true,limit: Int=100): List<TrackedForecast> = ledger.trackingTransaction { listTracked(workingOnly,limit.coerceIn(1,500)) }

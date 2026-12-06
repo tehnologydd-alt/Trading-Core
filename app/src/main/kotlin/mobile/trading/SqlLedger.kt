@@ -7,7 +7,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import core.*
 
-class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpenHelper(context.applicationContext, databaseName, null, 16), TrackingLedger {
+class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpenHelper(context.applicationContext, databaseName, null, 17), TrackingLedger {
     override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE forecast (id TEXT PRIMARY KEY NOT NULL, asset TEXT NOT NULL, tf INTEGER NOT NULL, setup TEXT NOT NULL, phase TEXT NOT NULL, side TEXT NOT NULL, version TEXT NOT NULL, created INTEGER NOT NULL, entry REAL NOT NULL, stop REAL NOT NULL, tp1 REAL NOT NULL, tp2 REAL NOT NULL, tp3 REAL NOT NULL, route TEXT NOT NULL)")
@@ -28,6 +28,10 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         createStructural(db)
         createStopTrials(db)
         createAdaptiveQuality(db)
+        createExecutionPairs(db)
+    }
+    private fun createExecutionPairs(db:SQLiteDatabase){
+        db.execSQL("CREATE TABLE execution_pair (id TEXT PRIMARY KEY NOT NULL REFERENCES forecast(id), variant TEXT NOT NULL, opened INTEGER NOT NULL, state TEXT NOT NULL, budget REAL NOT NULL, payload TEXT NOT NULL, checked INTEGER NOT NULL DEFAULT 0, reason TEXT NOT NULL DEFAULT '', base_r REAL, alt_r REAL)")
     }
     private fun createAdaptiveQuality(db:SQLiteDatabase){
         db.execSQL("CREATE TABLE adaptive_quality (id TEXT PRIMARY KEY NOT NULL REFERENCES forecast(id), model INTEGER NOT NULL, measured INTEGER NOT NULL, weights TEXT NOT NULL, baseline REAL NOT NULL, adjusted REAL NOT NULL, training INTEGER NOT NULL, validation INTEGER NOT NULL, base_corr REAL, trial_corr REAL, accepted INTEGER NOT NULL, reason TEXT NOT NULL)")
@@ -92,7 +96,7 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         db.execSQL("CREATE INDEX paper_account ON paper_position(account_id,status)")
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        require(oldVersion in 1..15 && newVersion == 16)
+        require(oldVersion in 1..16 && newVersion == 17)
         if(oldVersion == 1) createTracking(db)
         if(oldVersion < 3) createFilter(db)
         if(oldVersion < 4) createPaper(db)
@@ -107,7 +111,8 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         if(oldVersion<13)createQuality(db)
         if(oldVersion<14)createStructural(db)
         if(oldVersion<15)createStopTrials(db)
-        createAdaptiveQuality(db)
+        if(oldVersion<16)createAdaptiveQuality(db)
+        createExecutionPairs(db)
     }
     private fun createEvents(db:SQLiteDatabase) {
         db.execSQL("CREATE TABLE monitor_event (seq INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT NOT NULL UNIQUE, forecast_id TEXT NOT NULL REFERENCES forecast(id), asset TEXT NOT NULL, kind TEXT NOT NULL, happened INTEGER NOT NULL, message TEXT NOT NULL, handled INTEGER NOT NULL DEFAULT 0)")
@@ -139,7 +144,7 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         source.copyTo(destination,overwrite=true)
         SQLiteDatabase.openDatabase(destination.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use { copy ->
             copy.rawQuery("PRAGMA quick_check",null).use { c -> check(c.moveToFirst() && c.getString(0)=="ok"){"Проверка копии SQLite не пройдена"} }
-            check(copy.version==16)
+            check(copy.version==17)
         }
     }
     // Restore rows, not a live database file. SQLite rolls back the whole operation on error.
@@ -147,20 +152,20 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         require(assets.size in 1..3 && assets.all{it.matches(Regex("[A-Z0-9]{1,20}USDT"))})
         val db=writableDatabase
         val restoredVersion=SQLiteDatabase.openDatabase(file.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{copy->
-            check(copy.version in 7..16){"Несовместимая версия базы"}
+            check(copy.version in 7..17){"Несовместимая версия базы"}
             copy.rawQuery("PRAGMA integrity_check",null).use{c->check(c.moveToFirst()&&c.getString(0)=="ok"&&!c.moveToNext()){"База повреждена"}}
             copy.rawQuery("PRAGMA foreign_key_check",null).use{c->check(!c.moveToFirst()){"Нарушены связи базы"}}
             copy.rawQuery("SELECT f.asset FROM tracking t JOIN forecast f ON f.id=t.id WHERE t.status IN ('WAITING','ACTIVE') UNION SELECT asset FROM paper_position WHERE status!='CLOSED'",null).use{c->while(c.moveToNext())check(c.getString(0) in assets){"В архиве нет активного инструмента в избранном"}}
             copy.version
         }
-        val tables=listOf("forecast","outcome","tracking","filter_policy","filter_control","virtual_account","virtual_deposit","paper_config","risk_policy","paper_position","monitor_event","virtual_filter_result","shadow_position","virtual_funding_state","virtual_fill","virtual_funding_charge","virtual_target_plan","virtual_entry_audit","risk_target_count","forecast_quality","structural_trial","stop_trial","adaptive_quality")
+        val tables=listOf("forecast","outcome","tracking","filter_policy","filter_control","virtual_account","virtual_deposit","paper_config","risk_policy","paper_position","monitor_event","virtual_filter_result","shadow_position","virtual_funding_state","virtual_fill","virtual_funding_charge","virtual_target_plan","virtual_entry_audit","risk_target_count","forecast_quality","structural_trial","stop_trial","adaptive_quality","execution_pair")
         db.execSQL("ATTACH DATABASE ? AS restored",arrayOf(file.absolutePath))
         try{
             db.beginTransaction()
             try{
                 fun schema(prefix:String)=db.rawQuery("SELECT type,name,sql FROM $prefix.sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY type,name",null).use{c->buildList{while(c.moveToNext())add(Triple(c.getString(0),c.getString(1),c.getString(2).trim()))}}
                 val expected=schema("main")
-                val newNames=(if(restoredVersion<8)setOf("virtual_filter_result","shadow_position","shadow_active")else emptySet())+(if(restoredVersion<9)setOf("virtual_funding_state","funding_pending","virtual_fill","virtual_fill_id","virtual_funding_charge")else emptySet())+(if(restoredVersion<10)setOf("virtual_target_plan")else emptySet())+(if(restoredVersion<11)setOf("virtual_entry_audit")else emptySet())+(if(restoredVersion<12)setOf("risk_target_count")else emptySet())+(if(restoredVersion<13)setOf("forecast_quality")else emptySet())+(if(restoredVersion<14)setOf("structural_trial")else emptySet())+(if(restoredVersion<15)setOf("stop_trial")else emptySet())+(if(restoredVersion<16)setOf("adaptive_quality")else emptySet())
+                val newNames=(if(restoredVersion<8)setOf("virtual_filter_result","shadow_position","shadow_active")else emptySet())+(if(restoredVersion<9)setOf("virtual_funding_state","funding_pending","virtual_fill","virtual_fill_id","virtual_funding_charge")else emptySet())+(if(restoredVersion<10)setOf("virtual_target_plan")else emptySet())+(if(restoredVersion<11)setOf("virtual_entry_audit")else emptySet())+(if(restoredVersion<12)setOf("risk_target_count")else emptySet())+(if(restoredVersion<13)setOf("forecast_quality")else emptySet())+(if(restoredVersion<14)setOf("structural_trial")else emptySet())+(if(restoredVersion<15)setOf("stop_trial")else emptySet())+(if(restoredVersion<16)setOf("adaptive_quality")else emptySet())+(if(restoredVersion<17)setOf("execution_pair")else emptySet())
                 val legacy=restoredVersion==7
                 check(expected.filterNot{it.second in newNames}==schema("restored")){"Схема архива не совпадает с приложением"}
                 val triggers=expected.filter{it.first=="trigger"}
@@ -193,6 +198,20 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
     internal fun nextFundingJob(now:Long):VirtualFundingJob?=trackingTransaction{(this as Tx).nextFundingJob(now)}
     internal fun fundingFailure(job:VirtualFundingJob,now:Long,reason:String)=trackingTransaction{(this as Tx).fundingFailure(job,now,reason)}
     internal fun settleFunding(job:VirtualFundingJob,rates:List<FundingRateRow>,now:Long)=trackingTransaction{(this as Tx).settleFunding(job,rates,now)}
+    @Synchronized internal fun pendingPair(now:Long):PairFundingJob?=readableDatabase.rawQuery("SELECT id,payload,budget FROM execution_pair WHERE state='PENDING' AND checked<=? ORDER BY checked,id LIMIT 1",arrayOf((now-60_000L).toString())).use{c->if(c.moveToFirst())PairCodec.decode(c.getString(0),c.getString(1),c.getDouble(2))else null}
+    @Synchronized internal fun pairFailure(job:PairFundingJob,now:Long,reason:String){
+        writableDatabase.update("execution_pair",ContentValues().apply{put("checked",now);put("reason",reason.take(200))},"id=? AND state='PENDING' AND payload=?",arrayOf(job.id,job.payload))
+    }
+    @Synchronized internal fun settlePair(job:PairFundingJob,left:List<FundingRateRow>,right:List<FundingRateRow>,now:Long){
+        val a=job.left.position.realized+VirtualFundingMath.calculate(job.left.position,job.left.fills,left).sumOf{it.amount}
+        val z=job.right.position.realized+VirtualFundingMath.calculate(job.right.position,job.right.fills,right).sumOf{it.amount}
+        check(job.budget>0&&a.isFinite()&&z.isFinite())
+        writableDatabase.update("execution_pair",ContentValues().apply{put("checked",now);put("reason","");put("state","VERIFIED");put("base_r",a/job.budget);put("alt_r",z/job.budget)},"id=? AND state='PENDING' AND payload=?",arrayOf(job.id,job.payload))
+    }
+    @Synchronized internal fun executionPairStats(since:Long):Map<String,List<ExecutionPairStats>>{
+        val q="SELECT f.setup,p.variant,COUNT(*),SUM(CASE WHEN p.state='VERIFIED' THEN 1 ELSE 0 END),AVG(CASE WHEN p.state='VERIFIED' THEN p.base_r END),AVG(CASE WHEN p.state='VERIFIED' THEN p.alt_r END),SUM(CASE WHEN p.state='VERIFIED' AND p.alt_r>p.base_r THEN 1 ELSE 0 END),SUM(CASE WHEN p.state='UNVERIFIED' THEN 1 ELSE 0 END),SUM(CASE WHEN p.state='PENDING' THEN 1 ELSE 0 END) FROM execution_pair p JOIN forecast f ON f.id=p.id WHERE p.opened>=? GROUP BY f.setup,p.variant"
+        return readableDatabase.rawQuery(q,arrayOf(since.toString())).use{c->buildList{while(c.moveToNext())add(ExecutionPairStats(c.getString(0),c.getString(1),c.getInt(2),c.getInt(3),if(c.isNull(4))null else c.getDouble(4),if(c.isNull(5))null else c.getDouble(5),c.getInt(6),c.getInt(7),c.getInt(8)))}}.groupBy{it.setup}
+    }
     @Synchronized internal fun stopTrial(id:String):Double?=readableDatabase.rawQuery("SELECT stop FROM stop_trial WHERE id=?",arrayOf(id)).use{c->if(c.moveToFirst())c.getDouble(0)else null}
     @Synchronized internal fun stopStats(since:Long):List<StructuralStatsRow>{
         val paired="a.net_r IS NOT NULL AND t.net_r IS NOT NULL AND a.status IN ('TARGETS','STOP') AND t.status IN ('TARGETS','STOP') AND a.entered=t.entered AND a.actual_entry=t.actual_entry AND ABS(t.actual_entry-f.stop)>0"
@@ -247,6 +266,18 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         private fun Cursor.readForecast(): StoredForecast {
             val key = SignalKey(s("asset"), l("tf"), Setup.valueOf(s("setup")), Phase.valueOf(s("phase")), Side.valueOf(s("side")), s("version"))
             return StoredForecast(Candidate(s("id"), key, l("created"), d("entry"), d("stop"), listOf(d("tp1"),d("tp2"),d("tp3"))), OutcomeMode.valueOf(s("route")))
+        }
+        override fun hasExecutionPair(id:String)=db.rawQuery("SELECT 1 FROM execution_pair WHERE id=?",arrayOf(id)).use{it.moveToFirst()}
+        override fun saveExecutionPair(pair:ExecutionPair){
+            val value=ContentValues().apply{
+                put("id",pair.base.id);put("variant",pair.variant);put("opened",pair.left.openedAt);put("state",pair.state);put("budget",pair.budget)
+                put("payload",PairCodec.encode(pair));put("checked",0L);put("reason",if(pair.state=="UNVERIFIED")"Неполное исполнение / истёк горизонт" else "")
+            }
+            check(db.insertWithOnConflict("execution_pair",null,value,SQLiteDatabase.CONFLICT_REPLACE)!=-1L)
+        }
+        override fun invalidateExecutionPairs(now:Long,asset:String?){
+            val where=if(asset==null)"" else " AND id IN (SELECT id FROM forecast WHERE asset=?)"
+            db.execSQL("UPDATE execution_pair SET state='UNVERIFIED',checked=?,reason='Разрыв потока / перезапуск' WHERE state='OPEN'"+where,if(asset==null)arrayOf<Any>(now)else arrayOf<Any>(now,asset))
         }
         override fun saveStopTrial(f:TrackedForecast){
             val values=ContentValues().apply{put("id",f.candidate.id);put("stop",f.candidate.invalidation);put("status",f.status.name);put("entered",f.enteredAt);put("actual_entry",f.entry);put("hits",f.hits);put("ended",f.endedAt);put("net_r",f.netR)}
