@@ -139,12 +139,12 @@ private enum class Screen(val title: String) {
                     CoreSettingsItem("timeline","Система и диагностика","Фоновая работа, резервное копирование"){settingsTab=2}
                     CoreSettingsItem("bell","Уведомления","События по режимам и типам"){settingsTab=3}
                     CoreSettingsItem("wallet","Подключения и торговые настройки","LIVE / DEMO"){settings=false;tab=Screen.TRADING.name}
-                    InfoCard("Trading Core","Версия 0.19.3 · Android 8+")
+                    InfoCard("Trading Core","Версия 0.20.0 · Android 8+")
                 }else when(settingsTab) {
                     0 -> FilterPanel(filters)
                     1 -> RiskPanel(paper)
                     3 -> NotificationSettingsPanel()
-                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — отдельное реальное исполнение с явным включением."); InfoCard("Trading Core","Версия 0.19.3 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
+                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — отдельное реальное исполнение с явным включением."); InfoCard("Trading Core","Версия 0.20.0 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
                 }
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
@@ -215,7 +215,11 @@ private enum class Screen(val title: String) {
                     SectionHeading("История","Независимые результаты каждого режима")
                     CoreSegments(listOf("VIRTUAL","DEMO","LIVE","FORECAST"),historyMode,labels=listOf("VIRTUAL","DEMO","LIVE","Прогнозы")){historyMode=it}
                     key(historyMode){when(historyMode){
-                        "VIRTUAL"->StatisticsPanel(stats)
+                        "VIRTUAL"->{
+                            var quality by rememberSaveable{mutableStateOf(false)}
+                            CoreSegments(listOf("Статистика","Качество стратегий"),if(quality)"Качество стратегий" else "Статистика"){quality=it=="Качество стратегий"}
+                            if(quality)StrategyQualityPanel(runtime.ledger) else StatisticsPanel(stats)
+                        }
                         "DEMO"->DemoClosedHistory(runtime.context)
                         "LIVE"->{
                             LiveIncomeHistory(runtime.context)
@@ -269,6 +273,7 @@ private fun stamp(value: Long): String = java.text.SimpleDateFormat("dd.MM HH:mm
                 StatusPill(status,color)
                 Text(stamp(f.publishedAt),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            if(AccountEnvironment.forForecast(c.id)==AccountEnvironment.LIVE)ForecastQualityPanel(c)
             ForecastCandlePanel(f,liveBars,initiallyExpanded,execution){candleAudit=it}
             if(execution?.demo!=null){
                 Text("Локальный прогноз: касаний "+f.hits+" из 3 · не биржевые исполнения",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)

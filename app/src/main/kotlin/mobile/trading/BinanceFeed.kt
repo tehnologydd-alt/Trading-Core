@@ -30,8 +30,9 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
             d("MARKET_LOT_SIZE","stepSize"),d("MARKET_LOT_SIZE","minQty"),d("MARKET_LOT_SIZE","maxQty"),
             d("MIN_NOTIONAL","notional"))
     }
-    private fun closedCandles(symbol:String,cutoff:Long):List<Candle>{
-        val rows=JSONArray(rest("/fapi/v1/klines?symbol=$symbol&interval=1m&limit=121"))
+    private fun closedCandles(symbol:String,cutoff:Long,interval:String="1m"):List<Candle>{
+        require(interval in setOf("1m","5m","15m","1h"))
+        val rows=JSONArray(rest("/fapi/v1/klines?symbol=$symbol&interval=$interval&limit=121"))
         return (0 until rows.length()).mapNotNull{i->
             val k=rows.getJSONArray(i);val end=k.getLong(6)
             if(end<cutoff)Candle(end,k.getDouble(1),k.getDouble(2),k.getDouble(3),k.getDouble(4))else null
@@ -100,6 +101,10 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
                     "kline" -> { val k=e.getJSONObject("k"); if(k.getBoolean("x")) { val t=k.getLong("T"); bars[t]=Candle(t,k.getDouble("o"),k.getDouble("h"),k.getDouble("l"),k.getDouble("c")); while(bars.size>120) bars.remove(bars.firstKey()) } }
                 }
             }
+            val qualityFlow=ArrayDeque<Flow>()
+            var higher=emptyMap<Long,List<Candle>>()
+            var higherJob:Deferred<Map<Long,List<Candle>>>?=null
+            var nextHigher=0L
             var lastUi=0L
             var recovered=false
             var lastBookId=0L
@@ -173,9 +178,27 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
                     }
                     val flow=if(pendingTrade==null&&!candleGap&&b!=null && t!=null && latest!=null && tradeFresh && kotlin.math.abs(book.time-latest.time)<=2000) OrderFlow.calculate(minOf(book.time,latest.time),b.first,b.second,t.first,t.second) else null
                     if(!recovered && flow!=null && latest!=null && now-latest.time in 0..2000) { recovered=tracker.recoverPaper(symbol,latest) }
+                    if(environment==AccountEnvironment.LIVE){
+                        val job=higherJob
+                        if(job!=null&&job.isCompleted){higher=job.await();higherJob=null}
+                        if(higherJob==null&&now>=nextHigher){
+                            nextHigher=now+60_000L
+                            val cutoff=now
+                            higherJob=async(Dispatchers.IO){
+                                buildMap{for((tf,interval) in listOf(300_000L to "5m",900_000L to "15m",3_600_000L to "1h")){
+                                    try{put(tf,closedCandles(symbol,cutoff,interval))}catch(e:CancellationException){throw e}catch(_:Exception){}
+                                }}
+                            }
+                        }
+                        if(flow==null)qualityFlow.clear() else if(qualityFlow.lastOrNull()?.time?.let{flow.time>it}!=false)qualityFlow.addLast(flow)
+                        while(qualityFlow.firstOrNull()?.let{now-it.time>60_000}==true)qualityFlow.removeFirst()
+                    }
                     val analysis=core.analyze(symbol,60_000,bars.values.toList(),flow,now)
                     analysis.candidates.forEach { c ->
-                        if(environment==AccountEnvironment.LIVE){rules?.normalize(c)?.let{tracker.publish(it.copy(id=BookExecution.PREFIX+c.id),now)}}
+                        if(environment==AccountEnvironment.LIVE){rules?.normalize(c)?.let{normalized->
+                            val q=ForecastQuality.measure(normalized,analysis.state,bars.values.toList(),flow,qualityFlow.toList(),higher,snapshot,now)
+                            tracker.publish(normalized.copy(id=BookExecution.PREFIX+c.id),now,q)
+                        }}
                         else tracker.publish(c.copy(id=environment.forecastId(c.id)),now)
                     }
                     val message=when {

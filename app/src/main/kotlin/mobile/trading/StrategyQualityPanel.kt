@@ -1,0 +1,141 @@
+package mobile.trading
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import core.*
+import kotlinx.coroutines.*
+import kotlin.math.roundToInt
+
+internal data class QualityStatsRow(val key:String,val forecasts:Int,val working:Int,val measured:Int,val score:Double?,val complete:Int,val parts:List<Double?>,val coverage:List<Int>,val results:Int,val wins:Int,val meanR:Double?)
+private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
+@Composable private fun QualityGauge(score:Double?,title:String,detail:String){
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
+        Box(Modifier.size(120.dp),contentAlignment=Alignment.Center){
+            Canvas(Modifier.fillMaxSize().padding(5.dp)){
+                drawCircle(CoreBorder,style=Stroke(9.dp.toPx()))
+                if(score!=null)drawArc(CoreLightBlue,-90f,(score*3.6).toFloat().coerceIn(0f,360f),false,style=Stroke(9.dp.toPx(),cap=StrokeCap.Round))
+            }
+            Column(horizontalAlignment=Alignment.CenterHorizontally){
+                Text(fmtScore(score),style=MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.Bold)
+                Text("из 100",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){
+            Text(title,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold,color=if(score==null)Amber else if(score>=75)Positive else CoreLightBlue)
+            Text(detail,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+@Composable private fun QualityBars(parts:List<Double?>,counts:List<Int>?=null){
+    QualityComponent.entries.forEachIndexed{i,c->
+        val v=parts.getOrNull(i)
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+            Text(c.label,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
+            Text(if(v==null)"—" else fmtScore(v)+"/100",color=CoreLightBlue,style=MaterialTheme.typography.bodyMedium)
+        }
+        Box(Modifier.fillMaxWidth().height(6.dp).background(CoreBorder,RoundedCornerShape(4.dp))){
+            if(v!=null)Box(Modifier.fillMaxWidth((v/100).toFloat().coerceIn(0f,1f)).fillMaxHeight().background(CoreLightBlue,RoundedCornerShape(4.dp)))
+        }
+        if(counts!=null)Text("Измерений: "+counts[i],style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        else if(v==null)Text("Недостаточно данных",style=MaterialTheme.typography.labelSmall,color=Amber)
+    }
+}
+@Composable internal fun ForecastQualityPanel(c:Candidate){
+    val context=LocalContext.current.applicationContext
+    var q by remember(c.id){mutableStateOf<ForecastQuality?>(null)}
+    var loaded by remember(c.id){mutableStateOf(false)}
+    var error by remember(c.id){mutableStateOf(false)}
+    var expanded by rememberSaveable(c.id){mutableStateOf(false)}
+    LaunchedEffect(c.id){
+        try{q=withContext(Dispatchers.IO){TradingRuntime.get(context).ledger.quality(c.id)}}
+        catch(e:CancellationException){throw e}catch(_:Exception){error=true}finally{loaded=true}
+    }
+    TradeVisualCard("Качество прогноза"){
+        val item=q
+        if(item==null){Text(if(error)"Не удалось прочитать оценку" else if(loaded)"Оценка при публикации не сохранялась" else "Загрузка",style=MaterialTheme.typography.labelSmall,color=Amber)}
+        else{
+            QualityGauge(item.score,if(item.score==null)"Неполная оценка" else if(item.score!!>=75)"Высокая оценка" else "Оценка анализа",c.key.asset+" · "+c.key.side.name+"\n"+setupLabel(c.key.setup)+" · "+item.coverage+"/6 компонентов")
+            TextButton(onClick={expanded=!expanded}){Text(if(expanded)"Свернуть компоненты" else "Компоненты качества")}
+            if(expanded){QualityBars(item.parts);Text("Выборка опыта: "+item.sample+" / минимум 20",style=MaterialTheme.typography.labelSmall)}
+            Text("Эвристика при публикации · не вероятность прибыли",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+@Composable internal fun StrategyQualityPanel(ledger:SqlLedger){
+    var period by rememberSaveable{mutableStateOf("7д")}
+    var selected by rememberSaveable{mutableStateOf<String?>(null)}
+    var rows by remember{mutableStateOf<List<QualityStatsRow>>(emptyList())}
+    var details by remember{mutableStateOf<Map<String,List<QualityStatsRow>>>(emptyMap())}
+    var error by remember{mutableStateOf<String?>(null)}
+    var loading by remember{mutableStateOf(true)}
+    LaunchedEffect(ledger,period,selected){
+        loading=true;rows=emptyList();details=emptyMap()
+        while(isActive){
+            try{
+                val now=System.currentTimeMillis()
+                val since=when(period){"24ч"->now-86_400_000L;"7д"->now-7*86_400_000L;"30д"->now-30*86_400_000L;else->0L}
+                val result=withContext(Dispatchers.IO){
+                    val all=ledger.qualityStats(since)
+                    val setup=selected?.let{Setup.valueOf(it)}
+                    all to if(setup==null)emptyMap() else listOf("asset","hour","day").associateWith{ledger.qualityStats(since,it,setup)}
+                }
+                rows=result.first;details=result.second;error=null
+            }catch(e:CancellationException){throw e}catch(_:Exception){error="Не удалось прочитать статистику"}
+            finally{loading=false}
+            delay(5000)
+        }
+    }
+    CoreSegments(listOf("24ч","7д","30д","Всё"),period){period=it}
+    TradeVisualCard("Общее качество анализа"){
+        val n=rows.sumOf{it.complete}
+        val total=if(n==0)null else rows.sumOf{(it.score?:0.0)*it.complete}/n
+        QualityGauge(total,if(n==0)"Недостаточно данных" else "Средний балл", "VIRTUAL · полных оценок "+n+" / "+rows.sumOf{it.forecasts})
+        Text("Рабочих: "+rows.sumOf{it.working}+" · измерено: "+rows.sumOf{it.measured},style=MaterialTheme.typography.bodySmall)
+        Text("Период по дате публикации. Результаты только рабочих виртуальных исполнений из журнала фильтра; не касания TP.",style=MaterialTheme.typography.labelSmall)
+    }
+    if(loading)LinearProgressIndicator(Modifier.fillMaxWidth())
+    error?.let{Text(it,color=Amber)}
+    if(!loading&&error==null)Setup.entries.forEach{setup->
+        val row=rows.firstOrNull{it.key==setup.name}
+        TradeVisualCard(setupLabel(setup)){
+            QualityGauge(row?.score,if(row?.score==null)"Нет полной оценки" else "Среднее качество","Прогнозов: "+(row?.forecasts?:0)+" · полных: "+(row?.complete?:0))
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                MetricTile("Рабочие",(row?.working?:0).toString(),Modifier.weight(1f))
+                MetricTile("Контроль",(row?.let{it.forecasts-it.working}?:0).toString(),Modifier.weight(1f))
+            }
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                MetricTile("Win rate",row?.takeIf{it.results>0}?.let{price(100.0*it.wins/it.results)+"%"}?:"—",Modifier.weight(1f))
+                MetricTile("Средний net R",row?.meanR?.let{price(it)}?:"—",Modifier.weight(1f))
+                MetricTile("Сделок",(row?.results?:0).toString(),Modifier.weight(1f))
+            }
+            QualityBars(row?.parts?:List(6){null},row?.coverage?:List(6){0})
+            OutlinedButton(onClick={selected=if(selected==setup.name)null else setup.name},modifier=Modifier.fillMaxWidth()){Text(if(selected==setup.name)"Свернуть детали" else "Подробнее")}
+            if(selected==setup.name){
+                for((k,title) in listOf("asset" to "По активам","hour" to "По часам UTC","day" to "По дням UTC")){
+                    Text(title,style=MaterialTheme.typography.titleSmall)
+                    details[k].orEmpty().takeLast(if(k=="day")30 else 100).forEach{d->
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                            Text(d.key,Modifier.weight(1.3f),style=MaterialTheme.typography.labelSmall)
+                            Text(fmtScore(d.score)+"/100",Modifier.weight(1f),style=MaterialTheme.typography.labelSmall)
+                            Text((d.meanR?.let{price(it)+" R"}?:"—")+" · "+d.results,Modifier.weight(1.3f),style=MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    if(details[k].isNullOrEmpty())Text("Нет данных",style=MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+    }
+    CoreDetails("Методика оценки","Веса: структура 20%, старшие ТФ 15%, ликвидность 20%, импульс 15%, вход 15%, опыт 15%. Компоненты — эвристические измерения; полный балл только при всех шести. Средние компонентов могут иметь разные выборки. Старые прогнозы без измерений не оцениваются задним числом. Качество пока не влияет на допуск и порядок входов. DEMO и LIVE не смешиваются с VIRTUAL.")
+}

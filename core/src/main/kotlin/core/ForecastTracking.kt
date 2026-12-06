@@ -50,6 +50,7 @@ interface TrackingTransaction : LedgerTransaction {
     fun saveTracked(f: TrackedForecast)
     fun saveVirtualEntry(id:String,result:VirtualEntryResult){}
     fun virtualEntry(id:String):VirtualEntryResult?=null
+    fun saveQuality(id:String,value:ForecastQuality){}
 }
 interface TrackingLedger : ForecastLedger {
     fun <T> trackingTransaction(block: TrackingTransaction.() -> T): T
@@ -97,12 +98,14 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
             pending.entries.removeAll{it.value.asset==asset}
         }
     }
-    @Synchronized fun publish(c: Candidate, now: Long): TrackedForecast? {
+    @Synchronized fun publish(c: Candidate, now: Long, quality:ForecastQuality?=null): TrackedForecast? {
         if(selectedAssets?.contains(c.key.asset)==false || active.values.any { it.candidate.key==c.key }) return null
         val f=ledger.trackingTransaction {
             if(tracked(c.id)!=null || forecast(c.id)!=null || (BookExecution.usesBook(c.id)&&forecast(c.id.removePrefix(BookExecution.PREFIX))!=null)) return@trackingTransaction null
             val next=lifecycle.start(coordinator.registerIn(this,c,applyFilter),now)
-            saveTracked(next); next
+            saveTracked(next)
+            if(quality!=null)saveQuality(c.id,quality.withExperience(if(simulatePaper)gateOutcomes(c.key).filter{it.mode==OutcomeMode.WORKING&&it.time<now}.takeLast(50) else emptyList()))
+            next
         }
         if(f!=null) active[c.id]=f
         return f
