@@ -39,10 +39,7 @@ private fun reasonLabel(reason:String)=when(reason){
     else->reason
 }
 @Composable internal fun SectionHeading(title:String,detail:String){
-    Column(verticalArrangement=Arrangement.spacedBy(2.dp)){
-        Text(title,style=MaterialTheme.typography.titleLarge,fontWeight=androidx.compose.ui.text.font.FontWeight.Bold)
-        Text(detail,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-    }
+    CoreListSection(title,detail,glyph="layers")
 }
 @Composable internal fun StatusPill(label:String,color:Color){
     Text(label,modifier=Modifier.background(color.copy(alpha=0.13f),RoundedCornerShape(8.dp)).padding(horizontal=8.dp,vertical=5.dp),color=color,style=MaterialTheme.typography.labelSmall)

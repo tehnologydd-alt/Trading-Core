@@ -161,20 +161,25 @@ import core.LiveCycleRecord
     LaunchedEffect(environment,bookSymbols){screenBook.run(bookSymbols)}
     val bookState=if(useServiceBook)demoBook else screenQuotes
     if(configured){
-        Text("Стакан: "+bookState.detail,style=MaterialTheme.typography.labelSmall,color=if(bookState.quotes.isNotEmpty())Positive else Amber)
-        Text(privateStatus,style=MaterialTheme.typography.labelSmall)
+        TradeVisualCard("Связь с Binance"){
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                MetricTile("Стакан",bookState.detail,Modifier.weight(1f))
+            }
+            Text(privateStatus,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
     displayed?.let{s->
         CoreFrame(Modifier.fillMaxWidth()){
             Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                 Text("$mode · баланс USDT",style=MaterialTheme.typography.titleMedium)
-                Text(s.wallet,style=MaterialTheme.typography.headlineMedium)
-                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){MetricTile("Доступно",s.available,Modifier.weight(1f));MetricTile("Плавающий P&L",s.pnl,Modifier.weight(1f))}
-                Text((if(stale)"Последние сохранённые данные: " else "Последний снимок: ")+Date(s.received).toString(),style=MaterialTheme.typography.bodySmall,color=if(stale)Amber else MaterialTheme.colorScheme.onSurfaceVariant)
+                fun amount(raw:String)=raw.toBigDecimalOrNull()?.stripTrailingZeros()?.toPlainString()?:raw
+                Text(amount(s.wallet),style=MaterialTheme.typography.headlineMedium)
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){MetricTile("Доступно",amount(s.available),Modifier.weight(1f));MetricTile("Плавающий P&L",amount(s.pnl),Modifier.weight(1f))}
+                Text((if(visualStale)"Последний сохранённый снимок: " else "Обновлено: ")+java.text.SimpleDateFormat("dd.MM.yyyy HH:mm:ss",java.util.Locale.getDefault()).format(Date(s.received)),style=MaterialTheme.typography.labelSmall,color=if(visualStale)Amber else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        SectionHeading("Позиции · ${s.positions.size}",if(live)"Все активы реального счёта" else "Все активы тестового счёта")
-        if(s.positions.isEmpty())Text(if(stale||System.currentTimeMillis()-s.received>30_000) "Последний снимок без позиций · требуется обновление" else "Открытых позиций нет")
+        CoreListSection("Позиции",if(live)"Реальный счёт" else "Тестовый счёт",s.positions.size,"wallet",
+            if(s.positions.isEmpty())if(visualStale)"Последний снимок без позиций · требуется обновление" else "Открытых позиций нет" else if(visualStale)"Данные устарели · требуется обновление" else null,visualStale)
         s.positions.forEach{p->key(p.symbol,p.positionSide){
             val linked=if(live)liveCycles.singleOrNull{r->
                 val c=r.state
@@ -184,15 +189,16 @@ import core.LiveCycleRecord
             }?.state else null
             ExchangePositionCard(p,s,mode,if(live)null else observedOwner(p,s,cycles,accountFingerprint),stale||System.currentTimeMillis()-s.received>30_000,bookState.quotes[p.symbol],linked)
         }}
-        SectionHeading("Обычные ордера · ${s.orders.size}","Данные Binance $mode")
-        if(s.orders.isEmpty())Text("Нет открытых ордеров")
+        CoreListSection("Обычные ордера","Binance $mode",s.orders.size,"layers",
+            if(s.orders.isEmpty())if(visualStale)"Последний снимок без ордеров · требуется обновление" else "Нет открытых ордеров" else if(visualStale)"Данные устарели" else null,visualStale)
         s.orders.forEach{DemoOrderCard(it)}
-        SectionHeading("Условные ордера","TP/SL и другие algo-ордера")
-        if(s.conditionalOrders==null)Text(s.conditionalError?:"Не проверены",color=Amber)
-        else if(s.conditionalOrders.isEmpty())Text("Нет открытых условных ордеров")
-        else s.conditionalOrders.forEach{DemoOrderCard(it)}
+        val conditional=s.conditionalOrders
+        CoreListSection("Условные ордера","TP/SL и другие algo-ордера",conditional?.size,"target",
+            when{conditional==null->s.conditionalError?:"Не проверены";conditional.isEmpty()->if(visualStale)"Последний снимок без условных ордеров · требуется обновление" else "Нет открытых условных ордеров";visualStale->"Данные устарели";else->null},visualStale||conditional==null)
+        conditional?.forEach{DemoOrderCard(it)}
     }
-    Text("$mode обновляется последовательно каждые 5 секунд после успешного запроса, при ошибках — с паузой до 60 секунд. Автообновление работает на открытом экране $mode. Данные не смешиваются с виртуальной статистикой. ${if(live)"Реальные заявки отправляются только после включения входов LIVE." else "DEMO: автоматический тестовый контур или ручная проверка при выключенной автоматике."} Virtual продолжает работать независимо.",style=MaterialTheme.typography.bodySmall)
+    if(displayed==null)CoreListSection("Позиции и ордера","Binance $mode",glyph="layers",empty=if(configured)"Ожидается снимок счёта" else "Подключите счёт для получения данных",warning=true)
+    CoreDetails("Обновление и режим исполнения","$mode обновляется последовательно каждые 5 секунд после успешного запроса, при ошибках — с паузой до 60 секунд. Автообновление работает на открытом экране $mode. Данные не смешиваются с виртуальной статистикой. ${if(live)"Реальные заявки отправляются только после включения входов LIVE." else "DEMO: автоматический тестовый контур или ручная проверка при выключенной автоматике."} Virtual продолжает работать независимо.")
 }
 @Composable private fun DemoOrderCard(o:DemoOrder){
     CoreFrame(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){

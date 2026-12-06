@@ -56,7 +56,7 @@ import kotlinx.coroutines.withContext
         } }
     }
     Text("Рабочие: ${rows.count { it.route==OutcomeMode.WORKING }} · скрытые: ${rows.count { it.route==OutcomeMode.SHADOW }}")
-    if(rows.isEmpty()) Text("Группы появятся после первых прогнозов.")
+    if(rows.isEmpty())CoreListSection("Группы фильтра","",0,"target","Появятся после первых прогнозов.")
     rows.forEach { r ->
         val k=r.key; val s=r.state
         val reason=when {

@@ -177,7 +177,7 @@ private enum class Screen(val title: String) {
                     val visible=open.filter { forecastTab==0 || (forecastTab==1 && it.status==ForecastStatus.WAITING) || (forecastTab==2 && (it.status==ForecastStatus.ACTIVE || execution[it.candidate.id]?.demo?.optString("phase")?.let{p->p!="DONE"}==true)) }
                     if(visible.isEmpty()) InfoCard("Нет прогнозов","Система ожидает подходящие рыночные условия.")
                     visible.forEach { f -> key(f.candidate.id){ForecastCard(f,(if(AccountEnvironment.forForecast(f.candidate.id)==AccountEnvironment.DEMO)demoMarkets else markets)[f.candidate.key.asset]?.candles.orEmpty(),execution=execution[f.candidate.id],executionNow=executionNow)} }
-                    Text("Заблокированные сигналы не публикуются.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    CoreDetails("Правила публикации","Заблокированные сигналы не публикуются.")
                 }
                 Screen.TRADING -> {
                     CoreSegments(listOf("VIRTUAL","DEMO","LIVE"),accountView){accountView=it}
@@ -197,10 +197,10 @@ private enum class Screen(val title: String) {
                             Text("Автоматическое открытие",Modifier.weight(1f))
                             Switch(checked=enabled,onCheckedChange={ value -> scope.launch { try { withContext(Dispatchers.IO) { paper.setEnabled(value) }; refresh++ } catch(e:kotlinx.coroutines.CancellationException) { throw e } catch(e:Exception) { error=e.message ?: "Ошибка сохранения" } } })
                         }
-                        SectionHeading("Позиции","Открыто ${a.open} · закрыто ${a.closed} · непроверено ${a.uncertain}")
+                        CoreListSection("Позиции","Закрыто ${a.closed} · непроверено ${a.uncertain}",a.open,"wallet",if(positions.none{it.status!=PaperStatus.CLOSED})"Нет открытых позиций" else null,a.uncertain>0)
                         if(a.uncertain>0) InfoCard("Разрыв данных", "Новые виртуальные входы заблокированы. Остаток зарезервирован до восстановления синхронного потока; затем закрывается по наблюдаемой цене.")
                         val live=positions.filter { it.status!=PaperStatus.CLOSED }
-                        if(live.isEmpty()) InfoCard("Нет открытых позиций","Новые позиции появляются при допуске рабочего прогноза.")
+ 
                         live.forEach { p ->
                             val m=markets[p.asset]
                             val q=if(BookExecution.usesBook(p.id))m?.executionBook?.takeIf{freshQuote(m.price,m.depthAge,m.sampledElapsedMs,quoteClock)!=null&&m.depthAge!=null&&m.sampledElapsedMs!=null&&m.depthAge+(quoteClock-m.sampledElapsedMs).coerceAtLeast(0) in 0..1000}?.let{BookExecution.exitQuote(p,it)} else freshQuote(m?.price,m?.tradeAge,m?.sampledElapsedMs,quoteClock)
@@ -209,7 +209,7 @@ private enum class Screen(val title: String) {
                         TextButton(onClick={historyMode="VIRTUAL";tab=Screen.HISTORY.name}){Text("История закрытых сделок")}
                     }
                     }
-                    Text("DEMO: автоматический тестовый контур. LIVE: реальные входы только по разрешению.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    if(accountView=="VIRTUAL")CoreDetails("Режимы торговли","VIRTUAL — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — реальные входы только по разрешению.")
                 }
                 Screen.HISTORY -> {
                     SectionHeading("История","Независимые результаты каждого режима")

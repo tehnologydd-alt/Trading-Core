@@ -59,10 +59,9 @@ private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжен
                 Text("Последние ${t.points.size} точек закрытия; без пополнений; не equity и не внутридневная просадка.",style=MaterialTheme.typography.bodySmall)
             }
         } }
-        Text("Методики · закрытые сделки",style=MaterialTheme.typography.titleMedium)
+        CoreListSection("Методики","Закрытые сделки",t.byMethod.size,"target")
         MethodRows(t.byMethod,"USDT")
-        Text("История закрытых сделок",style=MaterialTheme.typography.titleMedium)
-        if(records.isEmpty()) Text("Нет записей на странице")
+        CoreListSection("История закрытых сделок","Страница "+(page+1),records.size,"timeline",if(records.isEmpty())"Нет записей на странице" else null)
         records.forEach { p -> CoreFrame(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
             Text("${p.asset} · ${p.side} · ${p.closeReason?:"CLOSED"}")
             Text(if(BookExecution.usesBook(p.id))"Модель стакана" else "Прежняя модель",style=MaterialTheme.typography.labelSmall)
@@ -86,7 +85,7 @@ private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжен
     }
 }
 @Composable private fun MethodRows(rows:Map<MethodKey,ResultStats>,unit:String){
-    if(rows.isEmpty()) Text("Нет завершённых результатов")
+    if(rows.isEmpty()) CoreListSection("Результаты","",0,"timeline","Нет завершённых результатов")
     rows.entries.sortedWith(compareBy({it.key.setup.name},{it.key.version})).forEach { (k,r)->
         CoreFrame(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
             Text("${methodName(k.setup)} · v${k.version}",style=MaterialTheme.typography.titleMedium)
@@ -113,9 +112,9 @@ private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжен
     Text("Результаты в R, не биржевая прибыль и не сделки VIRTUAL.",style=MaterialTheme.typography.bodySmall)
     error?.let{Text(it,color=Amber)}
     result?.let{s->
-        Text("Рабочие прогнозы",style=MaterialTheme.typography.titleMedium)
+        CoreListSection("Рабочие прогнозы","Результаты модели",s.working.size,"target")
         MethodRows(s.working,"R")
-        Text("Контроль фильтра · скрытые",style=MaterialTheme.typography.titleMedium)
+        CoreListSection("Контроль фильтра","Скрытые прогнозы",s.shadow.size,"target")
         MethodRows(s.shadow,"R")
     }
 }

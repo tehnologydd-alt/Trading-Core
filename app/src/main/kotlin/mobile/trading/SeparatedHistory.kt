@@ -46,8 +46,7 @@ private suspend fun closedDemo(context:Context)=withContext(Dispatchers.IO){
             delay(5000)
         }
     }
-    Text("DEMO · закрытые сделки",style=MaterialTheme.typography.titleLarge)
-    Text("Только связанные циклы текущего тестового счёта, сверенные с Binance. Не общий баланс.",style=MaterialTheme.typography.bodySmall)
+    CoreListSection("Закрытые сделки DEMO","Связанные циклы тестового счёта",glyph="timeline")
     error?.let{Text(it,color=Amber)}
     rows?.let{all->
         val verified=all.mapNotNull{it.result?.takeIf{r->r.optString("status")=="VERIFIED"}}
@@ -85,7 +84,7 @@ private suspend fun closedDemo(context:Context)=withContext(Dispatchers.IO){
             }}
         }
         if(count<all.size)TextButton(onClick={count+=30}){Text("Ещё сделки")}
-        if(all.isEmpty())Text("Нет завершённых связанных DEMO-сделок.")
+        if(all.isEmpty())CoreListSection("История DEMO","",0,"timeline","Нет завершённых связанных сделок.")
     }
 }
 private data class LiveIncome(val time:Long,val symbol:String,val type:String,val asset:String,val income:BigDecimal,val id:String)
@@ -154,13 +153,16 @@ private suspend fun liveIncome(context:Context)=withContext(Dispatchers.IO){
             }
         }
         s.rows.take(count).forEach{row->
-            HorizontalDivider()
-            Text(row.symbol.ifBlank{"Счёт"}+" · "+row.type,style=MaterialTheme.typography.titleSmall)
-            Text(money(row.income)+" "+row.asset,color=if(row.income.signum()<0)Negative else Positive)
-            Text(Date(row.time).toString(),style=MaterialTheme.typography.labelSmall)
+            CoreFrame(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                    Text(row.symbol.ifBlank{"Счёт"}+" · "+row.type,Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
+                    Text(money(row.income)+" "+row.asset,color=if(row.income.signum()<0)Negative else Positive,style=MaterialTheme.typography.titleSmall)
+                }
+                Text(java.text.SimpleDateFormat("dd.MM.yyyy HH:mm:ss",java.util.Locale.getDefault()).format(Date(row.time)),style=MaterialTheme.typography.labelSmall)
+            }}
         }
         if(count<s.rows.size)TextButton(onClick={count+=30}){Text("Ещё операции")}
-        if(s.rows.isEmpty())Text("Торговых финансовых операций за период нет.")
+        if(s.rows.isEmpty())CoreListSection("Финансовые операции","Последние 24 часа",0,"wallet","За период нет записей")
     }
-    Text("Win rate и число завершённых LIVE-сделок появятся после привязки исполнений к позициям. Сейчас не рассчитываются из отдельных платежей.",style=MaterialTheme.typography.labelSmall)
+    CoreDetails("О финансовых операциях","Win rate и число завершённых LIVE-сделок не рассчитываются из отдельных платежей. Сверенные связанные циклы показаны отдельно.")
 }

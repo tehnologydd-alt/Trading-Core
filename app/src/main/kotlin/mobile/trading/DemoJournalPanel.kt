@@ -63,7 +63,7 @@ import core.AccountEnvironment
                     Text("Trade "+f.id+" · Order "+f.orderId+" · "+java.util.Date(f.time),style=MaterialTheme.typography.labelSmall)
                 }
                 if(show<s.fills.size)TextButton(onClick={show+=20}){Text("Ещё исполнения")}
-                if(s.fills.isEmpty()&&s.funding.isEmpty())Text("За выбранный период записей нет.")
+                if(s.fills.isEmpty()&&s.funding.isEmpty())CoreListSection("Исполнения","Выбранный период",0,"timeline","Нет записей")
             }
         }
     }}

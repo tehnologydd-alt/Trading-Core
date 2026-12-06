@@ -73,7 +73,7 @@ internal class LiveValidationJournal(context:Context):SQLiteOpenHelper(context.a
     if(expanded){
         Text("Только тестовые заявки. Не являются сделками и не входят в финансовую статистику.",style=MaterialTheme.typography.labelSmall)
         error?.let{Text(it,color=Amber)}
-        if(rows.isEmpty()&&error==null)Text("Проверок ещё нет.")
+        if(rows.isEmpty()&&error==null)CoreListSection("Проверки LIVE","Тестовые заявки",0,"timeline","Проверок ещё нет.")
         rows.forEach{r->
             HorizontalDivider()
             val label=when(r.status){LiveValidationStatus.TEST_PENDING->"Тест не завершён";LiveValidationStatus.TEST_ACCEPTED->"Тест принят";LiveValidationStatus.TEST_UNCONFIRMED->"Тест не подтверждён"}

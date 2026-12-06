@@ -5,7 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -114,4 +114,42 @@ internal val CoreLightBlue=Color(0xFF38A8FC)
         }
     }
     Text("По закрытиям связанных циклов · не баланс счёта",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+// Shared list headers and empty states use the same frame as financial cards.
+@Composable internal fun CoreListSection(title:String,detail:String,count:Int?=null,glyph:String="layers",empty:String?=null,warning:Boolean=false){
+    CoreFrame(Modifier.fillMaxWidth()){
+        Column(Modifier.padding(11.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                TradeGlyph(glyph)
+                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
+                    Text(title,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+                    if(detail.isNotBlank())Text(detail,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if(count!=null)StatusPill(count.toString(),CoreLightBlue)
+            }
+            if(empty!=null){
+                HorizontalDivider(color=CoreBorder.copy(alpha=.6f))
+                Text(empty,style=MaterialTheme.typography.bodySmall,color=if(warning)Amber else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+@Composable internal fun CoreEmpty(title:String,detail:String="",warning:Boolean=false){
+    CoreListSection(title,detail,glyph="timeline",warning=warning)
+}
+@Composable internal fun CoreDetails(title:String,detail:String){
+    var expanded by androidx.compose.runtime.remember{androidx.compose.runtime.mutableStateOf(false)}
+    CoreFrame(Modifier.fillMaxWidth()){
+        Column(Modifier.padding(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+            TextButton(onClick={expanded=!expanded},modifier=Modifier.fillMaxWidth()){
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
+                    TradeGlyph("timeline")
+                    Text(title,Modifier.weight(1f),style=MaterialTheme.typography.labelMedium)
+                    Text(if(expanded)"−" else "+",style=MaterialTheme.typography.titleMedium)
+                }
+            }
+            if(expanded)Text(detail,Modifier.padding(horizontal=5.dp,vertical=4.dp),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }

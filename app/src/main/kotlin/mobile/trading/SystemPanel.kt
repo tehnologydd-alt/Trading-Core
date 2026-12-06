@@ -75,7 +75,7 @@ internal fun android.content.Context.monitorActivity():ComponentActivity?{
         }){Text("Восстановить")}},dismissButton={TextButton(onClick={restoreUri=null}){Text("Отмена")}})
     }
     MonitorPanel(runtime)
-    Text("Выбор отдельных уведомлений — в разделе «Настройки → Уведомления».",style=MaterialTheme.typography.bodySmall)
+    CoreDetails("Уведомления","Выбор отдельных уведомлений — в разделе «Настройки → Уведомления».")
     CoreFrame(Modifier.fillMaxWidth()){
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){TradeGlyph("layers");Text("Резервная копия",style=MaterialTheme.typography.titleMedium)}

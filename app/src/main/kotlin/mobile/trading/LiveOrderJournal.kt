@@ -185,7 +185,7 @@ internal class LiveOrderObserver(private val runtime:TradingRuntime){
         if(expanded){
             error?.let{Text(it,color=Amber)}
             if(account.isBlank())Text("Подключите LIVE и запустите наблюдение.")
-            else if(rows.isEmpty()&&algos.isEmpty())Text("Подтверждённых записей пока нет.")
+            else if(rows.isEmpty()&&algos.isEmpty())CoreListSection("Журнал ордеров","",0,"layers","Подтверждённых записей пока нет.")
             if(algos.isNotEmpty())Text("Условные ордера · SL / TP",style=MaterialTheme.typography.titleSmall)
             algos.forEach{r->
                 val v=r.value

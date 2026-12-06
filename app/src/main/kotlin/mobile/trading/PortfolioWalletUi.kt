@@ -87,7 +87,7 @@ import java.util.Locale
     }
     if(archivesOpen) AlertDialog(onDismissRequest={archivesOpen=false},title={Text("Архив виртуальных счетов")},text={
         LazyColumn(Modifier.heightIn(max=320.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-            if(archived.isEmpty())item{Text("Архив пуст")}
+            if(archived.isEmpty())item{CoreListSection("Архив счетов","",0,"wallet","Архив пуст")}
             items(archived,key={it.id}){a->Column{Text("Счёт №${a.id} · ${a.closed} сделок",style=MaterialTheme.typography.titleMedium);Text("Старт ${price(a.initial)} · пополнено ${price(a.deposits)}");Text("Чистый P&L ${price(a.net)} USDT")}}
         }
     },confirmButton={TextButton(onClick={archivesOpen=false}){Text("Закрыть")}})
