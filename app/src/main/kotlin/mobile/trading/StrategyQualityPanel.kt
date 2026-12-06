@@ -18,7 +18,14 @@ import core.*
 import kotlinx.coroutines.*
 import kotlin.math.roundToInt
 
-internal data class AdaptiveView(val measured:Long,val weights:List<Double>,val baseline:Double,val adjusted:Double,val training:Int,val validation:Int,val baseCorr:Double?,val trialCorr:Double?,val accepted:Boolean,val reason:AdaptiveReason)
+internal data class DeploymentView(val stage:DeploymentStage,val score:Double,val trial:Double,val samples:Int,val weights:List<Double>)
+private fun deploymentLabel(stage:DeploymentStage)=when(stage){
+    DeploymentStage.BASELINE->"Исходная оценка"
+    DeploymentStage.PENDING->"Контрольный профиль · накопление"
+    DeploymentStage.ACTIVE->"Адаптивная оценка активна"
+    DeploymentStage.REJECTED->"Возврат к исходной оценке"
+}
+internal data class AdaptiveView(val measured:Long,val weights:List<Double>,val baseline:Double,val adjusted:Double,val training:Int,val validation:Int,val baseCorr:Double?,val trialCorr:Double?,val accepted:Boolean,val reason:AdaptiveReason,val deployment:DeploymentView?=null)
 private fun adaptiveReason(reason:AdaptiveReason)=when(reason){
     AdaptiveReason.NOT_ENOUGH->"Недостаточно закрытых измеренных сделок"
     AdaptiveReason.NO_VARIATION->"Недостаточный разброс данных"
@@ -46,6 +53,12 @@ private fun adaptiveReason(reason:AdaptiveReason)=when(reason){
     }
     if(forward!=null){
         Text("Последующие закрытия: "+forward.n+" · корреляция исходной / адаптивной оценки: "+(forward.baseCorrelation?.let{price(it)}?:"—")+" / "+(forward.adaptiveCorrelation?.let{price(it)}?:"—"),style=MaterialTheme.typography.labelSmall)
+    }
+    v?.deployment?.let{d->
+        HorizontalDivider()
+        Text(deploymentLabel(d.stage),style=MaterialTheme.typography.titleSmall,color=if(d.stage==DeploymentStage.ACTIVE)Positive else Amber)
+        Text("Действующая оценка: "+fmtScore(d.score)+" · контроль: "+fmtScore(d.trial)+" · подтверждено: "+d.samples+" / 60",style=MaterialTheme.typography.labelSmall)
+        Text("Фиксированный профиль: "+d.weights.joinToString(" / "){String.format(java.util.Locale.US,"%.1f%%",it*100)},style=MaterialTheme.typography.labelSmall)
     }
     Text("Вес — вклад в оценку, не вероятность прибыли. Торговые правила не меняются.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
 }
@@ -106,7 +119,9 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
         val item=q
         if(item==null){Text(if(error)"Не удалось прочитать оценку" else if(loaded)"Оценка при публикации не сохранялась" else "Загрузка",style=MaterialTheme.typography.labelSmall,color=Amber)}
         else{
-            QualityGauge(item.score,if(item.score==null)"Неполная оценка" else if(item.score!!>=75)"Высокая оценка" else "Оценка анализа",c.key.asset+" · "+c.key.side.name+"\n"+setupLabel(c.key.setup)+" · "+item.coverage+"/6 компонентов")
+            val effective=adaptive?.deployment?.score?:item.score
+            QualityGauge(effective,if(effective==null)"Неполная оценка" else if(effective>=75)"Высокая оценка" else "Оценка анализа",c.key.asset+" · "+c.key.side.name+"\n"+setupLabel(c.key.setup)+" · "+item.coverage+"/6 компонентов")
+            adaptive?.deployment?.let{d->Text(deploymentLabel(d.stage)+" · "+d.samples+" / 60",style=MaterialTheme.typography.labelSmall,color=if(d.stage==DeploymentStage.ACTIVE)Positive else Amber)}
             TextButton(onClick={expanded=!expanded}){Text(if(expanded)"Свернуть компоненты" else "Компоненты качества")}
             adaptive?.let{v->Text("Исходная: "+fmtScore(v.baseline)+" / 100 · адаптивная: "+fmtScore(v.adjusted)+" / 100",style=MaterialTheme.typography.bodyMedium,color=CoreLightBlue)}
             if(expanded){QualityBars(item.parts);Text("Выборка опыта: "+item.sample+" / минимум 20",style=MaterialTheme.typography.labelSmall);adaptive?.let{AdaptiveWeights(it)}}

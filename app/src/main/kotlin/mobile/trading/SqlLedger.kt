@@ -7,7 +7,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import core.*
 
-class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpenHelper(context.applicationContext, databaseName, null, 17), TrackingLedger {
+class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpenHelper(context.applicationContext, databaseName, null, 18), TrackingLedger {
     override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE forecast (id TEXT PRIMARY KEY NOT NULL, asset TEXT NOT NULL, tf INTEGER NOT NULL, setup TEXT NOT NULL, phase TEXT NOT NULL, side TEXT NOT NULL, version TEXT NOT NULL, created INTEGER NOT NULL, entry REAL NOT NULL, stop REAL NOT NULL, tp1 REAL NOT NULL, tp2 REAL NOT NULL, tp3 REAL NOT NULL, route TEXT NOT NULL)")
@@ -29,6 +29,11 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         createStopTrials(db)
         createAdaptiveQuality(db)
         createExecutionPairs(db)
+        createAdaptiveDeployment(db)
+    }
+    private fun createAdaptiveDeployment(db:SQLiteDatabase){
+        db.execSQL("CREATE TABLE adaptive_deployment (id TEXT PRIMARY KEY NOT NULL REFERENCES adaptive_quality(id), profile_id TEXT REFERENCES adaptive_quality(id), stage TEXT NOT NULL, score REAL NOT NULL, trial REAL NOT NULL, samples INTEGER NOT NULL)")
+        db.execSQL("CREATE INDEX deployment_profile ON adaptive_deployment(profile_id)")
     }
     private fun createExecutionPairs(db:SQLiteDatabase){
         db.execSQL("CREATE TABLE execution_pair (id TEXT PRIMARY KEY NOT NULL REFERENCES forecast(id), variant TEXT NOT NULL, opened INTEGER NOT NULL, state TEXT NOT NULL, budget REAL NOT NULL, payload TEXT NOT NULL, checked INTEGER NOT NULL DEFAULT 0, reason TEXT NOT NULL DEFAULT '', base_r REAL, alt_r REAL)")
@@ -96,7 +101,7 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         db.execSQL("CREATE INDEX paper_account ON paper_position(account_id,status)")
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        require(oldVersion in 1..16 && newVersion == 17)
+        require(oldVersion in 1..17 && newVersion == 18)
         if(oldVersion == 1) createTracking(db)
         if(oldVersion < 3) createFilter(db)
         if(oldVersion < 4) createPaper(db)
@@ -112,7 +117,8 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         if(oldVersion<14)createStructural(db)
         if(oldVersion<15)createStopTrials(db)
         if(oldVersion<16)createAdaptiveQuality(db)
-        createExecutionPairs(db)
+        if(oldVersion<17)createExecutionPairs(db)
+        createAdaptiveDeployment(db)
     }
     private fun createEvents(db:SQLiteDatabase) {
         db.execSQL("CREATE TABLE monitor_event (seq INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT NOT NULL UNIQUE, forecast_id TEXT NOT NULL REFERENCES forecast(id), asset TEXT NOT NULL, kind TEXT NOT NULL, happened INTEGER NOT NULL, message TEXT NOT NULL, handled INTEGER NOT NULL DEFAULT 0)")
@@ -144,7 +150,7 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         source.copyTo(destination,overwrite=true)
         SQLiteDatabase.openDatabase(destination.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use { copy ->
             copy.rawQuery("PRAGMA quick_check",null).use { c -> check(c.moveToFirst() && c.getString(0)=="ok"){"Проверка копии SQLite не пройдена"} }
-            check(copy.version==17)
+            check(copy.version==18)
         }
     }
     // Restore rows, not a live database file. SQLite rolls back the whole operation on error.
@@ -152,20 +158,20 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         require(assets.size in 1..3 && assets.all{it.matches(Regex("[A-Z0-9]{1,20}USDT"))})
         val db=writableDatabase
         val restoredVersion=SQLiteDatabase.openDatabase(file.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{copy->
-            check(copy.version in 7..17){"Несовместимая версия базы"}
+            check(copy.version in 7..18){"Несовместимая версия базы"}
             copy.rawQuery("PRAGMA integrity_check",null).use{c->check(c.moveToFirst()&&c.getString(0)=="ok"&&!c.moveToNext()){"База повреждена"}}
             copy.rawQuery("PRAGMA foreign_key_check",null).use{c->check(!c.moveToFirst()){"Нарушены связи базы"}}
             copy.rawQuery("SELECT f.asset FROM tracking t JOIN forecast f ON f.id=t.id WHERE t.status IN ('WAITING','ACTIVE') UNION SELECT asset FROM paper_position WHERE status!='CLOSED'",null).use{c->while(c.moveToNext())check(c.getString(0) in assets){"В архиве нет активного инструмента в избранном"}}
             copy.version
         }
-        val tables=listOf("forecast","outcome","tracking","filter_policy","filter_control","virtual_account","virtual_deposit","paper_config","risk_policy","paper_position","monitor_event","virtual_filter_result","shadow_position","virtual_funding_state","virtual_fill","virtual_funding_charge","virtual_target_plan","virtual_entry_audit","risk_target_count","forecast_quality","structural_trial","stop_trial","adaptive_quality","execution_pair")
+        val tables=listOf("forecast","outcome","tracking","filter_policy","filter_control","virtual_account","virtual_deposit","paper_config","risk_policy","paper_position","monitor_event","virtual_filter_result","shadow_position","virtual_funding_state","virtual_fill","virtual_funding_charge","virtual_target_plan","virtual_entry_audit","risk_target_count","forecast_quality","structural_trial","stop_trial","adaptive_quality","execution_pair","adaptive_deployment")
         db.execSQL("ATTACH DATABASE ? AS restored",arrayOf(file.absolutePath))
         try{
             db.beginTransaction()
             try{
                 fun schema(prefix:String)=db.rawQuery("SELECT type,name,sql FROM $prefix.sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY type,name",null).use{c->buildList{while(c.moveToNext())add(Triple(c.getString(0),c.getString(1),c.getString(2).trim()))}}
                 val expected=schema("main")
-                val newNames=(if(restoredVersion<8)setOf("virtual_filter_result","shadow_position","shadow_active")else emptySet())+(if(restoredVersion<9)setOf("virtual_funding_state","funding_pending","virtual_fill","virtual_fill_id","virtual_funding_charge")else emptySet())+(if(restoredVersion<10)setOf("virtual_target_plan")else emptySet())+(if(restoredVersion<11)setOf("virtual_entry_audit")else emptySet())+(if(restoredVersion<12)setOf("risk_target_count")else emptySet())+(if(restoredVersion<13)setOf("forecast_quality")else emptySet())+(if(restoredVersion<14)setOf("structural_trial")else emptySet())+(if(restoredVersion<15)setOf("stop_trial")else emptySet())+(if(restoredVersion<16)setOf("adaptive_quality")else emptySet())+(if(restoredVersion<17)setOf("execution_pair")else emptySet())
+                val newNames=(if(restoredVersion<8)setOf("virtual_filter_result","shadow_position","shadow_active")else emptySet())+(if(restoredVersion<9)setOf("virtual_funding_state","funding_pending","virtual_fill","virtual_fill_id","virtual_funding_charge")else emptySet())+(if(restoredVersion<10)setOf("virtual_target_plan")else emptySet())+(if(restoredVersion<11)setOf("virtual_entry_audit")else emptySet())+(if(restoredVersion<12)setOf("risk_target_count")else emptySet())+(if(restoredVersion<13)setOf("forecast_quality")else emptySet())+(if(restoredVersion<14)setOf("structural_trial")else emptySet())+(if(restoredVersion<15)setOf("stop_trial")else emptySet())+(if(restoredVersion<16)setOf("adaptive_quality")else emptySet())+(if(restoredVersion<17)setOf("execution_pair")else emptySet())+(if(restoredVersion<18)setOf("adaptive_deployment","deployment_profile")else emptySet())
                 val legacy=restoredVersion==7
                 check(expected.filterNot{it.second in newNames}==schema("restored")){"Схема архива не совпадает с приложением"}
                 val triggers=expected.filter{it.first=="trigger"}
@@ -230,14 +236,16 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         val query="SELECT f.setup,COUNT(a.id),SUM(CASE WHEN "+paired+" THEN 1 ELSE 0 END),AVG(CASE WHEN "+paired+" THEN t.net_r END),AVG(CASE WHEN "+paired+" THEN a.net_r END),SUM(CASE WHEN "+paired+" AND a.net_r>t.net_r THEN 1 ELSE 0 END),SUM(CASE WHEN a.status='UNVERIFIED' THEN 1 ELSE 0 END) FROM structural_trial a JOIN forecast f ON a.id=f.id JOIN tracking t ON a.id=t.id WHERE t.published>=? GROUP BY f.setup"
         return readableDatabase.rawQuery(query,arrayOf(since.toString())).use{c->buildList{while(c.moveToNext())add(StructuralStatsRow(c.getString(0),c.getInt(1),c.getInt(2),if(c.isNull(3))null else c.getDouble(3),if(c.isNull(4))null else c.getDouble(4),c.getInt(5),c.getInt(6)))}}
     }
-    @Synchronized internal fun adaptiveQuality(id:String):AdaptiveView?=readableDatabase.rawQuery("SELECT measured,weights,baseline,adjusted,training,validation,base_corr,trial_corr,accepted,reason FROM adaptive_quality WHERE id=? AND model=1",arrayOf(id)).use{c->if(c.moveToFirst())readAdaptive(c)else null}
+    @Synchronized internal fun deployment(id:String):DeploymentView?=readableDatabase.rawQuery("SELECT d.stage,d.score,d.trial,d.samples,p.weights FROM adaptive_deployment d LEFT JOIN adaptive_quality p ON p.id=d.profile_id WHERE d.id=?",arrayOf(id)).use{c->if(c.moveToFirst())readDeployment(c)else null}
+    private fun readDeployment(c:Cursor)=DeploymentView(DeploymentStage.valueOf(c.getString(0)),c.getDouble(1),c.getDouble(2),c.getInt(3),if(c.isNull(4))AdaptiveQuality.baseline else c.getString(4).split(",").map{it.toDouble()})
+    @Synchronized internal fun adaptiveQuality(id:String):AdaptiveView?=readableDatabase.rawQuery("SELECT measured,weights,baseline,adjusted,training,validation,base_corr,trial_corr,accepted,reason FROM adaptive_quality WHERE id=? AND model=1",arrayOf(id)).use{c->if(c.moveToFirst())readAdaptive(c).copy(deployment=deployment(id))else null}
     private fun readAdaptive(c:Cursor):AdaptiveView{
         fun d(i:Int)=if(c.isNull(i))null else c.getDouble(i)
         return AdaptiveView(c.getLong(0),c.getString(1).split(",").map{it.toDouble()},c.getDouble(2),c.getDouble(3),c.getInt(4),c.getInt(5),d(6),d(7),c.getInt(8)!=0,AdaptiveReason.valueOf(c.getString(9)))
     }
     @Synchronized internal fun adaptiveOverview():Map<String,AdaptiveView>{
         val out=linkedMapOf<String,AdaptiveView>()
-        for(setup in Setup.entries)readableDatabase.rawQuery("SELECT a.measured,a.weights,a.baseline,a.adjusted,a.training,a.validation,a.base_corr,a.trial_corr,a.accepted,a.reason FROM adaptive_quality a JOIN forecast f ON f.id=a.id WHERE f.setup=? AND a.model=1 ORDER BY a.measured DESC,a.id DESC LIMIT 1",arrayOf(setup.name)).use{c->if(c.moveToFirst())out[setup.name]=readAdaptive(c)}
+        for(setup in Setup.entries)readableDatabase.rawQuery("SELECT a.measured,a.weights,a.baseline,a.adjusted,a.training,a.validation,a.base_corr,a.trial_corr,a.accepted,a.reason,a.id FROM adaptive_quality a JOIN forecast f ON f.id=a.id WHERE f.setup=? AND a.model=1 ORDER BY a.measured DESC,a.id DESC LIMIT 1",arrayOf(setup.name)).use{c->if(c.moveToFirst())out[setup.name]=readAdaptive(c).copy(deployment=deployment(c.getString(10)))}
         return out
     }
     @Synchronized internal fun adaptiveForward(since:Long):Map<String,AdaptiveForward>{
@@ -315,6 +323,22 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
             db.insertOrThrow("adaptive_quality",null,ContentValues().apply{
                 put("id",id);put("model",AdaptiveQuality.MODEL);put("measured",value.measured);put("weights",fit.weights.joinToString(","));put("baseline",baseline);put("adjusted",adjusted);put("training",fit.training);put("validation",fit.validation)
                 fit.baselineCorrelation?.let{put("base_corr",it)}?:putNull("base_corr");fit.trialCorrelation?.let{put("trial_corr",it)}?:putNull("trial_corr");put("accepted",if(fit.accepted)1 else 0);put("reason",fit.reason.name)
+            })
+            saveDeployment(id,key,value,fit,baseline)
+        }
+        private fun saveDeployment(id:String,key:SignalKey,value:ForecastQuality,fit:AdaptiveFit,baseline:Double){
+            // One frozen profile per strategy/timeframe/version; all evaluation is from past verified VIRTUAL outcomes.
+            val prior=db.rawQuery("SELECT d.profile_id,d.stage FROM adaptive_deployment d JOIN forecast f ON f.id=d.id JOIN adaptive_quality a ON a.id=d.id WHERE f.setup=? AND f.tf=? AND f.version=? AND a.measured<? ORDER BY a.measured DESC,a.id DESC LIMIT 1",arrayOf(key.setup.name,key.timeframeMs.toString(),key.version,value.measured.toString())).use{c->
+                if(c.moveToFirst()&&!c.isNull(0)&&c.getString(1)!=DeploymentStage.REJECTED.name)c.getString(0)else null
+            }
+            val profile=prior?:id.takeIf{fit.accepted}
+            val weights=if(profile==null)AdaptiveQuality.baseline else if(profile==id)fit.weights else db.rawQuery("SELECT weights FROM adaptive_quality WHERE id=?",arrayOf(profile)).use{c->check(c.moveToFirst());c.getString(0).split(",").map{it.toDouble()}}
+            val trial=AdaptiveQuality.score(value.parts.filterNotNull(),weights)
+            val rows=if(profile==null)emptyList() else db.rawQuery("SELECT a.baseline,d.trial,v.net_r FROM adaptive_deployment d JOIN adaptive_quality a ON a.id=d.id JOIN forecast f ON f.id=d.id JOIN virtual_filter_result v ON v.id=d.id WHERE d.profile_id=? AND f.route='WORKING' AND v.mode='WORKING' AND v.closed>a.measured AND v.closed<? AND a.measured<? ORDER BY v.closed DESC,v.seq DESC LIMIT 60",arrayOf(profile,value.measured.toString(),value.measured.toString())).use{c->buildList{while(c.moveToNext())add(Triple(c.getDouble(0),c.getDouble(1),c.getDouble(2)))}}.asReversed()
+            val decision=if(profile==null)DeploymentDecision(DeploymentStage.BASELINE,0)else AdaptiveDeployment.evaluate(rows)
+            val effective=if(decision.stage==DeploymentStage.ACTIVE)trial else baseline
+            db.insertOrThrow("adaptive_deployment",null,ContentValues().apply{
+                put("id",id);put("profile_id",profile);put("stage",decision.stage.name);put("score",effective);put("trial",trial);put("samples",decision.samples)
             })
         }
         private fun Cursor.readOutcome() = Outcome(s("id"), l("closed"), d("net_r"), OutcomeMode.valueOf(s("mode")))
