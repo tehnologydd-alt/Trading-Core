@@ -56,5 +56,11 @@ fun main(){
     val accepted=AdaptiveQuality.fit(strong,4000)
     check(accepted.accepted&&accepted.weights[0]>.20)
     check(AdaptiveQuality.fit(strong.map{if(it.measured<2600)it.copy(closed=3900)else it},4000).reason==AdaptiveReason.NOT_ENOUGH)
-    println("PASS: quality, structural levels, expectation and chronological adaptive weighting")
+    val good=(0 until 60).map{i->Triple((i*7%19).toDouble(),(i%10).toDouble(),(i%10).toDouble())}
+    check(AdaptiveDeployment.evaluate(good.take(59)).stage==DeploymentStage.PENDING)
+    check(AdaptiveDeployment.evaluate(good).stage==DeploymentStage.ACTIVE)
+    val bad=good.takeLast(30).map{Triple(it.second,it.first,it.third)}
+    check(AdaptiveDeployment.evaluate(good+bad).stage==DeploymentStage.REJECTED)
+    check(AdaptiveDeployment.evaluate(List(60){Triple(50.0,50.0,1.0)}).stage==DeploymentStage.REJECTED)
+    println("PASS: quality, structural levels, expectation, chronological weighting and forward deployment")
 }
