@@ -18,6 +18,8 @@ import core.*
 import kotlinx.coroutines.*
 import kotlin.math.roundToInt
 
+internal data class StructuralTrialView(val targets:List<Double>,val status:String,val hits:Int,val netR:Double?)
+internal data class StructuralStatsRow(val key:String,val proposed:Int,val paired:Int,val baseline:Double?,val alternative:Double?,val better:Int,val unverified:Int)
 internal data class QualityStatsRow(val key:String,val forecasts:Int,val working:Int,val measured:Int,val score:Double?,val complete:Int,val parts:List<Double?>,val coverage:List<Int>,val results:Int,val wins:Int,val meanR:Double?)
 private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
 @Composable private fun QualityGauge(score:Double?,title:String,detail:String){
@@ -55,11 +57,16 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
 @Composable internal fun ForecastQualityPanel(c:Candidate){
     val context=LocalContext.current.applicationContext
     var q by remember(c.id){mutableStateOf<ForecastQuality?>(null)}
+    var trial by remember(c.id){mutableStateOf<StructuralTrialView?>(null)}
     var loaded by remember(c.id){mutableStateOf(false)}
     var error by remember(c.id){mutableStateOf(false)}
     var expanded by rememberSaveable(c.id){mutableStateOf(false)}
     LaunchedEffect(c.id){
-        try{q=withContext(Dispatchers.IO){TradingRuntime.get(context).ledger.quality(c.id)}}
+        try{
+            val ledger=TradingRuntime.get(context).ledger
+            val pair=withContext(Dispatchers.IO){ledger.quality(c.id) to ledger.structuralTrial(c.id)}
+            q=pair.first;trial=pair.second
+        }
         catch(e:CancellationException){throw e}catch(_:Exception){error=true}finally{loaded=true}
     }
     TradeVisualCard("Качество прогноза"){
@@ -72,16 +79,24 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
             Text("Эвристика при публикации · не вероятность прибыли",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+    trial?.let{a->
+        TradeVisualCard("Структурные цели · контроль"){
+            Text("Вход и SL те же · рабочие TP не изменены",style=MaterialTheme.typography.labelSmall)
+            a.targets.forEachIndexed{i,p->Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("TP"+(i+1),color=Positive);Text(price(c.targets[i])+" → "+price(p),style=MaterialTheme.typography.bodySmall)}}
+            Text("Отдельное наблюдение по тикам, не исполнение позиции",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }
 @Composable internal fun StrategyQualityPanel(ledger:SqlLedger){
     var period by rememberSaveable{mutableStateOf("7д")}
     var selected by rememberSaveable{mutableStateOf<String?>(null)}
     var rows by remember{mutableStateOf<List<QualityStatsRow>>(emptyList())}
     var details by remember{mutableStateOf<Map<String,List<QualityStatsRow>>>(emptyMap())}
+    var trials by remember{mutableStateOf<List<StructuralStatsRow>>(emptyList())}
     var error by remember{mutableStateOf<String?>(null)}
     var loading by remember{mutableStateOf(true)}
     LaunchedEffect(ledger,period,selected){
-        loading=true;rows=emptyList();details=emptyMap()
+        loading=true;rows=emptyList();details=emptyMap();trials=emptyList()
         while(isActive){
             try{
                 val now=System.currentTimeMillis()
@@ -89,9 +104,9 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
                 val result=withContext(Dispatchers.IO){
                     val all=ledger.qualityStats(since)
                     val setup=selected?.let{Setup.valueOf(it)}
-                    all to if(setup==null)emptyMap() else listOf("asset","hour","day").associateWith{ledger.qualityStats(since,it,setup)}
+                    Triple(all,if(setup==null)emptyMap() else listOf("asset","hour","day").associateWith{ledger.qualityStats(since,it,setup)},ledger.structuralStats(since))
                 }
-                rows=result.first;details=result.second;error=null
+                rows=result.first;details=result.second;trials=result.third;error=null
             }catch(e:CancellationException){throw e}catch(_:Exception){error="Не удалось прочитать статистику"}
             finally{loading=false}
             delay(5000)
@@ -121,6 +136,14 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
                 MetricTile("Сделок",(row?.results?:0).toString(),Modifier.weight(1f))
             }
             QualityBars(row?.parts?:List(6){null},row?.coverage?:List(6){0})
+            val t=trials.firstOrNull{it.key==setup.name}
+            Text("Сравнение целей · по тикам",style=MaterialTheme.typography.titleSmall)
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                MetricTile("Старые TP, R",t?.baseline?.let{price(it)}?:"—",Modifier.weight(1f))
+                MetricTile("Структурные, R",t?.alternative?.let{price(it)}?:"—",Modifier.weight(1f))
+            }
+            Text("Парных завершений: "+(t?.paired?:0)+" / "+(t?.proposed?:0)+" · лучше: "+(t?.better?:0)+" · прерываний: "+(t?.unverified?:0),style=MaterialTheme.typography.labelSmall)
+            Text("Одинаковые входы · 3 равные части · модельное R с комиссиями; не результат VIRTUAL-сделок.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             OutlinedButton(onClick={selected=if(selected==setup.name)null else setup.name},modifier=Modifier.fillMaxWidth()){Text(if(selected==setup.name)"Свернуть детали" else "Подробнее")}
             if(selected==setup.name){
                 for((k,title) in listOf("asset" to "По активам","hour" to "По часам UTC","day" to "По дням UTC")){

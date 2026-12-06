@@ -1,7 +1,7 @@
 package core
 
 fun main(){
-    val now=10_000_000L
+    val now=200_000_000L
     val q=ForecastQuality(now,List(5){80.0}+null)
     check(q.score==null&&q.coverage==5)
     val rows=(1..20).map{Outcome("q"+it,now-it,0.4,OutcomeMode.WORKING)}
@@ -15,5 +15,17 @@ fun main(){
     check(ForecastQuality.higherScore(Side.SHORT,Setup.CONTINUATION,frames,now)==0.0)
     check(ForecastQuality.higherScore(Side.LONG,Setup.CONTINUATION,frames-300_000L,now)==null)
     check(ForecastQuality.higherScore(Side.LONG,Setup.CONTINUATION,frames,now+300_000L)==null)
-    println("PASS: quality coverage, past-only experience, directional higher timeframe evidence")
+    val base=Candidate("book:struct",SignalKey("BTCUSDT",60_000,Setup.BREAKOUT,Phase.RANGE,Side.LONG),now,100.0,90.0,listOf(110.0,120.0,130.0))
+    val candles=(0..59).map{i->
+        val high=when(i){10->108.0;20->116.0;30->124.0;else->100.0}
+        Candle(now-(59-i)*60_000L,99.0,high,98.0,99.0)
+    }
+    val alt=checkNotNull(StructuralTargets.propose(base,candles,emptyMap(),now))
+    check(alt.targets==listOf(107.5,115.5,123.5)&&alt.invalidation==base.invalidation)
+    val future=candles+listOf(Candle(now+60_000,100.0,105.0,99.0,100.0))
+    check(StructuralTargets.propose(base,future,emptyMap(),now)==alt)
+    val blocked=candles.mapIndexed{i,c->if(i==40)c.copy(high=103.0)else c}
+    check(StructuralTargets.propose(base,blocked,emptyMap(),now)==null)
+    check(StructuralTargets.propose(base,candles.filterIndexed{i,_->i!=50},emptyMap(),now)==null)
+    println("PASS: quality coverage, past-only experience, higher timeframes and structural barriers")
 }

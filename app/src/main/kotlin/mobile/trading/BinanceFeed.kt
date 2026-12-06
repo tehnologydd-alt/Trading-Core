@@ -197,7 +197,10 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
                     analysis.candidates.forEach { c ->
                         if(environment==AccountEnvironment.LIVE){rules?.normalize(c)?.let{normalized->
                             val q=ForecastQuality.measure(normalized,analysis.state,bars.values.toList(),flow,qualityFlow.toList(),higher,snapshot,now)
-                            tracker.publish(normalized.copy(id=BookExecution.PREFIX+c.id),now,q)
+                            val base=normalized.copy(id=BookExecution.PREFIX+c.id)
+                            val proposed=StructuralTargets.propose(base,bars.values.toList(),higher,now)?.let{rules.normalize(it)}
+                                ?.takeIf{StructuralTargets.valid(base,it)}
+                            tracker.publish(base,now,q,proposed)
                         }}
                         else tracker.publish(c.copy(id=environment.forecastId(c.id)),now)
                     }

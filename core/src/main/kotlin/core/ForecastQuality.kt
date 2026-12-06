@@ -1,7 +1,6 @@
 package core
 
 import kotlin.math.abs
-import kotlin.math.sqrt
 
 enum class QualityComponent(val column:String,val label:String,val weight:Int){
     STRUCTURE("structure","Рыночная структура",20),HIGHER("higher","Старшие таймфреймы",15),

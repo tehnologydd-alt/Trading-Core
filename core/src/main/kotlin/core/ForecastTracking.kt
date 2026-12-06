@@ -51,6 +51,8 @@ interface TrackingTransaction : LedgerTransaction {
     fun saveVirtualEntry(id:String,result:VirtualEntryResult){}
     fun virtualEntry(id:String):VirtualEntryResult?=null
     fun saveQuality(id:String,value:ForecastQuality){}
+    fun saveStructural(f:TrackedForecast){}
+    fun invalidateStructural(now:Long,asset:String?){}
 }
 interface TrackingLedger : ForecastLedger {
     fun <T> trackingTransaction(block: TrackingTransaction.() -> T): T
@@ -59,6 +61,8 @@ interface TrackingLedger : ForecastLedger {
 class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle: ForecastLifecycle = ForecastLifecycle(), filter: SignalFilter = SignalFilter(), private val paper: PaperEngine = PaperEngine(), private val simulatePaper:Boolean=true,private val applyFilter:Boolean=true) {
     private val coordinator=ForecastCoordinator(ledger,filter)
     private val active=linkedMapOf<String,TrackedForecast>()
+    // Independent model-only comparison, never forwarded to a paper or exchange executor.
+    private val structural=linkedMapOf<String,TrackedForecast>()
     private data class PendingEntry(val account:Long,val asset:String)
     private val pending=linkedMapOf<String,PendingEntry>()
     private fun tryEntry(tx:PaperTransaction,f:TrackedForecast,book:BookSnapshot?,now:Long,rules:VirtualSymbolRules?,retry:Boolean=false):VirtualEntryResult=when{
@@ -82,6 +86,7 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
         require(next.size in 1..3 && next.all{it.matches(Regex("[A-Z0-9]{1,20}USDT"))})
         persist()
         active.clear()
+        structural.clear()
         pending.clear()
         selectedAssets=next.toSet()
     }
@@ -93,24 +98,35 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
         if(simulatePaper)ledger.trackingTransaction{
             (this as? VirtualEvidenceTransaction)?.let{tx->tx.shadowPositions().filter{it.status==PaperStatus.OPEN&&(asset==null||it.asset==asset)}.forEach{p->tx.saveShadowPosition(p.copy(status=PaperStatus.UNVERIFIED,endedAt=maxOf(now,p.openedAt),closeReason="GAP_RECOVERY"))}}
         }
+        ledger.trackingTransaction{invalidateStructural(now,asset)}
+        if(asset==null)structural.clear() else structural.entries.removeAll{it.value.candidate.key.asset==asset}
         if(asset==null){active.clear();pending.clear()} else{
             active.entries.removeAll { it.value.candidate.key.asset==asset }
             pending.entries.removeAll{it.value.asset==asset}
         }
     }
-    @Synchronized fun publish(c: Candidate, now: Long, quality:ForecastQuality?=null): TrackedForecast? {
+    @Synchronized fun publish(c: Candidate, now: Long, quality:ForecastQuality?=null,alternative:Candidate?=null): TrackedForecast? {
         if(selectedAssets?.contains(c.key.asset)==false || active.values.any { it.candidate.key==c.key }) return null
+        var trial:TrackedForecast?=null
         val f=ledger.trackingTransaction {
             if(tracked(c.id)!=null || forecast(c.id)!=null || (BookExecution.usesBook(c.id)&&forecast(c.id.removePrefix(BookExecution.PREFIX))!=null)) return@trackingTransaction null
             val next=lifecycle.start(coordinator.registerIn(this,c,applyFilter),now)
             saveTracked(next)
             if(quality!=null)saveQuality(c.id,quality.withExperience(if(simulatePaper)gateOutcomes(c.key).filter{it.mode==OutcomeMode.WORKING&&it.time<now}.takeLast(50) else emptyList()))
+            if(simulatePaper&&alternative!=null&&structural.size<48&&alternative.id==c.id&&alternative.key==c.key&&alternative.time==c.time&&alternative.referencePrice==c.referencePrice&&alternative.invalidation==c.invalidation&&alternative.targets!=c.targets){
+                trial=lifecycle.start(next.stored.copy(candidate=alternative),now)
+                saveStructural(checkNotNull(trial))
+            }
             next
         }
-        if(f!=null) active[c.id]=f
+        if(f!=null){active[c.id]=f;trial?.let{structural[c.id]=it}}
         return f
     }
     @Synchronized fun onTrade(asset: String,t: MarketTrade,book:BookSnapshot?=null,now:Long=t.time,rules:VirtualSymbolRules?=null) {
+        val comparisons=structural.values.filter{it.candidate.key.asset==asset}.map{f->
+            val next=if(t.time-f.publishedAt>=2*60*60_000L)lifecycle.gap(f,t.time)else lifecycle.tick(f,t)
+            f to next
+        }.filter{it.first!=it.second}.map{it.second}
         val changed=active.values.filter { it.candidate.key.asset==asset }.map { it to lifecycle.tick(it,t) }.filter { it.first!=it.second }.map { it.second }
         val protective=active.values.filter { f ->
             if(f.candidate.key.asset!=asset||f.status!=ForecastStatus.ACTIVE)false
@@ -122,10 +138,11 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
                 liquidationReached(entry,MAX_TRADING_LEVERAGE,f.candidate.key.side,0.0005,t.price)||crossed
             }==true
         }
-        if(changed.isEmpty() && protective.isEmpty()) return
+        if(changed.isEmpty() && protective.isEmpty() && comparisons.isEmpty()) return
         val added=linkedMapOf<String,PendingEntry>()
         val cancelled=mutableSetOf<String>()
         ledger.trackingTransaction {
+            comparisons.forEach{saveStructural(it)}
             if(simulatePaper)(this as? PaperTransaction)?.let { tx -> protective.forEach { paper.onPrice(tx,it,t) } }
             changed.forEach { f ->
                 saveTracked(f)
@@ -148,6 +165,7 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
                 if(f.netR!=null) coordinator.settleIn(this,f.candidate.id,checkNotNull(f.endedAt),f.netR)
             }
         }
+        comparisons.forEach{if(it.open)structural[it.candidate.id]=it else structural.remove(it.candidate.id)}
         pending.putAll(added)
         cancelled.forEach{pending.remove(it)}
         changed.forEach { if(it.open) active[it.candidate.id]=it else active.remove(it.candidate.id) }
