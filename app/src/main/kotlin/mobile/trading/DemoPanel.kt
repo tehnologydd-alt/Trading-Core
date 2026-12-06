@@ -78,7 +78,7 @@ import core.LiveCycleRecord
     }
     if(!live||!configured||showConnection){
     SectionHeading("Binance $mode",if(live)"USDⓈ-M Futures · реальный счёт" else "USDⓈ-M Futures · тестовое исполнение")
-    Card(Modifier.fillMaxWidth()){
+    CoreFrame(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             StatusPill(if(stale)"Данные устарели" else if(snapshot!=null)"Снимок получен" else if(busy)"Подключение" else if(configured)"Ключ сохранён" else "Не подключён",if(snapshot!=null&&!stale)Positive else Amber)
             Text(if(live)"Авторизация LIVE: HMAC или самостоятельно созданный RSA. Доступ к Futures должен быть разрешён в Binance. Реальные входы включаются отдельно." else "Вводите только HMAC API-ключи тестового счёта Binance.")
@@ -165,7 +165,7 @@ import core.LiveCycleRecord
         Text(privateStatus,style=MaterialTheme.typography.labelSmall)
     }
     displayed?.let{s->
-        Card(Modifier.fillMaxWidth()){
+        CoreFrame(Modifier.fillMaxWidth()){
             Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                 Text("$mode · баланс USDT",style=MaterialTheme.typography.titleMedium)
                 Text(s.wallet,style=MaterialTheme.typography.headlineMedium)
@@ -195,7 +195,7 @@ import core.LiveCycleRecord
     Text("$mode обновляется последовательно каждые 5 секунд после успешного запроса, при ошибках — с паузой до 60 секунд. Автообновление работает на открытом экране $mode. Данные не смешиваются с виртуальной статистикой. ${if(live)"Реальные заявки отправляются только после включения входов LIVE." else "DEMO: автоматический тестовый контур или ручная проверка при выключенной автоматике."} Virtual продолжает работать независимо.",style=MaterialTheme.typography.bodySmall)
 }
 @Composable private fun DemoOrderCard(o:DemoOrder){
-    Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+    CoreFrame(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
         Text("${o.symbol} · ${o.side} · ${o.type}",style=MaterialTheme.typography.titleMedium)
         Text("Цена/триггер ${o.price} · объём ${o.quantity}")
         Text("ID ${o.id} · ${o.status}",style=MaterialTheme.typography.bodySmall)

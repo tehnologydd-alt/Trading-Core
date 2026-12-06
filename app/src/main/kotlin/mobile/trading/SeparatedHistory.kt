@@ -55,14 +55,15 @@ private suspend fun closedDemo(context:Context)=withContext(Dispatchers.IO){
         val net=nets.sumOf{it}
         val wins=nets.count{it.signum()>0};val losses=nets.count{it.signum()<0}
         val gain=nets.filter{it.signum()>0}.sumOf{it};val loss=nets.filter{it.signum()<0}.sumOf{it}.abs()
-        Card(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        CoreFrame(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text(if(verified.isEmpty())"—" else money(net)+" USDT",style=MaterialTheme.typography.headlineMedium,color=if(net.signum()<0)Negative else Positive)
             Text("Сверено "+verified.size+" · ожидают "+(all.size-verified.size))
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 MetricTile("Win rate",if(nets.isEmpty())"—" else money(BigDecimal(wins*100).divide(BigDecimal(nets.size),2,RoundingMode.HALF_UP))+"%",Modifier.weight(1f))
                 MetricTile("Profit factor",if(loss.signum()==0)"—" else money(gain.divide(loss,4,RoundingMode.HALF_UP)),Modifier.weight(1f))
             }
-            Text("Плюс "+wins+" · минус "+losses+" · ноль "+(nets.size-wins-losses))
+            ResultDistribution(wins,losses,nets.size-wins-losses)
+            if(verified.isNotEmpty())CumulativeNetChart(verified.sortedBy{it.optLong("closed")}.map{amount(it,"net").toDouble()},"Сверенный накопленный P&L · DEMO")
             if(verified.isNotEmpty()){
                 Text("Реализованный P&L "+money(verified.sumOf{amount(it,"pnl")})+" USDT")
                 Text("Комиссии "+money(verified.sumOf{amount(it,"fees")})+" USDT")
@@ -71,7 +72,7 @@ private suspend fun closedDemo(context:Context)=withContext(Dispatchers.IO){
         }}
         all.take(count).forEach{row->
             val s=row.cycle;val result=row.result
-            Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+            CoreFrame(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
                 Text(s.optString("symbol")+" · "+(if(s.optString("side")=="BUY")"LONG" else "SHORT")+" · DEMO",style=MaterialTheme.typography.titleMedium)
                 Text("Вход "+s.optString("avgPrice","—")+" · объём "+s.optString("filled","—")+" · "+s.optString("actualLeverage","—")+"×")
                 if(result?.optString("status")=="VERIFIED"){
@@ -144,7 +145,7 @@ private suspend fun liveIncome(context:Context)=withContext(Dispatchers.IO){
         if(!s.complete)Text("Достигнут лимит API: история неполная, итог не рассчитан.",color=Amber)
         if(s.complete){
             s.rows.groupBy{it.asset}.forEach{(asset,rows)->
-                Card(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                CoreFrame(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                     Text("Итог торговых операций "+money(rows.sumOf{it.income})+" "+asset,style=MaterialTheme.typography.titleLarge)
                     listOf("REALIZED_PNL" to "Реализованный P&L","COMMISSION" to "Комиссии (со знаком)","FUNDING_FEE" to "Funding","INSURANCE_CLEAR" to "Страховое списание").forEach{(type,label)->
                         Text(label+": "+money(rows.filter{it.type==type}.sumOf{it.income})+" "+asset)

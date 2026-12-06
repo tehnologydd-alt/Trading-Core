@@ -20,13 +20,18 @@ import kotlinx.coroutines.withContext
     Text("Управление риском · Virtual",style=MaterialTheme.typography.titleLarge)
     error?.let { Text(it,color=MaterialTheme.colorScheme.error) }
     draft?.let { p ->
-        Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            Text("Плечо: ${p.leverage}×",style=MaterialTheme.typography.titleMedium)
-            Slider(p.leverage.toFloat(),{draft=p.copy(leverage=it.toInt().coerceIn(1,MAX_TRADING_LEVERAGE))},valueRange=1f..MAX_TRADING_LEVERAGE.toFloat(),steps=MAX_TRADING_LEVERAGE-2,enabled=!busy)
+        TradeVisualCard("Торговое плечо"){
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("Выбрано",style=MaterialTheme.typography.bodyMedium);Text("×"+p.leverage,style=MaterialTheme.typography.headlineLarge,color=MaterialTheme.colorScheme.primary)}
+            Slider(p.leverage.toFloat(),{draft=p.copy(leverage=it.toInt().coerceIn(1,MAX_TRADING_LEVERAGE))},valueRange=1f..MAX_TRADING_LEVERAGE.toFloat(),steps=0,enabled=!busy)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("1×");Text(MAX_TRADING_LEVERAGE.toString()+"×")}
-            Text("Количество тейк-профитов")
-            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                (0..3).forEach{n->FilterChip(selected=p.targetCount==n,onClick={draft=p.copy(targetCount=n)},label={Text(if(n==0)"Авто" else n.toString()+" TP")},enabled=!busy)}
+        }
+        TradeVisualCard("Количество тейк-профитов"){
+            CoreSegments(listOf("0","1","2","3"),p.targetCount.toString(),listOf("Авто","1 TP","2 TP","3 TP"),enabled=!busy){draft=p.copy(targetCount=it.toInt())}
+        }
+        TradeVisualCard("Параметры позиции"){
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                MetricTile("Макс. маржа",price(p.maxNotional),Modifier.weight(1f))
+                MetricTile("Лимит номинала",price(p.maxNotional*p.leverage),Modifier.weight(1f))
             }
             Text("Максимальная маржа: ${p.maxNotional.toInt()} USDT")
             Text("Предельный номинал до ограничений риска: ${price(p.maxNotional*p.leverage)} USDT",style=MaterialTheme.typography.bodySmall)
@@ -41,6 +46,6 @@ import kotlinx.coroutines.withContext
             Text("TP1 → безубыток; TP2 → SL на TP1; TP3 → закрытие остатка.",style=MaterialTheme.typography.bodySmall)
             Text("Настройки для новых виртуальных позиций. Плечо фиксируется при входе. Ликвидация моделируется по упрощённой изолированной марже (0,5% поддерживающей маржи), без биржевых уровней и funding. Лимит убытка по закрытым сделкам, не по плавающему P&L. Цена стопа не гарантируется.",style=MaterialTheme.typography.bodySmall)
             Button(onClick={busy=true;scope.launch {try {withContext(Dispatchers.IO){manager.configureRisk(p)};saved=p;error=null} catch(e:kotlinx.coroutines.CancellationException){throw e} catch(e:Exception){error=e.message?:"Ошибка сохранения"} finally{busy=false}}},enabled=!busy&&p!=saved){Text("Сохранить риск")}
-        } }
+        }
     }
 }

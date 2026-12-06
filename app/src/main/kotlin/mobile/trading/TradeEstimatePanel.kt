@@ -38,8 +38,8 @@ import core.TradeEstimate
     }
 }
 @Composable internal fun TradeVisualCard(title:String,content:@Composable ColumnScope.()->Unit){
-    Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(13.dp),colors=CardDefaults.cardColors(containerColor=Color(0xFF101923)),border=BorderStroke(1.dp,Color(0xFF30465B))){
-        Column(Modifier.background(Brush.verticalGradient(listOf(Color(0xFF172433),Color(0xFF0D151F)))).padding(10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+    CoreFrame(Modifier.fillMaxWidth()){
+        Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
             if(title.isNotBlank())Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 TradeGlyph(when{title.startsWith("Параметры")->"layers";title.startsWith("Расчёт")->"calculator";title.startsWith("Сопровождение")->"timeline";else->"target"})
                 Text(title,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold,color=Color(0xFFF2F6FA))

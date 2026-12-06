@@ -44,7 +44,7 @@ import kotlinx.coroutines.withContext
     val p=draft
     if(p!=null) {
         val c=p.config
-        Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+        CoreFrame(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) { Text("Автоматическая фильтрация"); Switch(p.enabled,{draft=p.copy(enabled=it)},enabled=!busy) }
             StepSetting("До наблюдения",c.watchLosses,1,c.blockLosses-1,!busy) { draft=p.copy(config=c.copy(watchLosses=it)) }
             StepSetting("Убытков подряд до блока",c.blockLosses,2,10,!busy) { draft=p.copy(config=c.copy(blockLosses=it,watchLosses=minOf(c.watchLosses,it-1))) }
@@ -68,7 +68,7 @@ import kotlinx.coroutines.withContext
             s.reason==GateReason.RECOVERED -> "Восстановлен"
             else -> "Допущен"
         }
-        Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+        CoreFrame(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
             Text("${k.asset} · ${k.timeframeMs/60000}m · ${k.side}",style=MaterialTheme.typography.titleMedium)
             Text("${k.setup} / ${k.phase} · ${k.version}")
             Text("$reason · ${if(r.route==OutcomeMode.SHADOW) "скрытый контроль" else "рабочий поток"}")

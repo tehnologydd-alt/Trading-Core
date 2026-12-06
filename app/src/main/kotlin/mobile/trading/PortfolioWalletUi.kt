@@ -13,9 +13,11 @@ import kotlinx.coroutines.*
 import java.util.Locale
 
 @Composable internal fun AssetTile(asset:String,status:FeedStatus?,selected:Boolean,onClick:()->Unit){
-    OutlinedCard(onClick=onClick,modifier=Modifier.fillMaxWidth(),colors=CardDefaults.outlinedCardColors(containerColor=if(selected)MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface)){
+    Surface(onClick=onClick,modifier=Modifier.fillMaxWidth(),shape=androidx.compose.foundation.shape.RoundedCornerShape(13.dp),color=if(selected)MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,border=androidx.compose.foundation.BorderStroke(1.dp,if(selected)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)){
         Row(Modifier.padding(10.dp).fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
-            Column(Modifier.weight(1f)){Text(asset,style=MaterialTheme.typography.titleMedium);Text(if(status?.flow!=null)"Поток синхронизирован" else "Ожидание данных",style=MaterialTheme.typography.labelSmall)}
+            TradeGlyph("layers")
+            Spacer(Modifier.width(7.dp))
+            Column(Modifier.weight(1f)){Text(asset,style=MaterialTheme.typography.titleMedium);Text(if(status?.flow!=null)"Поток синхронизирован" else "Ожидание данных",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
             Text(status?.price?.let{price(it)}?:"—",style=MaterialTheme.typography.titleMedium)
         }
     }
@@ -60,7 +62,7 @@ import java.util.Locale
     var archived by remember { mutableStateOf<List<ArchivedAccount>>(emptyList()) }
     var archivesOpen by remember { mutableStateOf(false) }
     val scope=rememberCoroutineScope()
-    Card(Modifier.fillMaxWidth()){
+    CoreFrame(Modifier.fillMaxWidth()){
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text("Управление счётом",style=MaterialTheme.typography.titleMedium)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){

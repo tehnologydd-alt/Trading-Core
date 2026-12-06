@@ -27,9 +27,11 @@ internal fun android.content.Context.monitorActivity():ComponentActivity?{
 @Composable internal fun MonitorPanel(runtime:TradingRuntime){
     val s by runtime.status.collectAsState()
     val context=LocalContext.current
-    Card(Modifier.fillMaxWidth()){
+    CoreFrame(Modifier.fillMaxWidth()){
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+                TradeGlyph("timeline")
+                Spacer(Modifier.width(7.dp))
                 Text("Фоновое наблюдение",style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
                 StatusPill(if(s.running)"Активно" else if(s.busy)"Запуск" else "Остановлено",if(s.running)Positive else Amber)
             }
@@ -74,9 +76,9 @@ internal fun android.content.Context.monitorActivity():ComponentActivity?{
     }
     MonitorPanel(runtime)
     Text("Выбор отдельных уведомлений — в разделе «Настройки → Уведомления».",style=MaterialTheme.typography.bodySmall)
-    Card(Modifier.fillMaxWidth()){
+    CoreFrame(Modifier.fillMaxWidth()){
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            Text("Резервная копия",style=MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){TradeGlyph("layers");Text("Резервная копия",style=MaterialTheme.typography.titleMedium)}
             Text("ZIP: девять баз VIRTUAL, DEMO и LIVE, прогнозы, исполнения, расчёты, завершённые циклы, риск, плечо и избранное. API-ключи не входят. SHA-256 для каждой части.")
             Text("Для полной копии и восстановления завершите управляемые DEMO/LIVE-циклы и остановите наблюдение. Копия не зашифрована.",style=MaterialTheme.typography.bodySmall)
             val recovery=FullBackup.blocked(runtime.context)

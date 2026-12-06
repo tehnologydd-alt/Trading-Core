@@ -40,19 +40,14 @@ private fun reasonLabel(reason:String)=when(reason){
 }
 @Composable internal fun SectionHeading(title:String,detail:String){
     Column(verticalArrangement=Arrangement.spacedBy(2.dp)){
-        Text(title,style=MaterialTheme.typography.titleLarge)
+        Text(title,style=MaterialTheme.typography.titleLarge,fontWeight=androidx.compose.ui.text.font.FontWeight.Bold)
         Text(detail,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 @Composable internal fun StatusPill(label:String,color:Color){
     Text(label,modifier=Modifier.background(color.copy(alpha=0.13f),RoundedCornerShape(8.dp)).padding(horizontal=8.dp,vertical=5.dp),color=color,style=MaterialTheme.typography.labelSmall)
 }
-@Composable internal fun MetricTile(label:String,value:String,modifier:Modifier=Modifier){
-    Column(modifier.background(MaterialTheme.colorScheme.surfaceVariant,RoundedCornerShape(12.dp)).padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
-        Text(label,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value,style=MaterialTheme.typography.titleMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
-    }
-}
+@Composable internal fun MetricTile(label:String,value:String,modifier:Modifier=Modifier){TradeMetric(label,value,modifier)}
 @Composable internal fun NavGlyph(index:Int,selected:Boolean){
     val ink=if(selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
     Canvas(Modifier.size(24.dp)){
@@ -72,7 +67,7 @@ private fun reasonLabel(reason:String)=when(reason){
     val tradePrice=m.price?.takeIf{monitor.running&&sampleAge!=null&&m.tradeAge!=null&&FeedWatchdog.tradeFresh(m.tradeAge+sampleAge)}
     val quoteBook=m.executionBook?.takeIf{monitor.running&&sampleAge!=null&&m.depthAge!=null&&m.depthAge+sampleAge in 0L..1000L}
     val online=monitor.running&&m.flow!=null&&tradePrice!=null
-    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
+    CoreFrame(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
                 Column(Modifier.weight(1f)){Text(m.symbol,style=MaterialTheme.typography.titleLarge);Text("Binance Futures · "+m.environment.name+" · M1",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}
@@ -82,7 +77,7 @@ private fun reasonLabel(reason:String)=when(reason){
                 Text(monitor.detail,color=Amber,style=MaterialTheme.typography.bodySmall)
                 if(!monitor.busy)Button(onClick={context.monitorActivity()?.let{runtime.startIfIdle(it)}}){Text("Возобновить получение цен")}
             }
-            Text(tradePrice?.let{price(it)+" USDT"}?:"—",style=MaterialTheme.typography.headlineMedium)
+            Text(tradePrice?.let{price(it)+" USDT"}?:"—",style=MaterialTheme.typography.headlineMedium,color=MaterialTheme.colorScheme.onSurface)
             if(quoteBook!=null)Text("BID "+price(quoteBook.bids.first().price)+" · ASK "+price(quoteBook.asks.first().price),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
             if(m.candles.isNotEmpty()){
                 CandleChart(m.candles)
@@ -129,7 +124,7 @@ private fun reasonLabel(reason:String)=when(reason){
     }
 }
 @Composable internal fun AccountDashboard(a:PaperAccount?,enabled:Boolean?){
-    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
+    CoreFrame(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){Text("Виртуальный счёт",style=MaterialTheme.typography.titleMedium);StatusPill(if(enabled==true)"Автовход вкл." else if(enabled==false)"Автовход выкл." else "Загрузка",if(enabled==true)Positive else MaterialTheme.colorScheme.onSurfaceVariant)}
             Text(a?.let{String.format(java.util.Locale.US,"%.2f USDT",it.balance)}?:"—",style=MaterialTheme.typography.headlineMedium)
@@ -163,7 +158,7 @@ private fun moneyText(value:Double):String=String.format(java.util.Locale.US,"%.
     val asset=p.asset.removeSuffix("USDT")
     val v=p.valuation(quote)
     val activeStop=f?.candidate?.let{virtualProtectiveStop(p,it)}
-    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
+    CoreFrame(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
                 Column(Modifier.weight(1f)){Text(p.asset,style=MaterialTheme.typography.titleLarge);Text(if(p.status==PaperStatus.UNVERIFIED)"Остаток требует исполнения / сверки" else "Открыта · Virtual",style=MaterialTheme.typography.labelMedium,color=if(p.status==PaperStatus.UNVERIFIED)Amber else Positive)}
@@ -205,6 +200,10 @@ private fun moneyText(value:Double):String=String.format(java.util.Locale.US,"%.
                 }
                 activeStop?.let{Text("SL: ${price(it)} USDT",color=Negative,style=MaterialTheme.typography.titleSmall)}
             }else Text("Уровни прогноза недоступны",color=Amber,style=MaterialTheme.typography.bodySmall)
+            if(f!=null&&p.status==PaperStatus.OPEN){
+                val selected=f.candidate.targets.mapIndexedNotNull{i,t->p.targetQuantity(i).takeIf{it>0}?.let{Triple(i,t,it)}}
+                if(selected.isNotEmpty())TradeEstimatePanel(p.side==Side.LONG,java.math.BigDecimal.valueOf(p.entry),java.math.BigDecimal.valueOf(f.candidate.invalidation),selected.map{java.math.BigDecimal.valueOf(it.third)},selected.map{java.math.BigDecimal.valueOf(it.second)},java.math.BigDecimal.valueOf(p.feeRate),selected.map{"TP"+(it.first+1)})
+            }
             Text("Исполнено целей: "+p.hits+" / "+p.targetCount,style=MaterialTheme.typography.labelMedium)
             Text(when{p.stopStage>=2->"Ступенчатый SL · уровень TP1";p.stopStage>=1->"Ступенчатый SL · безубыток";else->"Исходный SL · после TP1 безубыток"},style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
             if(p.leverage>1) Text("Модельная ликвидация: ${price(modelLiquidationPrice(p.entry,p.leverage,p.side,p.feeRate))} USDT",style=MaterialTheme.typography.bodySmall,color=Amber)

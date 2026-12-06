@@ -36,7 +36,7 @@ class MainActivity : ComponentActivity() {
         val filters = FilterManager(runtime.ledger)
         val feed = runtime.portfolio
         notificationTarget.value=intent.getStringExtra(MarketMonitorService.FORECAST_ID)
-        setContent { MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF73B4FF), onPrimary = Color(0xFF08213C), background = Color(0xFF0B111B), surface = Color(0xFF151E2C), surfaceVariant = Color(0xFF202D40), onSurfaceVariant = Color(0xFFB3C0D2), secondaryContainer = Color(0xFF243E60), onSecondaryContainer = Color(0xFFB6D7FF), outline = Color(0xFF394A60))) { TradingShell(coordinator, feed, tracker, filters, PaperManager(runtime.ledger), StatisticsManager(runtime.ledger),runtime,notificationTarget) } }
+        setContent { CoreDesignTheme { TradingShell(coordinator, feed, tracker, filters, PaperManager(runtime.ledger), StatisticsManager(runtime.ledger),runtime,notificationTarget) } }
     }
     override fun onResume() {
         super.onResume()
@@ -122,33 +122,34 @@ private enum class Screen(val title: String) {
             }
         },confirmButton={TextButton(onClick={target.value=null}){Text("Закрыть")}})
     }
-    BackHandler(settings || tab != Screen.OVERVIEW.name) { if (settings) settings = false else tab = Screen.OVERVIEW.name }
+    BackHandler(settings || tab != Screen.OVERVIEW.name) { if (settings&&settingsTab!=4) settingsTab=4 else if(settings) settings=false else tab=Screen.OVERVIEW.name }
     Scaffold(containerColor = MaterialTheme.colorScheme.background, bottomBar = {
-        if (!settings) NavigationBar(containerColor=MaterialTheme.colorScheme.surface, tonalElevation=0.dp) { Screen.entries.forEach { screen ->
-            NavigationBarItem(selected = tab == screen.name, onClick = { tab = screen.name; refresh++ }, icon = { NavGlyph(screen.ordinal,tab==screen.name) }, label = { Text(screen.title,style=MaterialTheme.typography.labelSmall,maxLines=1) })
-        } }
+        if(!settings) CoreNavigation(Screen.entries.map{it.title},Screen.entries.indexOf(Screen.valueOf(tab))){i->tab=Screen.entries[i].name;refresh++}
     }) { padding ->
         val scroll = remember(tab,settings,settingsTab,accountView) { ScrollState(0) }
-        val compactLive=!settings&&tab==Screen.TRADING.name&&accountView=="LIVE"
-        Column(Modifier.padding(padding).fillMaxSize().verticalScroll(scroll).padding(horizontal=if(compactLive)10.dp else 16.dp,vertical=if(compactLive)8.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(if(compactLive)7.dp else 12.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Text(if(settings) "Настройки" else "TRADING CORE",style=MaterialTheme.typography.titleLarge); Text(if(settings) "Управление приложением" else Screen.valueOf(tab).title,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant) }
-                OutlinedButton(onClick = { settings = !settings }) { Text(if(settings) "Назад" else "Настройки") }
+        Column(Modifier.padding(padding).fillMaxSize().verticalScroll(scroll).padding(horizontal=10.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            CoreHeader(if(settings)"Настройки" else Screen.valueOf(tab).title,settings){
+                if(!settings){settingsTab=4;settings=true}else if(settingsTab!=4)settingsTab=4 else settings=false
             }
             if (error != null) { InfoCard("Хранилище", error!!); OutlinedButton(onClick = { refresh++ }) { Text("Повторить") } }
             if (settings) {
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) { listOf("Фильтр","Риск","Система").forEachIndexed { i,label -> FilterChip(selected=settingsTab==i,onClick={settingsTab=i},label={Text(label)}) } }
-                OutlinedButton(onClick={settingsTab=3},modifier=Modifier.fillMaxWidth()){Text("Уведомления")}
-                when(settingsTab) {
+                if(settingsTab==4){
+                    CoreSettingsItem("target","Фильтр прогнозов","Рабочие и контрольные модели"){settingsTab=0}
+                    CoreSettingsItem("layers","Риск VIRTUAL","Маржа, плечо и количество целей"){settingsTab=1}
+                    CoreSettingsItem("timeline","Система и диагностика","Фоновая работа, резервное копирование"){settingsTab=2}
+                    CoreSettingsItem("bell","Уведомления","События по режимам и типам"){settingsTab=3}
+                    CoreSettingsItem("wallet","Подключения и торговые настройки","LIVE / DEMO"){settings=false;tab=Screen.TRADING.name}
+                    InfoCard("Trading Core","Версия 0.19.0 · Android 8+")
+                }else when(settingsTab) {
                     0 -> FilterPanel(filters)
                     1 -> RiskPanel(paper)
                     3 -> NotificationSettingsPanel()
-                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — отдельное реальное исполнение с явным включением."); InfoCard("Trading Core","Версия 0.18.30 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
+                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — отдельное реальное исполнение с явным включением."); InfoCard("Trading Core","Версия 0.19.0 · Android 8+ · Математическое ядро без ИИ и самообучения.") }
                 }
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
+                    CoreSegments(listOf("LIVE","DEMO"),marketSource){marketSource=it}
                     MonitorPanel(runtime)
-                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){listOf("LIVE","DEMO").forEach{source->FilterChip(selected=marketSource==source,onClick={marketSource=source},label={Text(source)})}}
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){ Text("Избранное · ${overviewFavorites.size}/3",style=MaterialTheme.typography.titleMedium); TextButton(onClick={selectAssets=true}){Text("Выбрать активы")} }
                     overviewFavorites.forEach { asset -> AssetTile(asset,overviewMarkets[asset],market.symbol==asset){ selected=asset } }
                     if(selectAssets) key(marketSource){AssetPicker(overviewFeed,onClose={selectAssets=false})}
@@ -168,29 +169,29 @@ private enum class Screen(val title: String) {
                     OutlinedButton(onClick = { refresh++ }) { Text("Обновить данные") }
                 }
                 Screen.FORECASTS -> {
-                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){listOf("LIVE","DEMO").forEach{source->FilterChip(selected=forecastSource==source,onClick={forecastSource=source},label={Text(source)})}}
+                    CoreSegments(listOf("LIVE","DEMO"),forecastSource){forecastSource=it}
                     val open=records.filter { f->(AccountEnvironment.forForecast(f.candidate.id).name==forecastSource || (forecastSource=="DEMO"&&execution[f.candidate.id]?.demo!=null))&&(f.open || execution[f.candidate.id]?.demo?.optString("phase")?.let{p->p!="DONE"}==true) }
                     SectionHeading("Актуальные прогнозы","Рабочий поток и незавершённые DEMO-циклы")
-                    Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                        listOf("Все","Ожидают","Активные").forEachIndexed { i,label -> FilterChip(selected=forecastTab==i,onClick={forecastTab=i},label={Text(label)}) }
-                    }
+                    val forecastLabels=listOf("Все","Ожидают","Активные")
+                    CoreSegments(forecastLabels,forecastLabels[forecastTab]){forecastTab=forecastLabels.indexOf(it)}
                     val visible=open.filter { forecastTab==0 || (forecastTab==1 && it.status==ForecastStatus.WAITING) || (forecastTab==2 && (it.status==ForecastStatus.ACTIVE || execution[it.candidate.id]?.demo?.optString("phase")?.let{p->p!="DONE"}==true)) }
                     if(visible.isEmpty()) InfoCard("Нет прогнозов","Система ожидает подходящие рыночные условия.")
                     visible.forEach { f -> key(f.candidate.id){ForecastCard(f,(if(AccountEnvironment.forForecast(f.candidate.id)==AccountEnvironment.DEMO)demoMarkets else markets)[f.candidate.key.asset]?.candles.orEmpty(),execution=execution[f.candidate.id],executionNow=executionNow)} }
                     Text("Заблокированные сигналы не публикуются.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Screen.TRADING -> {
-                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected=accountView=="VIRTUAL",onClick={accountView="VIRTUAL"},label={Text("VIRTUAL")})
-                        FilterChip(selected=accountView=="DEMO",onClick={accountView="DEMO"},label={Text("DEMO")})
-                        FilterChip(selected=accountView=="LIVE",onClick={accountView="LIVE"},label={Text("LIVE")})
-                    }
+                    CoreSegments(listOf("VIRTUAL","DEMO","LIVE"),accountView){accountView=it}
                     if(accountView!="VIRTUAL") {
                         androidx.compose.runtime.key(accountView){ DemoPanel(core.AccountEnvironment.valueOf(accountView),if(accountView=="DEMO")demoFavorites else favorites) }
                     } else {
                     SectionHeading("Виртуальная торговля","Без отправки ордеров на биржу")
                     AccountDashboard(account?.first,account?.third)
-                    WalletPanel(paper,account?.first,onChanged={refresh++})
+                    var walletOpen by remember{mutableStateOf(false)}
+                    var virtualRisk by remember{mutableStateOf(false)}
+                    OutlinedButton(onClick={virtualRisk=!virtualRisk},modifier=Modifier.fillMaxWidth()){Text(if(virtualRisk)"Скрыть настройки VIRTUAL" else "Настройки сделки VIRTUAL")}
+                    if(virtualRisk)RiskPanel(paper)
+                    OutlinedButton(onClick={walletOpen=!walletOpen},modifier=Modifier.fillMaxWidth()){Text(if(walletOpen)"Скрыть кошелёк" else "Пополнение и счёт")}
+                    if(walletOpen)WalletPanel(paper,account?.first,onChanged={refresh++})
                     account?.let { (a,positions,enabled) ->
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
                             Text("Автоматическое открытие",Modifier.weight(1f))
@@ -212,10 +213,7 @@ private enum class Screen(val title: String) {
                 }
                 Screen.HISTORY -> {
                     SectionHeading("История","Независимые результаты каждого режима")
-                    Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                        listOf("VIRTUAL","DEMO","LIVE").forEach{mode->FilterChip(selected=historyMode==mode,onClick={historyMode=mode},label={Text(mode)})}
-                    }
-                    FilterChip(selected=historyMode=="FORECAST",onClick={historyMode="FORECAST"},label={Text("Статистика и история прогнозов")})
+                    CoreSegments(listOf("VIRTUAL","DEMO","LIVE","FORECAST"),historyMode,labels=listOf("VIRTUAL","DEMO","LIVE","Прогнозы")){historyMode=it}
                     key(historyMode){when(historyMode){
                         "VIRTUAL"->StatisticsPanel(stats)
                         "DEMO"->DemoClosedHistory(runtime.context)
@@ -230,7 +228,7 @@ private enum class Screen(val title: String) {
                             }
                         }
                         else->{
-                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){listOf("LIVE","DEMO").forEach{source->FilterChip(selected=forecastSource==source,onClick={forecastSource=source},label={Text(source)})}}
+                        CoreSegments(listOf("LIVE","DEMO"),forecastSource){forecastSource=it}
                         ForecastStatisticsPanel(if(forecastSource=="DEMO")demoStats else stats)
                         val closed=records.filter{AccountEnvironment.forForecast(it.candidate.id).name==forecastSource}.filterNot { it.open || execution[it.candidate.id]?.demo?.optString("phase")?.let{p->p!="DONE"}==true }
                         if(closed.isEmpty()) InfoCard("История", "Нет завершённых рабочих прогнозов.")
@@ -242,7 +240,7 @@ private enum class Screen(val title: String) {
     }
 }
 @Composable private fun InfoCard(title: String, text: String) {
-    Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { Text(title, style = MaterialTheme.typography.titleMedium); Text(text, style = MaterialTheme.typography.bodyMedium) } }
+    TradeVisualCard(title){Text(text,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}
 }
 
 internal fun price(value: Double): String = java.text.DecimalFormat("0.#####",java.text.DecimalFormatSymbols(java.util.Locale.US)).format(value)
@@ -261,7 +259,7 @@ private fun stamp(value: Long): String = java.text.SimpleDateFormat("dd.MM HH:mm
         ForecastStatus.UNVERIFIED -> "Результат не подтверждён"
     }
     val color=when { conflict||(f.status==ForecastStatus.TARGETS&&f.hits!=3) -> Amber; f.status==ForecastStatus.TARGETS -> Positive; f.status==ForecastStatus.STOP && f.hits>0 -> Amber; f.status==ForecastStatus.STOP -> Negative; !f.open -> MaterialTheme.colorScheme.onSurfaceVariant; else -> MaterialTheme.colorScheme.primary }
-    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)) {
+    CoreFrame(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
                 Column(Modifier.weight(1f)) { Text(c.key.asset,style=MaterialTheme.typography.titleLarge); Text("${AccountEnvironment.forForecast(c.id).name} · M${c.key.timeframeMs/60000} · ${setupLabel(c.key.setup)}",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -271,8 +269,6 @@ private fun stamp(value: Long): String = java.text.SimpleDateFormat("dd.MM HH:mm
                 StatusPill(status,color)
                 Text(stamp(f.publishedAt),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            ForecastExecutionPanel(execution,executionNow,f.candidate)
-            LiveForecastCheck(f)
             ForecastCandlePanel(f,liveBars,initiallyExpanded,execution){candleAudit=it}
             if(execution?.demo!=null){
                 Text("Локальный прогноз: касаний "+f.hits+" из 3 · не биржевые исполнения",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -281,6 +277,8 @@ private fun stamp(value: Long): String = java.text.SimpleDateFormat("dd.MM HH:mm
                 if(conflict)Text("По сохранённым данным: "+f.hits+" / 3. Свечи допускают: "+(candleAudit?.possible?.size?:0)+" / 3.",color=Amber,style=MaterialTheme.typography.bodySmall)
                 else TargetProgress(f.hits)
             }
+            ForecastExecutionPanel(execution,executionNow,f.candidate)
+            LiveForecastCheck(f)
             f.entry?.let { Text("Наблюдаемый вход: ${price(it)}",style=MaterialTheme.typography.bodySmall) }
             f.endedAt?.let { Text("Локальный прогноз завершён: ${stamp(it)}",style=MaterialTheme.typography.bodySmall) }
             f.exit?.let { Text("Последний выход: ${price(it)}",style=MaterialTheme.typography.bodySmall) }
