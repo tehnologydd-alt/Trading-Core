@@ -19,7 +19,7 @@ private class LiveExchangeApi(private val runtime:TradingRuntime,private val api
     private var server=0L;private var anchor=0L
     private fun raw(method:String,path:String,q:String="",signed:Boolean=true):String{
         require(if(!signed)method=="GET"&&path in setOf("/fapi/v1/time","/fapi/v2/ticker/price","/fapi/v1/ticker/bookTicker") else
-            if(method=="GET")path in setOf("/fapi/v3/positionRisk","/fapi/v1/openOrders","/fapi/v1/openAlgoOrders","/fapi/v1/order","/fapi/v1/algoOrder","/fapi/v1/accountConfig") else
+            if(method=="GET")path in setOf("/fapi/v3/positionRisk","/fapi/v1/openOrders","/fapi/v1/openAlgoOrders","/fapi/v1/order","/fapi/v1/algoOrder","/fapi/v1/accountConfig","/fapi/v1/symbolConfig") else
             method in setOf("POST","DELETE")&&path in setOf("/fapi/v1/order","/fapi/v1/algoOrder"))
         if(signed){
             val current=DemoVault(runtime.context,AccountEnvironment.LIVE).read()
@@ -95,6 +95,7 @@ private class LiveExchangeApi(private val runtime:TradingRuntime,private val api
     }
     fun entryQuote(s:LiveCycleState){
         val symbol=s.plan.symbol
+        check(list("/fapi/v1/symbolConfig","symbol="+symbol).single{it.getString("symbol")==symbol}.getInt("leverage")==s.plan.leverage){"Плечо Binance изменилось до входа"}
         val j=JSONObject(raw("GET","/fapi/v1/ticker/bookTicker","symbol="+symbol,false))
         check(j.getString("symbol")==symbol)
         val long=s.plan.side=="BUY";val p=j.getString(if(long)"askPrice" else "bidPrice").toBigDecimal()
@@ -171,7 +172,7 @@ internal class LiveExchangeExecutor(private val runtime:TradingRuntime){
         LiveCycleDb(context).use{db->
             check(!db.hasActive()){"LIVE: уже есть незавершённый цикл"}
             val r=checkNotNull(db.get(account,signal))
-            check(r.state.phase==LiveCyclePhase.READY&&r.state.plan==result.plan&&r.mode==mode)
+            check(r.state.phase==LiveCyclePhase.READY&&r.state.plan.numericEquals(result.plan)&&r.mode==mode)
             val (api,key)=vault.read()
             try{
                 check(demoFingerprint(api)==account)

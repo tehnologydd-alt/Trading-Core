@@ -81,7 +81,10 @@ import org.json.JSONObject
         Text("VIRTUAL · "+reason,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if(p?.status==PaperStatus.OPEN)Text("VIRTUAL · SL "+price(virtualProtectiveStop(p,candidate))+" · "+when{p.stopStage>=2->"TP1";p.stopStage>=1->"безубыток";else->"исходный"},style=MaterialTheme.typography.bodySmall)
-    if(p!=null)Text("VIRTUAL · исполнено целей "+p.hits+" / "+p.targetCount,style=MaterialTheme.typography.labelSmall)
+    if(p!=null){
+        Text("VIRTUAL · исполнено целей "+p.hits+" / "+p.targetCount,style=MaterialTheme.typography.labelSmall)
+        if(p.status==PaperStatus.OPEN)TradeEstimatePanel(p.side==Side.LONG,BigDecimal.valueOf(p.entry),BigDecimal.valueOf(candidate.invalidation),List(p.targetCount){BigDecimal.valueOf(p.targetQuantity(it))},candidate.targets.take(p.targetCount).map{BigDecimal.valueOf(it)},BigDecimal.valueOf(p.feeRate))
+    }
     val live=info?.live?.state
     val liveResult=info?.liveSettlement
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("LIVE");Text(when{
@@ -96,6 +99,13 @@ import org.json.JSONObject
     },style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}
     if(live!=null){
         Text("LIVE · объём входа "+live.filled.toPlainString()+" · средняя цена "+(live.average?.toPlainString()?:"—"),style=MaterialTheme.typography.bodySmall)
+        if(live.phase!=LiveCyclePhase.DONE){
+            Text("LIVE · плечо плана "+live.plan.leverage+"× · цели "+live.allocation.size+" из "+live.plan.targets.size,style=MaterialTheme.typography.bodySmall)
+            if(live.filled.signum()>0&&live.allocation.isEmpty())Text("Фактический план TP ещё не подтверждён",color=Amber)
+            val q=if(live.allocation.isNotEmpty())live.allocation.map{it.qty}else live.plan.quantities
+            val prices=if(live.allocation.isNotEmpty())live.allocation.map{it.price}else live.plan.targets
+            TradeEstimatePanel(live.plan.side=="BUY",live.average?:live.plan.entry,live.plan.stop,q,prices,live.plan.fee)
+        }
         if(live.phase!=LiveCyclePhase.DONE)Text("Последний SL "+(live.activePrice?.toPlainString()?:"не подтверждён")+" · ступень "+live.stage+" · "+live.message,style=MaterialTheme.typography.bodySmall)
         if(liveResult?.optString("status")=="VERIFIED"){
             val netLive=liveResult.getString("net").toBigDecimal()
@@ -116,7 +126,20 @@ import org.json.JSONObject
         s.optString("trailMessage").takeIf{it.isNotBlank()}?.let{Text(it,color=Amber,style=MaterialTheme.typography.bodySmall)}
         s.optString("lastError").takeIf{it.isNotBlank()}?.let{Text(it,color=Negative,style=MaterialTheme.typography.bodySmall)}
     }
-    if(s!=null)DemoGoalEvidence(s,now)
+    if(s!=null){
+        DemoGoalEvidence(s,now)
+        val plan=s.optJSONArray("plan")
+        val avg=s.optString("avgPrice").toBigDecimalOrNull()
+        val stop=s.optString("stop").toBigDecimalOrNull()
+        val fee=s.optString("feeRate").toBigDecimalOrNull()
+        if(phase!="DONE"&&plan!=null&&avg!=null&&stop!=null&&fee!=null){
+            val q=(0 until plan.length()).mapNotNull{plan.optJSONObject(it)?.optString("q")?.toBigDecimalOrNull()}
+            val prices=(0 until plan.length()).mapNotNull{plan.optJSONObject(it)?.optString("p")?.toBigDecimalOrNull()}
+            val levels=s.optJSONArray("targets")
+            val labels=prices.map{px->val i=(0 until (levels?.length()?:0)).firstOrNull{k->levels?.optString(k)?.toBigDecimalOrNull()?.compareTo(px)==0};if(i==null)"Цель" else "TP"+(i+1)}
+            TradeEstimatePanel(s.optString("side")=="BUY",avg,stop,q,prices,fee,labels)
+        }
+    }
     if(settled&&net!=null)Text("Чистый результат DEMO: "+net.stripTrailingZeros().toPlainString()+" USDT",color=if(net.signum()>0)Positive else if(net.signum()<0)Negative else MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.titleMedium)
     else if(phase=="DONE"&&filled?.signum()==1)Text("DEMO: окончательная сверка · "+(settlement?.optString("reason")?.ifBlank{"ожидается"}?:"ожидается"),color=Amber,style=MaterialTheme.typography.bodySmall)
     if(p!=null||s!=null)TextButton(onClick={expanded=!expanded}){Text(if(expanded)"Скрыть исполнение" else "Подробнее об исполнении")}
@@ -161,7 +184,9 @@ import org.json.JSONObject
     val asset=s.optString("symbol").removeSuffix("USDT")
     Text("Цели DEMO · исполнение Binance",style=MaterialTheme.typography.titleSmall)
     for(goal in 0..2){
-        val index=TargetObservation.planIndex(goal,plan?.length()?:0)
+        val levels=s.optJSONArray("targets")
+        val level=levels?.optString(goal)?.toBigDecimalOrNull()
+        val index=if(level!=null)(0 until (plan?.length()?:0)).firstOrNull{i->plan?.optJSONObject(i)?.optString("p")?.toBigDecimalOrNull()?.compareTo(level)==0} else TargetObservation.planIndex(goal,plan?.length()?:0)
         val row=index?.let{rows?.optJSONObject(it.toString())}
         val planned=index?.let{plan?.optJSONObject(it)}
         val checked=row?.optLong("checkedAt",0)?:0
@@ -193,6 +218,6 @@ import org.json.JSONObject
             Text("Уровень "+(price?:"—")+" · исполнено "+(done?.takeIf{it.isNotBlank()}?:"—")+" / "+(expected?:"—")+" "+asset+" · "+(row?.optString("source")?.ifBlank{"REST"}?:"—"),style=MaterialTheme.typography.labelSmall)
         }
     }
-    if(plan?.length()==1)Text("Только TP3 выставлен. TP1/TP2 — ступени защиты, не закрытие объёма.",style=MaterialTheme.typography.labelSmall,color=Amber)
+    if(plan!=null)Text("Целей в плане: "+plan.length(),style=MaterialTheme.typography.labelSmall)
     Text("Касание цены и перенос SL не являются исполнением ордера.",style=MaterialTheme.typography.labelSmall)
 }

@@ -27,8 +27,8 @@ internal class LivePreflight(private val runtime:TradingRuntime){
         .followRedirects(false).followSslRedirects(false).build()
     private val public=setOf("/fapi/v1/time","/fapi/v1/exchangeInfo","/fapi/v1/ticker/bookTicker","/fapi/v2/ticker/price")
     private val signed=setOf("/fapi/v1/accountConfig","/fapi/v3/account","/fapi/v3/positionRisk","/fapi/v1/openOrders","/fapi/v1/openAlgoOrders","/fapi/v1/symbolConfig","/fapi/v1/commissionRate","/fapi/v1/income")
-    private fun request(path:String,query:String="",api:String?=null,post:Boolean=false):String{
-        require(if(post)path==LiveOrderCheck.TEST_PATH&&api!=null else if(api==null)path in public else path in signed)
+    private fun request(path:String,query:String="",api:String?=null,post:Boolean=false,authorizedLeverage:Boolean=false):String{
+        require(if(post)(path==LiveOrderCheck.TEST_PATH||(authorizedLeverage&&path=="/fapi/v1/leverage"))&&api!=null else if(api==null)path in public else path in signed)
         val b=Request.Builder().url(LiveOrderCheck.HOST+path+if(!post&&query.isNotBlank())"?"+query else "")
         if(api!=null)b.header("X-MBX-APIKEY",api)
         if(post)b.post(query.toRequestBody("application/x-www-form-urlencoded".toMediaType()))else b.get()
@@ -95,7 +95,7 @@ internal class LivePreflight(private val runtime:TradingRuntime){
             LiveApiTestResult(symbol,balance,available,canTrade,result.first,result.second,System.currentTimeMillis())
         }finally{secret.fill(0)}
     }
-    suspend fun check(signal:String):LiveCheckResult=withContext(Dispatchers.IO){
+    suspend fun check(signal:String,beforeLeverageChange:(()->Unit)?=null):LiveCheckResult=withContext(Dispatchers.IO){
         val context=runtime.context
         check(!FullBackup.blocked(context)){"Сначала завершите откат"}
         val vault=DemoVault(context,AccountEnvironment.LIVE)
@@ -127,8 +127,24 @@ internal class LivePreflight(private val runtime:TradingRuntime){
             val ar=acc.getJSONArray("assets")
             val usdt=(0 until ar.length()).map{ar.getJSONObject(it)}.single{it.getString("asset")=="USDT"}
             val balance=usdt.getString("walletBalance").toBigDecimal();val available=usdt.getString("availableBalance").toBigDecimal()
-            val config=rows(get("/fapi/v1/symbolConfig","symbol="+symbol)).single{it.getString("symbol")==symbol}
+            check(balance.signum()>0&&available.signum()>0){"Нет средств LIVE · для диагностики используйте тест API"}
+            fun symbolConfig()=rows(get("/fapi/v1/symbolConfig","symbol="+symbol)).single{it.getString("symbol")==symbol}
+            var config=symbolConfig()
+            if(config.getInt("leverage")!=profile.leverage){
+                check(beforeLeverageChange!=null){"Плечо Binance "+config.getInt("leverage")+"×; в приложении "+profile.leverage+"×. Синхронизация только при разрешённом входе."}
+                flat()
+                check(!LiveCycleDb(context).use{it.hasActive()}){"Есть управляемая позиция LIVE"}
+                val current=vault.read()
+                try{check(current.first==api&&current.second.contentEquals(secret)){"Ключ LIVE изменён"}}finally{current.second.fill(0)}
+                check(forecast().candidate==c&&LivePreparationStore(context).risk.read()==profile){"Прогноз или настройки изменились"}
+                val q="symbol="+symbol+"&leverage="+profile.leverage+"&timestamp="+server()+"&recvWindow=5000"
+                beforeLeverageChange.invoke()
+                val changed=JSONObject(request("/fapi/v1/leverage",q+"&signature="+BinanceSigning.signature(secret,q),api,true,true))
+                check(changed.getString("symbol")==symbol&&changed.getInt("leverage")==profile.leverage){"Binance не подтвердила плечо"}
+                config=symbolConfig()
+            }
             val lev=config.getInt("leverage")
+            check(lev==profile.leverage){"Плечо Binance не подтверждено"}
             val commission=JSONObject(get("/fapi/v1/commissionRate","symbol="+symbol))
             check(commission.getString("symbol")==symbol)
             val fee=maxOf(BigDecimal.ZERO,commission.getString("makerCommissionRate").toBigDecimal(),commission.getString("takerCommissionRate").toBigDecimal())

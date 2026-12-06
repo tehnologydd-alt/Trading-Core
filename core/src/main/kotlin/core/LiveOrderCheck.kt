@@ -10,6 +10,7 @@ data class LiveOrderPlan(val signal:String,val symbol:String,val side:String,val
     val notional get()=entry*quantity
     val margin get()=notional.divide(BigDecimal(leverage),12,RoundingMode.CEILING)
     val risk get()=DemoAutoMath.reservedRisk(entry,stop,quantity,fee)
+    fun numericEquals(other:LiveOrderPlan)=signal==other.signal&&symbol==other.symbol&&side==other.side&&leverage==other.leverage&&entry.compareTo(other.entry)==0&&stop.compareTo(other.stop)==0&&fee.compareTo(other.fee)==0&&quantities.size==other.quantities.size&&targets.size==other.targets.size&&quantities.zip(other.quantities).all{(a,b)->a.compareTo(b)==0}&&targets.zip(other.targets).all{(a,b)->a.compareTo(b)==0}
 }
 object LiveOrderCheck{
     // Explicitly only a validation endpoint, not an order placement route.

@@ -64,7 +64,7 @@ import java.math.BigDecimal
         Text("Цена "+fmt(p.entry)+" · объём "+fmt(p.quantity)+" · маржа "+fmt(p.margin)+" USDT")
         Text("Номинал "+fmt(p.notional)+" USDT · расчётный риск "+fmt(p.risk)+" USDT")
         Text("SL "+fmt(p.stop)+" · комиссия "+fmt(p.fee.movePointRight(2))+"% (оценка)")
-        p.quantities.forEachIndexed{i,q->Text("TP"+(i+1)+" "+fmt(p.targets[i])+" · "+fmt(q))}
+        TradeEstimatePanel(p.side=="BUY",p.entry,p.stop,p.quantities,p.targets,p.fee)
         Text("Тест не подтверждает фактическое исполнение или размещение SL.",style=MaterialTheme.typography.labelSmall)
     }
 }

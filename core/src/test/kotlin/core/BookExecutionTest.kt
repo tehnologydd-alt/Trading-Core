@@ -103,5 +103,12 @@ fun main(){
     check(LiveValidationLifecycle.transition(LiveValidationStatus.TEST_PENDING,LiveValidationStatus.TEST_ACCEPTED))
     check(LiveValidationLifecycle.transition(LiveValidationStatus.TEST_PENDING,LiveValidationStatus.TEST_UNCONFIRMED))
     check(!LiveValidationLifecycle.transition(LiveValidationStatus.TEST_ACCEPTED,LiveValidationStatus.TEST_PENDING))
-    println("PASS: adaptive target allocation, partial fills, protection, funding and LIVE validation identity")
+    val estimate=TradeEstimate.calculate(true,d("100"),d("90"),listOf(d("1"),d("1")),listOf(d("110"),d("120")),d("0.0005"))
+    check(estimate.targets[0].net.compareTo(d("9.895"))==0)
+    check(estimate.stopNet.compareTo(d("-20.19"))==0)
+    check(estimate.totalNet.compareTo(d("29.785"))==0)
+    val shortEstimate=TradeEstimate.calculate(false,d("100"),d("110"),listOf(d("1")),listOf(d("90")),d("0.0005"))
+    check(shortEstimate.totalNet.compareTo(d("9.905"))==0)
+    check(lp.numericEquals(lp.copy(entry=lp.entry.setScale(8))))
+    println("PASS: adaptive target allocation, explicit TP counts, net estimates and LIVE validation identity")
 }

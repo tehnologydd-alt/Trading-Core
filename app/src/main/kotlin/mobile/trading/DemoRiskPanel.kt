@@ -75,6 +75,7 @@ private fun exactRiskValue(value:Double)=BigDecimal.valueOf(value).stripTrailing
             HorizontalDivider()
             Text("Правила исполнения",style=MaterialTheme.typography.titleMedium)
             Text("Вход IOC · One-way. При выбранном числе TP используются ближайшие цели. После частичного исполнения биржи план может потребовать защитного перерасчёта.",style=MaterialTheme.typography.bodySmall)
+            if(mode=="LIVE")Text("При разрешённом новом входе плечо синхронизируется с Binance. Обычная проверка API плечо не меняет.",style=MaterialTheme.typography.bodySmall)
             Text("Фактический размер может быть меньше разрешённой суммы из-за риска, свободной маржи и ограничений биржи. Новый профиль действует на новые автоматические входы; существующие ордера не меняются.",style=MaterialTheme.typography.bodySmall)
             error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
