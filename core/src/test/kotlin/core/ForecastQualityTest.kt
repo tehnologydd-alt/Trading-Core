@@ -27,5 +27,15 @@ fun main(){
     val blocked=candles.mapIndexed{i,c->if(i==40)c.copy(high=103.0)else c}
     check(StructuralTargets.propose(base,blocked,emptyMap(),now)==null)
     check(StructuralTargets.propose(base,candles.filterIndexed{i,_->i!=50},emptyMap(),now)==null)
-    println("PASS: quality coverage, past-only experience, higher timeframes and structural barriers")
+    val stopBars=candles.mapIndexed{i,c->c.copy(low=if(i==40)92.0 else 98.0)}
+    val sl=checkNotNull(StructuralStop.propose(base,stopBars,emptyMap()))
+    check(sl.invalidation in 90.0..92.0&&sl.targets==base.targets&&StructuralStop.valid(base,sl))
+    check(!StructuralStop.valid(base,base.copy(invalidation=89.0)))
+    check(!StructuralStop.valid(base,base.copy(invalidation=99.0)))
+    check(StructuralStop.propose(base,stopBars.filterIndexed{i,_->i!=50},emptyMap())==null)
+    val e=ExperienceEstimate.of(listOf(1.5,-1.0,0.0,0.5))
+    check(e.n==4&&e.mean==.25&&e.avgWin==1.0&&e.avgLoss== -1.0&&!e.ready)
+    check(ExperienceEstimate.of(List(30){.2}).ready)
+    check(ExperienceEstimate.of(emptyList()).mean==null)
+    println("PASS: quality, structural targets, non-widening structural stop and expectation")
 }

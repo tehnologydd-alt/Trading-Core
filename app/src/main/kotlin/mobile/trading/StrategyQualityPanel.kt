@@ -58,14 +58,15 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
     val context=LocalContext.current.applicationContext
     var q by remember(c.id){mutableStateOf<ForecastQuality?>(null)}
     var trial by remember(c.id){mutableStateOf<StructuralTrialView?>(null)}
+    var sl by remember(c.id){mutableStateOf<Double?>(null)}
     var loaded by remember(c.id){mutableStateOf(false)}
     var error by remember(c.id){mutableStateOf(false)}
     var expanded by rememberSaveable(c.id){mutableStateOf(false)}
     LaunchedEffect(c.id){
         try{
             val ledger=TradingRuntime.get(context).ledger
-            val pair=withContext(Dispatchers.IO){ledger.quality(c.id) to ledger.structuralTrial(c.id)}
-            q=pair.first;trial=pair.second
+            val pair=withContext(Dispatchers.IO){Triple(ledger.quality(c.id),ledger.structuralTrial(c.id),ledger.stopTrial(c.id))}
+            q=pair.first;trial=pair.second;sl=pair.third
         }
         catch(e:CancellationException){throw e}catch(_:Exception){error=true}finally{loaded=true}
     }
@@ -79,6 +80,10 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
             Text("Эвристика при публикации · не вероятность прибыли",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+    sl?.let{stop->TradeVisualCard("Структурный SL · контроль"){
+        Text(price(c.invalidation)+" → "+price(stop),color=Negative,style=MaterialTheme.typography.titleMedium)
+        Text("Те же TP и вход · контрольный вариант по тикам, не ордер",style=MaterialTheme.typography.labelSmall)
+    }}
     trial?.let{a->
         TradeVisualCard("Структурные цели · контроль"){
             Text("Вход и SL те же · рабочие TP не изменены",style=MaterialTheme.typography.labelSmall)
@@ -93,10 +98,12 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
     var rows by remember{mutableStateOf<List<QualityStatsRow>>(emptyList())}
     var details by remember{mutableStateOf<Map<String,List<QualityStatsRow>>>(emptyMap())}
     var trials by remember{mutableStateOf<List<StructuralStatsRow>>(emptyList())}
+    var stopRows by remember{mutableStateOf<List<StructuralStatsRow>>(emptyList())}
+    var expectancy by remember{mutableStateOf<Map<String,ExperienceEstimate>>(emptyMap())}
     var error by remember{mutableStateOf<String?>(null)}
     var loading by remember{mutableStateOf(true)}
     LaunchedEffect(ledger,period,selected){
-        loading=true;rows=emptyList();details=emptyMap();trials=emptyList()
+        loading=true;rows=emptyList();details=emptyMap();trials=emptyList();stopRows=emptyList();expectancy=emptyMap()
         while(isActive){
             try{
                 val now=System.currentTimeMillis()
@@ -104,9 +111,9 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
                 val result=withContext(Dispatchers.IO){
                     val all=ledger.qualityStats(since)
                     val setup=selected?.let{Setup.valueOf(it)}
-                    Triple(all,if(setup==null)emptyMap() else listOf("asset","hour","day").associateWith{ledger.qualityStats(since,it,setup)},ledger.structuralStats(since))
+                    Triple(all,if(setup==null)emptyMap() else listOf("asset","hour","day").associateWith{ledger.qualityStats(since,it,setup)},Triple(ledger.structuralStats(since),ledger.stopStats(since),ledger.expectation(since)))
                 }
-                rows=result.first;details=result.second;trials=result.third;error=null
+                rows=result.first;details=result.second;trials=result.third.first;stopRows=result.third.second;expectancy=result.third.third;error=null
             }catch(e:CancellationException){throw e}catch(_:Exception){error="Не удалось прочитать статистику"}
             finally{loading=false}
             delay(5000)
@@ -144,6 +151,23 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
             }
             Text("Парных завершений: "+(t?.paired?:0)+" / "+(t?.proposed?:0)+" · лучше: "+(t?.better?:0)+" · прерываний: "+(t?.unverified?:0),style=MaterialTheme.typography.labelSmall)
             Text("Одинаковые входы · 3 равные части · модельное R с комиссиями; не результат VIRTUAL-сделок.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            val st=stopRows.firstOrNull{it.key==setup.name}
+            Text("Сравнение SL · одинаковые TP",style=MaterialTheme.typography.titleSmall)
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                MetricTile("Исходный SL, R",st?.baseline?.let{price(it)}?:"—",Modifier.weight(1f))
+                MetricTile("Структурный SL, R",st?.alternative?.let{price(it)}?:"—",Modifier.weight(1f))
+            }
+            Text("Парных завершений: "+(st?.paired?:0)+" / "+(st?.proposed?:0)+" · лучше: "+(st?.better?:0)+" · прерываний: "+(st?.unverified?:0),style=MaterialTheme.typography.labelSmall)
+            Text("Общий знаменатель — исходный риск цены. Модель по тикам, не исполнение.",style=MaterialTheme.typography.labelSmall)
+            val e=expectancy[setup.name]
+            HorizontalDivider()
+            Text("Математическое ожидание · VIRTUAL",style=MaterialTheme.typography.titleSmall)
+            Text(e?.mean?.let{price(it)+" R"}?:"—",style=MaterialTheme.typography.headlineSmall,color=if((e?.mean?:0.0)>0)Positive else if((e?.mean?:0.0)<0)Negative else Amber)
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                MetricTile("Средний плюс",e?.avgWin?.let{price(it)+" R"}?:"—",Modifier.weight(1f))
+                MetricTile("Средний минус",e?.avgLoss?.let{price(it)+" R"}?:"—",Modifier.weight(1f))
+            }
+            Text("Последних сделок: "+(e?.n?:0)+" / максимум 100 · "+if(e?.ready==true)"30+ наблюдений; оценка описательная" else "мало данных (<30)",style=MaterialTheme.typography.labelSmall,color=if(e?.ready==true)MaterialTheme.colorScheme.onSurfaceVariant else Amber)
             OutlinedButton(onClick={selected=if(selected==setup.name)null else setup.name},modifier=Modifier.fillMaxWidth()){Text(if(selected==setup.name)"Свернуть детали" else "Подробнее")}
             if(selected==setup.name){
                 for((k,title) in listOf("asset" to "По активам","hour" to "По часам UTC","day" to "По дням UTC")){

@@ -48,3 +48,45 @@ object StructuralTargets{
         return alt.takeIf{valid(base,it)}
     }
 }
+
+/** SL-only model: nearest confirmed protective swing, padded by observed M1 range.
+ * Keep entry and all original targets; do not widen the original planned price risk. */
+object StructuralStop {
+    fun valid(base:Candidate,alt:Candidate):Boolean{
+        val sign=if(base.key.side==Side.LONG)1 else -1
+        val risk=sign*(base.referencePrice-base.invalidation)
+        val next=sign*(base.referencePrice-alt.invalidation)
+        return risk.isFinite()&&risk>0&&alt.invalidation.isFinite()&&alt.invalidation>0&&
+            alt.referencePrice==base.referencePrice&&alt.targets==base.targets&&next>=risk*.5&&next<risk-1e-9&&
+            next>0.0005*(base.referencePrice+alt.invalidation)
+    }
+    fun propose(base:Candidate,m1:List<Candle>,higher:Map<Long,List<Candle>>):Candidate?{
+        val sign=if(base.key.side==Side.LONG)1 else -1
+        val risk=sign*(base.referencePrice-base.invalidation)
+        if(!risk.isFinite()||risk<=0)return null
+        fun closed(all:List<Candle>,tf:Long):List<Candle>{
+            val b=all.filter{it.closeTime<=base.time}.takeLast(120)
+            return if(b.size>=30&&base.time-b.last().closeTime in 0 until tf&&b.zipWithNext().all{(a,z)->z.closeTime-a.closeTime==tf})b else emptyList()
+        }
+        val minute=closed(m1,base.key.timeframeMs)
+        if(minute.isEmpty())return null
+        val pad=minute.takeLast(20).map{it.high-it.low}.average()*.15
+        if(!pad.isFinite()||pad<=0)return null
+        val frames=mapOf(base.key.timeframeMs to minute)+higher.filterKeys{it in setOf(300_000L,900_000L,3_600_000L)}
+        val candidates=mutableListOf<Double>()
+        for((tf,all) in frames){
+            val b=closed(all,tf)
+            for(i in 2 until b.size-2){
+                val level=if(sign>0)b[i].low else b[i].high
+                val neighbors=listOf(b[i-2],b[i-1],b[i+1],b[i+2])
+                val swing=if(sign>0)neighbors.all{level<it.low}else neighbors.all{level>it.high}
+                // Reject a level already broken after the swing, including newer M1 evidence.
+                if(!swing||b.drop(i+1).any{if(sign>0)it.low<level else it.high>level}||
+                    minute.any{it.closeTime>b[i].closeTime&&if(sign>0)it.low<level else it.high>level})continue
+                val stop=level-sign*pad
+                if(valid(base,base.copy(invalidation=stop)))candidates.add(stop)
+            }
+        }
+        return candidates.minByOrNull{abs(base.referencePrice-it)}?.let{base.copy(invalidation=it)}
+    }
+}

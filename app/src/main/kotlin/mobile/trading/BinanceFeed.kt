@@ -200,7 +200,8 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
                             val base=normalized.copy(id=BookExecution.PREFIX+c.id)
                             val proposed=StructuralTargets.propose(base,bars.values.toList(),higher,now)?.let{rules?.normalize(it)}
                                 ?.takeIf{StructuralTargets.valid(base,it)}
-                            tracker.publish(base,now,q,proposed)
+                            val stop=StructuralStop.propose(base,bars.values.toList(),higher)?.let{rules?.normalize(it)}?.takeIf{StructuralStop.valid(base,it)}
+                            tracker.publish(base,now,q,proposed,stop)
                         }}
                         else tracker.publish(c.copy(id=environment.forecastId(c.id)),now)
                     }

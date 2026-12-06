@@ -52,6 +52,8 @@ interface TrackingTransaction : LedgerTransaction {
     fun virtualEntry(id:String):VirtualEntryResult?=null
     fun saveQuality(id:String,value:ForecastQuality){}
     fun saveStructural(f:TrackedForecast){}
+    fun saveStopTrial(f:TrackedForecast){}
+    fun invalidateStopTrials(now:Long,asset:String?){}
     fun invalidateStructural(now:Long,asset:String?){}
 }
 interface TrackingLedger : ForecastLedger {
@@ -63,6 +65,7 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
     private val active=linkedMapOf<String,TrackedForecast>()
     // Independent model-only comparison, never forwarded to a paper or exchange executor.
     private val structural=linkedMapOf<String,TrackedForecast>()
+    private val stopTrials=linkedMapOf<String,TrackedForecast>()
     private data class PendingEntry(val account:Long,val asset:String)
     private val pending=linkedMapOf<String,PendingEntry>()
     private fun tryEntry(tx:PaperTransaction,f:TrackedForecast,book:BookSnapshot?,now:Long,rules:VirtualSymbolRules?,retry:Boolean=false):VirtualEntryResult=when{
@@ -87,6 +90,7 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
         persist()
         active.clear()
         structural.clear()
+        stopTrials.clear()
         pending.clear()
         selectedAssets=next.toSet()
     }
@@ -98,16 +102,18 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
         if(simulatePaper)ledger.trackingTransaction{
             (this as? VirtualEvidenceTransaction)?.let{tx->tx.shadowPositions().filter{it.status==PaperStatus.OPEN&&(asset==null||it.asset==asset)}.forEach{p->tx.saveShadowPosition(p.copy(status=PaperStatus.UNVERIFIED,endedAt=maxOf(now,p.openedAt),closeReason="GAP_RECOVERY"))}}
         }
-        ledger.trackingTransaction{invalidateStructural(now,asset)}
+        ledger.trackingTransaction{invalidateStructural(now,asset);invalidateStopTrials(now,asset)}
+        if(asset==null)stopTrials.clear() else stopTrials.entries.removeAll{it.value.candidate.key.asset==asset}
         if(asset==null)structural.clear() else structural.entries.removeAll{it.value.candidate.key.asset==asset}
         if(asset==null){active.clear();pending.clear()} else{
             active.entries.removeAll { it.value.candidate.key.asset==asset }
             pending.entries.removeAll{it.value.asset==asset}
         }
     }
-    @Synchronized fun publish(c: Candidate, now: Long, quality:ForecastQuality?=null,alternative:Candidate?=null): TrackedForecast? {
+    @Synchronized fun publish(c: Candidate, now: Long, quality:ForecastQuality?=null,alternative:Candidate?=null,stopAlternative:Candidate?=null): TrackedForecast? {
         if(selectedAssets?.contains(c.key.asset)==false || active.values.any { it.candidate.key==c.key }) return null
         var trial:TrackedForecast?=null
+        var stopTrial:TrackedForecast?=null
         val f=ledger.trackingTransaction {
             if(tracked(c.id)!=null || forecast(c.id)!=null || (BookExecution.usesBook(c.id)&&forecast(c.id.removePrefix(BookExecution.PREFIX))!=null)) return@trackingTransaction null
             val next=lifecycle.start(coordinator.registerIn(this,c,applyFilter),now)
@@ -117,13 +123,21 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
                 trial=lifecycle.start(next.stored.copy(candidate=alternative),now)
                 saveStructural(checkNotNull(trial))
             }
+            if(simulatePaper&&stopAlternative!=null&&stopTrials.size<48&&stopAlternative.id==c.id&&stopAlternative.key==c.key&&stopAlternative.time==c.time&&StructuralStop.valid(c,stopAlternative)){
+                stopTrial=lifecycle.start(next.stored.copy(candidate=stopAlternative),now)
+                saveStopTrial(checkNotNull(stopTrial))
+            }
             next
         }
-        if(f!=null){active[c.id]=f;trial?.let{structural[c.id]=it}}
+        if(f!=null){active[c.id]=f;trial?.let{structural[c.id]=it};stopTrial?.let{stopTrials[c.id]=it}}
         return f
     }
     @Synchronized fun onTrade(asset: String,t: MarketTrade,book:BookSnapshot?=null,now:Long=t.time,rules:VirtualSymbolRules?=null) {
         val comparisons=structural.values.filter{it.candidate.key.asset==asset}.map{f->
+            val next=if(t.time-f.publishedAt>=2*60*60_000L)lifecycle.gap(f,t.time)else lifecycle.tick(f,t)
+            f to next
+        }.filter{it.first!=it.second}.map{it.second}
+        val stops=stopTrials.values.filter{it.candidate.key.asset==asset}.map{f->
             val next=if(t.time-f.publishedAt>=2*60*60_000L)lifecycle.gap(f,t.time)else lifecycle.tick(f,t)
             f to next
         }.filter{it.first!=it.second}.map{it.second}
@@ -138,11 +152,12 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
                 liquidationReached(entry,MAX_TRADING_LEVERAGE,f.candidate.key.side,0.0005,t.price)||crossed
             }==true
         }
-        if(changed.isEmpty() && protective.isEmpty() && comparisons.isEmpty()) return
+        if(changed.isEmpty() && protective.isEmpty() && comparisons.isEmpty() && stops.isEmpty()) return
         val added=linkedMapOf<String,PendingEntry>()
         val cancelled=mutableSetOf<String>()
         ledger.trackingTransaction {
             comparisons.forEach{saveStructural(it)}
+            stops.forEach{saveStopTrial(it)}
             if(simulatePaper)(this as? PaperTransaction)?.let { tx -> protective.forEach { paper.onPrice(tx,it,t) } }
             changed.forEach { f ->
                 saveTracked(f)
@@ -166,6 +181,7 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
             }
         }
         comparisons.forEach{if(it.open)structural[it.candidate.id]=it else structural.remove(it.candidate.id)}
+        stops.forEach{if(it.open)stopTrials[it.candidate.id]=it else stopTrials.remove(it.candidate.id)}
         pending.putAll(added)
         cancelled.forEach{pending.remove(it)}
         changed.forEach { if(it.open) active[it.candidate.id]=it else active.remove(it.candidate.id) }
