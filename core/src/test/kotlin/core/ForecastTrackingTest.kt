@@ -56,4 +56,54 @@ fun main(){
     check(!VirtualEntryWindow.freshEvidence(retryForecast,book(300,99.8,99.9),300,null))
     check(!VirtualEntryWindow.freshEvidence(retryForecast,book(300,99.8,99.9),300,t(299,110.0)))
     println("PASS: bounded virtual entry retry and fresh executable evidence")
+    fun decimal(x:String)=x.toBigDecimal()
+    val rules=VirtualSymbolRules(decimal("0.1"),decimal("0.1"),decimal("10000"),decimal("0.001"),decimal("0.001"),decimal("100"),decimal("0.001"),decimal("0.001"),decimal("50"),decimal("5"))
+    val memory=RetryMemory()
+    val runner=ForecastTracker(memory)
+    val retry=c("book:actual-retry")
+    check(runner.publish(retry,200)!=null)
+    runner.onTrade("BTCUSDT",t(202,100.0),book(201,99.9,100.1),202,rules)
+    check(memory.positions.isEmpty()&&memory.audit[retry.id]==VirtualEntryResult.WAITING_RETRY)
+    runner.onBook("BTCUSDT",book(250,99.9,100.1),250,rules,t(249,100.0))
+    check(memory.positions.isEmpty())
+    runner.onBook("BTCUSDT",book(300,99.8,99.9),300,rules,t(299,99.9))
+    val opened=checkNotNull(memory.positions[retry.id])
+    check(opened.openedAt==300L&&opened.entry==99.9&&memory.audit[retry.id]==VirtualEntryResult.OPENED)
+    runner.onBook("BTCUSDT",book(301,99.8,99.9),301,rules,t(300,99.9))
+    check(memory.positions.size==1&&memory.positions[retry.id]==opened)
+    fun missed(id:String,finish:String){
+        val m=RetryMemory();val tr=ForecastTracker(m);val candidate=c("book:"+id)
+        check(tr.publish(candidate,200)!=null)
+        tr.onTrade("BTCUSDT",t(202,100.0),null,202,rules)
+        check(m.audit[candidate.id]==VirtualEntryResult.WAITING_RETRY)
+        when(finish){
+            "TP"->tr.onTrade("BTCUSDT",t(250,110.0))
+            "SL"->tr.onTrade("BTCUSDT",t(250,89.0))
+            "GAP"->tr.gap(250,"BTCUSDT")
+            "EXPIRY"->tr.onEntryClock("BTCUSDT",30203)
+            "DISABLE"->m.setPaperEnabled(false)
+        }
+        val now=if(finish=="EXPIRY")30204L else 300L
+        tr.onBook("BTCUSDT",book(now,99.8,99.9),now,rules,t(now-1,99.9))
+        check(m.positions.isEmpty())
+        check(m.audit[candidate.id]==if(finish=="EXPIRY")VirtualEntryResult.RETRY_EXPIRED else VirtualEntryResult.RETRY_CANCELLED)
+    }
+    listOf("TP","SL","GAP","EXPIRY","DISABLE").forEach{missed(it,it)}
+    println("PASS: tracker retries real snapshot, records actual time, and cancels at TP/SL/gap/expiry/disable")
+}
+
+private class RetryMemory(private val base:TrackingMemory=TrackingMemory()):TrackingLedger by base,TrackingTransaction by base,PaperTransaction{
+    val positions=linkedMapOf<String,PaperPosition>()
+    val audit=linkedMapOf<String,VirtualEntryResult>()
+    private var enabled=true
+    override fun <T> trackingTransaction(block:TrackingTransaction.()->T):T=block(this)
+    override fun saveVirtualEntry(id:String,result:VirtualEntryResult){audit[id]=result}
+    override fun virtualEntry(id:String)=audit[id]
+    override fun paperPosition(id:String)=positions[id]
+    override fun savePaperPosition(p:PaperPosition){positions[p.id]=p}
+    override fun paperAccount()=PaperAccount(1000.0+positions.values.sumOf{it.realized},positions.values.sumOf{it.margin},positions.values.count{it.status==PaperStatus.OPEN},positions.values.count{it.status==PaperStatus.UNVERIFIED},positions.values.count{it.status==PaperStatus.CLOSED},positions.values.sumOf{it.fees})
+    override fun paperAssetBusy(asset:String)=positions.values.any{it.asset==asset&&it.status!=PaperStatus.CLOSED}
+    override fun paperPositions(limit:Int)=positions.values.take(limit)
+    override fun paperEnabled()=enabled
+    override fun setPaperEnabled(enabled:Boolean){this.enabled=enabled}
 }
