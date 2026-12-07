@@ -7,7 +7,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import core.*
 
-class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpenHelper(context.applicationContext, databaseName, null, 19), TrackingLedger {
+class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpenHelper(context.applicationContext, databaseName, null, 20), TrackingLedger {
     override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE forecast (id TEXT PRIMARY KEY NOT NULL, asset TEXT NOT NULL, tf INTEGER NOT NULL, setup TEXT NOT NULL, phase TEXT NOT NULL, side TEXT NOT NULL, version TEXT NOT NULL, created INTEGER NOT NULL, entry REAL NOT NULL, stop REAL NOT NULL, tp1 REAL NOT NULL, tp2 REAL NOT NULL, tp3 REAL NOT NULL, route TEXT NOT NULL)")
@@ -31,6 +31,10 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         createExecutionPairs(db)
         createAdaptiveDeployment(db)
         createQualityContext(db)
+        createPreEntryFits(db)
+    }
+    private fun createPreEntryFits(db:SQLiteDatabase){
+        db.execSQL("CREATE TABLE preentry_fit (setup TEXT NOT NULL, tf INTEGER NOT NULL, version TEXT NOT NULL, evaluated INTEGER NOT NULL, sample INTEGER NOT NULL, source_seq INTEGER NOT NULL, weights TEXT NOT NULL, training INTEGER NOT NULL, validation INTEGER NOT NULL, baseline_corr REAL, trial_corr REAL, accepted INTEGER NOT NULL, reason TEXT NOT NULL, PRIMARY KEY(setup,tf,version))")
     }
     private fun createQualityContext(db:SQLiteDatabase){
         db.execSQL("CREATE TABLE quality_context (id TEXT NOT NULL REFERENCES forecast_quality(id), kind TEXT NOT NULL, measured INTEGER NOT NULL, structure REAL, higher REAL, liquidity REAL, impulse REAL, entry REAL, experience REAL, sample INTEGER NOT NULL, liquidity_detail TEXT, experience_detail TEXT, PRIMARY KEY(id,kind))")
@@ -105,7 +109,7 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         db.execSQL("CREATE INDEX paper_account ON paper_position(account_id,status)")
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        require(oldVersion in 1..18 && newVersion == 19)
+        require(oldVersion in 1..19 && newVersion == 20)
         if(oldVersion == 1) createTracking(db)
         if(oldVersion < 3) createFilter(db)
         if(oldVersion < 4) createPaper(db)
@@ -123,7 +127,8 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         if(oldVersion<16)createAdaptiveQuality(db)
         if(oldVersion<17)createExecutionPairs(db)
         if(oldVersion<18)createAdaptiveDeployment(db)
-        createQualityContext(db)
+        if(oldVersion<19)createQualityContext(db)
+        createPreEntryFits(db)
     }
     private fun createEvents(db:SQLiteDatabase) {
         db.execSQL("CREATE TABLE monitor_event (seq INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT NOT NULL UNIQUE, forecast_id TEXT NOT NULL REFERENCES forecast(id), asset TEXT NOT NULL, kind TEXT NOT NULL, happened INTEGER NOT NULL, message TEXT NOT NULL, handled INTEGER NOT NULL DEFAULT 0)")
@@ -155,7 +160,7 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         source.copyTo(destination,overwrite=true)
         SQLiteDatabase.openDatabase(destination.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use { copy ->
             copy.rawQuery("PRAGMA quick_check",null).use { c -> check(c.moveToFirst() && c.getString(0)=="ok"){"Проверка копии SQLite не пройдена"} }
-            check(copy.version==19)
+            check(copy.version==20)
         }
     }
     // Restore rows, not a live database file. SQLite rolls back the whole operation on error.
@@ -163,20 +168,20 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         require(assets.size in 1..3 && assets.all{it.matches(Regex("[A-Z0-9]{1,20}USDT"))})
         val db=writableDatabase
         val restoredVersion=SQLiteDatabase.openDatabase(file.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{copy->
-            check(copy.version in 7..19){"Несовместимая версия базы"}
+            check(copy.version in 7..20){"Несовместимая версия базы"}
             copy.rawQuery("PRAGMA integrity_check",null).use{c->check(c.moveToFirst()&&c.getString(0)=="ok"&&!c.moveToNext()){"База повреждена"}}
             copy.rawQuery("PRAGMA foreign_key_check",null).use{c->check(!c.moveToFirst()){"Нарушены связи базы"}}
             copy.rawQuery("SELECT f.asset FROM tracking t JOIN forecast f ON f.id=t.id WHERE t.status IN ('WAITING','ACTIVE') UNION SELECT asset FROM paper_position WHERE status!='CLOSED'",null).use{c->while(c.moveToNext())check(c.getString(0) in assets){"В архиве нет активного инструмента в избранном"}}
             copy.version
         }
-        val tables=listOf("forecast","outcome","tracking","filter_policy","filter_control","virtual_account","virtual_deposit","paper_config","risk_policy","paper_position","monitor_event","virtual_filter_result","shadow_position","virtual_funding_state","virtual_fill","virtual_funding_charge","virtual_target_plan","virtual_entry_audit","risk_target_count","forecast_quality","structural_trial","stop_trial","adaptive_quality","execution_pair","adaptive_deployment","quality_context")
+        val tables=listOf("forecast","outcome","tracking","filter_policy","filter_control","virtual_account","virtual_deposit","paper_config","risk_policy","paper_position","monitor_event","virtual_filter_result","shadow_position","virtual_funding_state","virtual_fill","virtual_funding_charge","virtual_target_plan","virtual_entry_audit","risk_target_count","forecast_quality","structural_trial","stop_trial","adaptive_quality","execution_pair","adaptive_deployment","quality_context","preentry_fit")
         db.execSQL("ATTACH DATABASE ? AS restored",arrayOf(file.absolutePath))
         try{
             db.beginTransaction()
             try{
                 fun schema(prefix:String)=db.rawQuery("SELECT type,name,sql FROM $prefix.sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY type,name",null).use{c->buildList{while(c.moveToNext())add(Triple(c.getString(0),c.getString(1),c.getString(2).trim()))}}
                 val expected=schema("main")
-                val newNames=(if(restoredVersion<8)setOf("virtual_filter_result","shadow_position","shadow_active")else emptySet())+(if(restoredVersion<9)setOf("virtual_funding_state","funding_pending","virtual_fill","virtual_fill_id","virtual_funding_charge")else emptySet())+(if(restoredVersion<10)setOf("virtual_target_plan")else emptySet())+(if(restoredVersion<11)setOf("virtual_entry_audit")else emptySet())+(if(restoredVersion<12)setOf("risk_target_count")else emptySet())+(if(restoredVersion<13)setOf("forecast_quality")else emptySet())+(if(restoredVersion<14)setOf("structural_trial")else emptySet())+(if(restoredVersion<15)setOf("stop_trial")else emptySet())+(if(restoredVersion<16)setOf("adaptive_quality")else emptySet())+(if(restoredVersion<17)setOf("execution_pair")else emptySet())+(if(restoredVersion<18)setOf("adaptive_deployment","deployment_profile")else emptySet())+(if(restoredVersion<19)setOf("quality_context")else emptySet())
+                val newNames=(if(restoredVersion<8)setOf("virtual_filter_result","shadow_position","shadow_active")else emptySet())+(if(restoredVersion<9)setOf("virtual_funding_state","funding_pending","virtual_fill","virtual_fill_id","virtual_funding_charge")else emptySet())+(if(restoredVersion<10)setOf("virtual_target_plan")else emptySet())+(if(restoredVersion<11)setOf("virtual_entry_audit")else emptySet())+(if(restoredVersion<12)setOf("risk_target_count")else emptySet())+(if(restoredVersion<13)setOf("forecast_quality")else emptySet())+(if(restoredVersion<14)setOf("structural_trial")else emptySet())+(if(restoredVersion<15)setOf("stop_trial")else emptySet())+(if(restoredVersion<16)setOf("adaptive_quality")else emptySet())+(if(restoredVersion<17)setOf("execution_pair")else emptySet())+(if(restoredVersion<18)setOf("adaptive_deployment","deployment_profile")else emptySet())+(if(restoredVersion<19)setOf("quality_context")else emptySet())+(if(restoredVersion<20)setOf("preentry_fit")else emptySet())
                 val legacy=restoredVersion==7
                 check(expected.filterNot{it.second in newNames}==schema("restored")){"Схема архива не совпадает с приложением"}
                 val triggers=expected.filter{it.first=="trigger"}
@@ -240,7 +245,7 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
     /** Isolated retrospective fit of frozen pre-entry snapshots, never used by order routing.
      *  Older CURRENT rows have no compatible capture-version guarantee; report, don't mix them.
      */
-    @Synchronized internal fun preEntryStudies(now:Long):Map<String,List<PreEntryStudy>>{
+    @Synchronized internal fun preEntryStudies(now:Long,evaluate:Boolean=true,includeIssues:Boolean=true):Map<String,List<PreEntryStudy>>{
         val db=readableDatabase
         val groups=db.rawQuery("SELECT DISTINCT setup,tf,version FROM forecast WHERE route='WORKING' ORDER BY setup,tf,version",null).use{c->
             buildList{while(c.moveToNext())add(Triple(c.getString(0),c.getLong(1),c.getString(2)))}
@@ -282,15 +287,46 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
             val counts=db.rawQuery(base+"SELECT reason,COUNT(*) FROM evidence GROUP BY reason",args).use{c->
                 buildMap{while(c.moveToNext())put(c.getString(0),c.getInt(1))}
             }
-            val rows=db.rawQuery(base+"SELECT measured,closed,structure,higher,liquidity,impulse,entry,experience,net_r FROM evidence WHERE reason='ELIGIBLE' ORDER BY measured DESC,id DESC LIMIT 240",args).use{c->buildList{while(c.moveToNext()){
+            val rows=if(!evaluate)emptyList() else db.rawQuery(base+"SELECT measured,closed,structure,higher,liquidity,impulse,entry,experience,net_r FROM evidence WHERE reason='ELIGIBLE' ORDER BY measured DESC,id DESC LIMIT 240",args).use{c->buildList{while(c.moveToNext()){
                 val sample=AdaptiveSample(c.getLong(0),c.getLong(1),(2..7).map{c.getDouble(it)},c.getDouble(8))
                 if(sample.valid)add(sample)
             }}}
-            val issues=db.rawQuery(base+"SELECT asset,id,reason,entry_audit FROM evidence WHERE reason NOT IN ('ELIGIBLE','WAITING','OPEN') ORDER BY COALESCE(closed,ended,published,0) DESC,id DESC LIMIT 20",args).use{c->
+            val issues=if(!includeIssues)emptyList() else db.rawQuery(base+"SELECT asset,id,reason,entry_audit FROM evidence WHERE reason NOT IN ('ELIGIBLE','WAITING','OPEN') ORDER BY COALESCE(closed,ended,published,0) DESC,id DESC LIMIT 20",args).use{c->
                 buildList{while(c.moveToNext())add(PreEntryIssue(c.getString(0),c.getString(1),c.getString(2),c.getString(3)))}
             }
-            PreEntryStudy(setup,tf,version,counts,rows.size,AdaptiveQuality.fit(rows.asReversed(),now),issues)
+            val checkpoint=readPreEntryFit(db,setup,tf,version)
+            val fit=if(evaluate)AdaptiveQuality.fit(rows.asReversed(),now) else checkpoint?.fit?:AdaptiveQuality.fit(emptyList(),now)
+            PreEntryStudy(setup,tf,version,counts,if(evaluate)rows.size else checkpoint?.sample?:0,fit,issues,checkpoint?.evaluated?:0L,checkpoint?.sourceSeq?:0L)
         }.groupBy{it.setup}
+    }
+    private fun readPreEntryFit(db:SQLiteDatabase,setup:String,tf:Long,version:String):PreEntryCheckpoint?=
+        db.rawQuery("SELECT evaluated,sample,source_seq,weights,training,validation,baseline_corr,trial_corr,accepted,reason FROM preentry_fit WHERE setup=? AND tf=? AND version=?",arrayOf(setup,tf.toString(),version)).use{c->
+            if(!c.moveToFirst())null else PreEntryCheckpoint(c.getLong(0),c.getInt(1),c.getLong(2),AdaptiveFit(
+                c.getString(3).split(",").map{it.toDouble()},c.getInt(4),c.getInt(5),if(c.isNull(6))null else c.getDouble(6),if(c.isNull(7))null else c.getDouble(7),c.getInt(8)!=0,AdaptiveReason.valueOf(c.getString(9))))
+        }
+    @Synchronized internal fun verifiedWorkingSequence():Long=readableDatabase.rawQuery("SELECT COALESCE(MAX(seq),0) FROM virtual_filter_result WHERE mode='WORKING'",null).use{c->check(c.moveToFirst());c.getLong(0)}
+    /** Local training checkpoint; atomically replace derived fits, never evidence or execution rules. */
+    @Synchronized internal fun refreshPreEntryFits(now:Long):Int{
+        require(now>0)
+        val db=writableDatabase
+        db.beginTransaction()
+        try{
+            val seq=verifiedWorkingSequence()
+            val studies=preEntryStudies(now,evaluate=true,includeIssues=false).values.flatten()
+            db.delete("preentry_fit",null,null)
+            studies.forEach{r->
+                val fit=r.fit
+                db.insertOrThrow("preentry_fit",null,ContentValues().apply{
+                    put("setup",r.setup);put("tf",r.tf);put("version",r.version);put("evaluated",now)
+                    put("sample",r.sample);put("source_seq",seq);put("weights",fit.weights.joinToString(","))
+                    put("training",fit.training);put("validation",fit.validation)
+                    put("baseline_corr",fit.baselineCorrelation);put("trial_corr",fit.trialCorrelation)
+                    put("accepted",if(fit.accepted)1 else 0);put("reason",fit.reason.name)
+                })
+            }
+            db.setTransactionSuccessful()
+            return studies.size
+        }finally{db.endTransaction()}
     }
     @Synchronized internal fun pairReviews(now:Long):Map<String,List<VariantReview>>{
         val db=readableDatabase

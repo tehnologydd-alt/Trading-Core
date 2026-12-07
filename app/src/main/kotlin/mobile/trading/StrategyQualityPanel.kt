@@ -19,7 +19,8 @@ import kotlinx.coroutines.*
 import kotlin.math.roundToInt
 
 internal data class PreEntryIssue(val asset:String,val id:String,val reason:String,val entryAudit:String)
-internal data class PreEntryStudy(val setup:String,val tf:Long,val version:String,val counts:Map<String,Int>,val sample:Int,val fit:AdaptiveFit,val issues:List<PreEntryIssue>)
+internal data class PreEntryCheckpoint(val evaluated:Long,val sample:Int,val sourceSeq:Long,val fit:AdaptiveFit)
+internal data class PreEntryStudy(val setup:String,val tf:Long,val version:String,val counts:Map<String,Int>,val sample:Int,val fit:AdaptiveFit,val issues:List<PreEntryIssue>,val evaluated:Long=0L,val sourceSeq:Long=0L)
 private fun preEntryReason(reason:String)=when(reason){
     "WAITING"->"Ожидает исполнения"
     "NO_EXECUTION"->"Нет виртуальной позиции"
@@ -44,7 +45,8 @@ private fun preEntryReason(reason:String)=when(reason){
     if(rows.isEmpty())Text("Нет рабочих прогнозов",color=Amber,style=MaterialTheme.typography.labelSmall)
     rows.forEach{r->
         Text("TF "+r.tf/60_000+"м · "+r.version,style=MaterialTheme.typography.labelSmall)
-        Text("Пригодно: "+(r.counts["ELIGIBLE"]?:0)+" · выборка до 240: "+r.sample,style=MaterialTheme.typography.bodySmall)
+        Text("Пригодно сейчас: "+(r.counts["ELIGIBLE"]?:0)+" · последняя выборка (до 240): "+r.sample,style=MaterialTheme.typography.bodySmall)
+        Text(if(r.evaluated==0L)"Фоновый расчёт ещё не выполнен" else "Последний фоновый расчёт: "+java.text.DateFormat.getDateTimeInstance().format(java.util.Date(r.evaluated)),color=if(r.evaluated==0L)Amber else MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.labelSmall)
         Text("Обучение: "+r.fit.training+" / 60",style=MaterialTheme.typography.labelSmall)
         LinearProgressIndicator(progress={(r.fit.training/60f).coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth())
         Text("Историческая проверка: "+r.fit.validation+" / 40",style=MaterialTheme.typography.labelSmall)
@@ -67,7 +69,7 @@ private fun preEntryReason(reason:String)=when(reason){
             Text(i.id+(if(i.entryAudit.isBlank())"" else " · сохранённый статус входа: "+i.entryAudit),style=MaterialTheme.typography.labelSmall)
         }
     }
-    Text("Отдельный расчёт весов на экране; не используется для допуска прогнозов или исполнения. Архивные снимки остаются доступны.",style=MaterialTheme.typography.labelSmall)
+    Text("Фоновый контрольный расчёт весов выполняется при работающем наблюдении; экран показывает сохранённый результат. Не используется для допуска или исполнения. Архивные снимки остаются доступны.",style=MaterialTheme.typography.labelSmall)
 }
 internal data class TrainingProgress(val setup:String,val tf:Long,val version:String,val measured:Int,val complete:Int,val verified:Int,val fit:AdaptiveFit)
 internal data class VariantReview(val setup:String,val tf:Long,val version:String,val variant:String,val review:PairReview)
@@ -293,7 +295,7 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
                 val result=withContext(Dispatchers.IO){
                     val all=ledger.qualityStats(since,model=model)
                     val setup=selected?.let{Setup.valueOf(it)}
-                    Triple(all,if(setup==null)emptyMap() else listOf("asset","hour","day").associateWith{ledger.qualityStats(since,it,setup,model)},Triple(ledger.structuralStats(since),ledger.stopStats(since),ledger.expectation(since) to (Triple(ledger.adaptiveOverview(),ledger.adaptiveForward(since),ledger.executionPairStats(since))))) to Triple(ledger.analyticsProgress(now),ledger.pairReviews(now),ledger.preEntryStudies(now))
+                    Triple(all,if(setup==null)emptyMap() else listOf("asset","hour","day").associateWith{ledger.qualityStats(since,it,setup,model)},Triple(ledger.structuralStats(since),ledger.stopStats(since),ledger.expectation(since) to (Triple(ledger.adaptiveOverview(),ledger.adaptiveForward(since),ledger.executionPairStats(since))))) to Triple(ledger.analyticsProgress(now),ledger.pairReviews(now),ledger.preEntryStudies(now,evaluate=false))
                 }
                 val stats=result.first
                 rows=stats.first;details=stats.second;trials=stats.third.first;stopRows=stats.third.second;expectancy=stats.third.third.first;adaptiveRows=stats.third.third.second.first;forwardRows=stats.third.third.second.second;executionRows=stats.third.third.second.third;progress=result.second.first;pairReviews=result.second.second;preEntry=result.second.third;error=null

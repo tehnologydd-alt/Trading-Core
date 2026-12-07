@@ -118,6 +118,7 @@ class MarketMonitorService:Service(){
                             launch{supervise("Расчёты DEMO"){DemoSettlementWorker(runtime.context).run()}}
                             launch{supervise("Расчёты LIVE"){LiveSettlementWorker(runtime.context).run()}}
                             launch{supervise("Funding VIRTUAL"){VirtualFundingWorker(runtime.ledger).run()}}
+                            launch{supervise("Адаптация VIRTUAL"){trainPreEntry()}}
                             launch{drainAndNotify()}
                         }
                     }catch(e:CancellationException){throw e}
@@ -134,6 +135,21 @@ class MarketMonitorService:Service(){
             }}
         }
         return START_STICKY
+    }
+    private suspend fun trainPreEntry(){
+        var lastSequence=-1L
+        var lastElapsed=0L
+        while(currentCoroutineContext().isActive){
+            val elapsed=android.os.SystemClock.elapsedRealtime()
+            val seq=runtime.ledger.verifiedWorkingSequence()
+            // Refit after new verified outcomes; occasional refresh also covers new cohorts.
+            if(runtime.wantsMonitoring()&&(seq!=lastSequence||elapsed-lastElapsed>=600_000L)){
+                runtime.ledger.refreshPreEntryFits(System.currentTimeMillis())
+                lastSequence=seq
+                lastElapsed=elapsed
+            }
+            delay(60_000L)
+        }
     }
     private suspend fun supervise(name:String,block:suspend ()->Unit){
         var retry=1000L
