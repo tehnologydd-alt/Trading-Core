@@ -19,6 +19,8 @@ internal object DemoExecutionLock
 internal class DemoAutoStore(private val context:Context){
     private val p=context.getSharedPreferences("demo_auto_v1",Context.MODE_PRIVATE)
     fun enabled()=p.getBoolean("enabled",false)
+    fun handoffEnabled()=p.getBoolean("handoff",false)
+    fun enableHandoff(v:Boolean){synchronized(DemoExecutionLock){check(p.edit().putBoolean("handoff",v).commit())}}
     fun armedAt()=p.getLong("armed",0)
     fun lastAttempt()=p.getLong("attempt",0)
     // Legacy single cycle remains readable until first successful atomic write of v2 state.
@@ -31,7 +33,7 @@ internal class DemoAutoStore(private val context:Context){
     fun activeStates()=states().filter{it.getString("phase")!="DONE"}
     internal fun restoreCompleted(rows:List<JSONObject>,attempt:Long){
         check(!active()&&rows.all{it.getString("phase")=="DONE"}&&rows.size<=3)
-        enable(false);write(rows,attempt.coerceAtLeast(0));message("Автовход выключен после восстановления")
+        enable(false);enableHandoff(false);write(rows,attempt.coerceAtLeast(0));message("Автовход выключен после восстановления")
     }
     fun active()=activeStates().isNotEmpty()
     fun state()=states().lastOrNull()
@@ -70,7 +72,7 @@ private class DemoAutoApi(private val api:String,private val key:ByteArray){
         private val http=OkHttpClient.Builder().connectTimeout(8,TimeUnit.SECONDS).callTimeout(12,TimeUnit.SECONDS).retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false).build()
     }
     private fun raw(method:String,path:String,q:String="",signed:Boolean=true):String{
-        val allowed=setOf("/fapi/v1/time","/fapi/v1/exchangeInfo","/fapi/v1/positionSide/dual","/fapi/v3/account","/fapi/v3/positionRisk","/fapi/v1/openOrders","/fapi/v1/openAlgoOrders","/fapi/v1/order","/fapi/v1/algoOrder","/fapi/v1/leverage","/fapi/v1/symbolConfig","/fapi/v1/commissionRate","/fapi/v1/income","/fapi/v2/ticker/price","/fapi/v1/klines")
+        val allowed=setOf("/fapi/v1/time","/fapi/v1/exchangeInfo","/fapi/v1/positionSide/dual","/fapi/v3/account","/fapi/v3/positionRisk","/fapi/v1/openOrders","/fapi/v1/openAlgoOrders","/fapi/v1/order","/fapi/v1/algoOrder","/fapi/v1/leverage","/fapi/v1/symbolConfig","/fapi/v1/commissionRate","/fapi/v1/income","/fapi/v2/ticker/price","/fapi/v1/klines","/fapi/v1/allOrders")
         require(path in allowed)
         require(method=="GET"||(path in setOf("/fapi/v1/order","/fapi/v1/algoOrder")&&method in setOf("POST","DELETE"))||(path=="/fapi/v1/leverage"&&method=="POST"))
         val url=DemoOrderProtocol.HOST+path+if(q.isNotEmpty()&&method!="POST")"?"+q else ""
@@ -148,6 +150,12 @@ private class DemoAutoApi(private val api:String,private val key:ByteArray){
     fun positions()=list("/fapi/v3/positionRisk").filter{it.getString("positionAmt").toBigDecimal().signum()!=0}
     fun normal()=list("/fapi/v1/openOrders")
     fun algo()=list("/fapi/v1/openAlgoOrders")
+    fun recentOrders(symbol:String,now:Long):List<JSONObject>{
+        require(symbol.matches(Regex("[A-Z0-9]{1,20}USDT"))&&now>86_400_000L)
+        val rows=list("/fapi/v1/allOrders","symbol="+symbol+"&startTime="+(now-86_400_000L)+"&endTime="+now+"&limit=1000")
+        check(rows.size<1000){"DEMO: история достигла лимита"}
+        return rows
+    }
     fun order(symbol:String,id:String)=obj("/fapi/v1/order","symbol="+symbol+"&origClientOrderId="+id)
     fun conditional(id:String)=obj("/fapi/v1/algoOrder","clientAlgoId="+id)
 }
@@ -174,6 +182,11 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
         else if(!s.has("flatFirstAt"))s.put("flatFirstAt",now)
         s.put("remaining",plain(amount.abs())).put("positionCheckedAt",now)
         val row=p.singleOrNull()
+        if(row!=null&&s.optBoolean("adopted")){
+            check(row.getString("entryPrice").toBigDecimal().compareTo(s.getString("avgPrice").toBigDecimal())==0){"DEMO: средняя цена принятой позиции изменилась"}
+            val allowed=listOf("s","b","c","r1","r2","f1","f2","t0","t1","t2","x").map{id(s,it)}.toSet()
+            check(api.normal().filter{it.getString("symbol")==s.getString("symbol")}.all{it.getString("clientOrderId") in allowed}&&api.algo().filter{it.getString("symbol")==s.getString("symbol")}.all{it.getString("clientAlgoId") in allowed}){"DEMO: обнаружен сторонний ордер; сопровождение требует сверки"}
+        }
         if(row!=null){s.put("positionPnl",row.optString("unRealizedProfit",""));s.put("positionEntry",row.optString("entryPrice",""));s.put("actualLeverage",row.optString("leverage",s.optString("actualLeverage")))}
         else{s.remove("positionPnl");s.remove("positionEntry")}
         store.save(s)
@@ -195,7 +208,7 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
         }
     }
     private fun tick(){
-        if(!store.enabled()&&!store.active())return
+        if(!store.enabled()&&!store.active()&&!store.handoffEnabled())return
         if(!vault.exists()){store.message("Подключите тестовый API");return}
         val (apiKey,key)=vault.read()
         try{
@@ -212,7 +225,9 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
                     s.put("lastError",message).put("errorAt",System.currentTimeMillis());store.save(s);store.message(message)
                 }
             }
-            if(failed||!store.enabled()||!runtime.wantsMonitoring())return
+            if(failed||!runtime.wantsMonitoring())return
+            if(store.handoffEnabled()&&store.activeStates().isEmpty()&&adoptExisting(api,fingerprint(apiKey)))return
+            if(!store.enabled())return
             val active=store.activeStates()
             val policy=riskStore.read()
             val maxPositions=minOf(3,policy.maxPositions,runtime.demoPortfolio.favorites.value.size)
@@ -283,6 +298,58 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
             entryResult(s,order)
             follow(api,s)
         }finally{key.fill(0)}
+    }
+    /** Only the explicitly enabled DEMO handoff; never posts an entry or changes leverage. */
+    private fun adoptExisting(api:DemoAutoApi,account:String):Boolean{
+        val rows=api.positions()
+        if(rows.isEmpty())return false
+        val row=rows.singleOrNull()?:error("Перехват DEMO: требуется одна открытая позиция")
+        check(row.getString("positionSide")=="BOTH"&&!api.obj("/fapi/v1/positionSide/dual").getBoolean("dualSidePosition")){"Перехват DEMO: требуется One-way"}
+        check(api.normal().isEmpty()&&api.algo().isEmpty()){"Перехват DEMO: есть сторонние ордера; не изменяем их"}
+        val intent=manual.read()
+        check(intent==null||DemoOrderProtocol.terminal(intent.status)){"Перехват DEMO: ручная заявка ещё не завершена"}
+        val symbol=row.getString("symbol")
+        check(symbol in runtime.demoPortfolio.favorites.value&&symbol.matches(Regex("[A-Z0-9]{1,20}USDT"))){"Перехват DEMO: актив не в избранном"}
+        val amount=row.getString("positionAmt").toBigDecimal()
+        val qty=amount.abs();val average=row.getString("entryPrice").toBigDecimal();val long=amount.signum()>0
+        val side=if(long)"BUY" else "SELL"
+        val now=api.demoTime()
+        val recent=api.recentOrders(symbol,now).filter{it.getString("executedQty").toBigDecimal().signum()>0}
+        val latest=recent.maxWithOrNull(compareBy<JSONObject>{it.getLong("updateTime")}.thenBy{it.getString("orderId").toBigDecimal()})?:error("Перехват DEMO: нет подтверждённого входа")
+        val orderId=latest.getString("orderId")
+        val entryTime=latest.getLong("updateTime")
+        check(orderId.matches(Regex("[0-9]+"))&&orderId!="0"&&latest.getString("symbol")==symbol&&latest.getString("positionSide")=="BOTH"&&latest.getString("side")==side&&!latest.getBoolean("reduceOnly")&&DemoOrderProtocol.terminal(latest.getString("status"))&&latest.getString("executedQty").toBigDecimal().compareTo(qty)==0&&latest.getString("avgPrice").toBigDecimal().compareTo(average)==0&&now-entryTime in 0..86_400_000L){"Перехват DEMO: фактический вход не совпадает с последним исполненным ордером"}
+        val candidates=runtime.demoTracker.list(limit=100).filter{
+            it.status==ForecastStatus.ACTIVE&&it.stored.route==OutcomeMode.WORKING&&it.hits==0&&it.candidate.key.asset==symbol&&
+                it.candidate.key.side==(if(long)Side.LONG else Side.SHORT)&&AccountEnvironment.forForecast(it.candidate.id)==AccountEnvironment.DEMO&&it.enteredAt?.let{t->now-t in 0..300_000L}==true
+        }
+        val f=candidates.singleOrNull()?:error("Перехват DEMO: нужен один свежий подходящий прогноз без достигнутых TP")
+        val c=f.candidate
+        check(store.states().none{it.getString("signal")==c.id}&&DemoExecutionArchive(context).use{it.read(setOf(c.id)).isEmpty()}){"Перехват DEMO: прогноз уже использован"}
+        val policy=riskStore.read()
+        val rules=api.rules(symbol)
+        val fee=api.fee(symbol)
+        val config=api.symbolConfig(symbol)
+        val lev=config.getInt("leverage")
+        check(lev in 1..MAX_TRADING_LEVERAGE)
+        val quote=api.contractQuote(symbol).second
+        val levels=DemoHandoff.plan(symbol,long,qty,average,quote,BigDecimal.valueOf(c.invalidation),c.targets.map{BigDecimal.valueOf(it)},rules,policy.targetCount)
+        val refreshed=api.positions().singleOrNull()?:error("Перехват DEMO: позиция изменилась")
+        check(refreshed.getString("symbol")==symbol&&refreshed.getString("positionSide")=="BOTH"&&refreshed.getString("positionAmt").toBigDecimal().compareTo(amount)==0&&refreshed.getString("entryPrice").toBigDecimal().compareTo(average)==0&&api.normal().isEmpty()&&api.algo().isEmpty()){"Перехват DEMO: счёт изменился при проверке"}
+        val still=runtime.demoLedger.trackingTransaction{tracked(c.id)}
+        check(still?.status==ForecastStatus.ACTIVE&&still.hits==0&&riskStore.read()==policy&&store.handoffEnabled()&&runtime.wantsMonitoring()){"Перехват DEMO: параметры изменились"}
+        val s=JSONObject().put("phase","NEED_STOP").put("signal",c.id).put("base","ta-"+UUID.randomUUID().toString().replace("-","").take(26))
+            .put("symbol",symbol).put("side",side).put("entry",plain(average)).put("avgPrice",plain(average)).put("stop",plain(levels.stop))
+            .put("qty",plain(qty)).put("filled",plain(qty)).put("entryStatus",latest.getString("status")).put("entryOrderId",orderId)
+            .put("entryExchangeTime",entryTime).put("adopted",true).put("adoptedAt",now).put("trailCursor",(now/60_000L+1)*60_000L)
+            .put("requestedTargets",policy.targetCount).put("targets",JSONArray(levels.targets.map{plain(it)})).put("step",plain(rules.step)).put("minQty",plain(rules.minQty)).put("minNotional",plain(rules.minNotional))
+            .put("plan",JSONArray(levels.allocation.map{JSONObject().put("p",plain(it.price)).put("q",plain(it.qty))}))
+            .put("account",account).put("marketSource","DEMO").put("index",0).put("actualLeverage",lev.toString()).put("marginType",config.optString("marginType"))
+            .put("tick",plain(rules.tick)).put("feeRate",plain(fee)).put("breakEven",true).put("beState","WAITING")
+        store.begin(s,now)
+        store.message("DEMO: существующий вход "+symbol+" принят; выставляется защита")
+        follow(api,s)
+        return true
     }
     private fun reservedRisk(s:JSONObject):BigDecimal{
         val entry=s.getString("entry").toBigDecimal()
@@ -548,7 +615,15 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
                 "ENTRY_PENDING"->{entryResult(s,api.order(symbol,id(s,"e")));if(s.getString("phase")=="ENTRY_PENDING")return}
                 "NEED_STOP"->{
                     val qty=positions(api,s)
-                    if(qty.signum()==0){store.message("DEMO: вход исполнен, ожидается подтверждение позиции Binance");return}
+                    if(qty.signum()==0){
+                        if(s.optBoolean("adopted")){phase(s,"CLEANUP");return@repeat}
+                        store.message("DEMO: вход исполнен, ожидается подтверждение позиции Binance");return
+                    }
+                    if(s.optBoolean("adopted")){
+                        check(qty.compareTo(s.getString("filled").toBigDecimal())==0){"DEMO: объём принятой позиции изменился до установки SL"}
+                        check(api.normal().none{it.getString("symbol")==symbol}&&api.algo().none{it.getString("symbol")==symbol}){"DEMO: ордера появились до установки защиты"}
+                        check(DemoAutoMath.placeable(s.getString("side")=="BUY",api.contractQuote(symbol).second,s.getString("stop").toBigDecimal())){"DEMO: цена уже за уровнем SL; требуется сверка"}
+                    }
                     phase(s,"SL_PENDING")
                     try{
                         val j=api.post("/fapi/v1/algoOrder","algoType=CONDITIONAL&symbol="+symbol+"&side="+side+"&positionSide=BOTH&type=STOP_MARKET&triggerPrice="+s.getString("stop")+"&workingType=CONTRACT_PRICE&closePosition=true&clientAlgoId="+id(s,"s"))
