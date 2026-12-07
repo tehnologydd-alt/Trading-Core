@@ -128,7 +128,7 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
             val full=if(current==null)adaptive?.deployment?.score?:item.score else item.score
             val effective=full?:item.preliminaryScore
             QualityGauge(effective,if(effective==null)"Недостаточно данных" else if(full==null)"Предварительная оценка" else if(effective>=75)"Высокая оценка" else "Оценка анализа",c.key.asset+" · "+c.key.side.name+"\n"+setupLabel(c.key.setup)+" · "+item.coverage+"/6 компонентов",full==null)
-            Text("Покрытие по весам: "+item.weightCoverage+"% · "+if(current!=null)"последняя оценка до входа" else "при публикации",style=MaterialTheme.typography.labelSmall,color=if(full==null)Amber else MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Покрытие по весам: "+item.weightCoverage+"% · "+if(current!=null)"последняя базовая оценка до входа" else "при публикации",style=MaterialTheme.typography.labelSmall,color=if(full==null)Amber else MaterialTheme.colorScheme.onSurfaceVariant)
             if(current!=null)Text("При публикации: "+fmtScore(q?.score?:q?.preliminaryScore)+" / 100 · покрытие "+(q?.weightCoverage?:0)+"% · последнее измерение "+java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.MEDIUM).format(java.util.Date(item.measured)),style=MaterialTheme.typography.labelSmall)
             if(error)Text("Не удалось обновить оценку · показано последнее сохранённое измерение",style=MaterialTheme.typography.labelSmall,color=Amber)
             adaptive?.deployment?.let{d->Text(deploymentLabel(d.stage)+" · "+d.samples+" / 60",style=MaterialTheme.typography.labelSmall,color=if(d.stage==DeploymentStage.ACTIVE)Positive else Amber)}
@@ -189,7 +189,7 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
     TradeVisualCard("Общее качество анализа"){
         val n=rows.sumOf{it.complete}
         val total=if(n==0)null else rows.sumOf{(it.score?:0.0)*it.complete}/n
-        QualityGauge(total,if(n==0)"Недостаточно данных" else "Средний балл", "VIRTUAL · полных оценок "+n+" / "+rows.sumOf{it.forecasts})
+        QualityGauge(total,if(n==0)"Недостаточно данных" else "Средний балл", "VIRTUAL · модель оценки v2 · полных оценок "+n+" / "+rows.sumOf{it.forecasts})
         Text("Рабочих: "+rows.sumOf{it.working}+" · измерено: "+rows.sumOf{it.measured},style=MaterialTheme.typography.bodySmall)
         Text("Период по дате публикации. Результаты только рабочих виртуальных исполнений из журнала фильтра; не касания TP.",style=MaterialTheme.typography.labelSmall)
     }
