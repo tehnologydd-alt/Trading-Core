@@ -18,7 +18,7 @@ import java.math.RoundingMode
 import kotlin.math.abs
 
 internal data class VirtualChartBudget(val account:PaperAccount,val policy:RiskPolicy)
-internal data class ChartLevel(val label:String,val price:Double,val net:BigDecimal?=null){
+internal data class ChartLevel(val label:String,val price:Double,val net:BigDecimal?=null,val detail:String?=null){
     fun ink(entry:Color)=when{label=="SL"->Negative;label.startsWith("TP")->Positive;else->entry}
 }
 internal data class ForecastChartPlan(val caption:String,val entry:Double,val stop:Double,val levels:List<ChartLevel>,val model:Boolean)
@@ -28,12 +28,13 @@ private fun displayNet(n:BigDecimal?):String{
     val rounded=n.setScale(6,RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
     return (if(n.signum()>0&&rounded!="0")"+" else "")+rounded+" $"
 }
-internal fun forecastChartPlan(f:TrackedForecast,info:ForecastExecution?,source:String):ForecastChartPlan{
+internal fun forecastChartPlan(f:TrackedForecast,info:ForecastExecution?,source:String,now:Long=System.currentTimeMillis()):ForecastChartPlan{
     val c=f.candidate
     val long=c.key.side==Side.LONG
     fun plan(entry:Double,stop:Double,prices:List<Double>,q:List<Double>?,fee:Double?,caption:String,model:Boolean,labels:List<String> = prices.indices.map{"TP"+(it+1)}):ForecastChartPlan{
         val est=if(q!=null&&fee!=null)runCatching{TradeEstimate.calculate(long,decimal(entry),decimal(stop),q.map(::decimal),prices.map(::decimal),decimal(fee))}.getOrNull()else null
-        return ForecastChartPlan(caption,entry,stop,listOf(ChartLevel("Вход",entry),ChartLevel("SL",stop,est?.stopNet))+prices.mapIndexed{i,p->ChartLevel(labels.getOrElse(i){"TP"+(i+1)},p,est?.targets?.getOrNull(i)?.net)},model)
+        val quantity=q?.sum()?.takeIf{it.isFinite()&&it>0}?.let{(if(model)"≈ " else "")+decimal(it).setScale(8,RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()+" "+c.key.asset.removeSuffix("USDT")}
+        return ForecastChartPlan(caption,entry,stop,listOf(ChartLevel("Вход",entry,detail=quantity),ChartLevel("SL",stop,est?.stopNet))+prices.mapIndexed{i,p->ChartLevel(labels.getOrElse(i){"TP"+(i+1)},p,est?.targets?.getOrNull(i)?.net)},model)
     }
     val note=" · TP: часть позиции, SL: весь исходный объём · оценка с комиссиями, без funding"
     if(source=="VIRTUAL"){
@@ -43,7 +44,8 @@ internal fun forecastChartPlan(f:TrackedForecast,info:ForecastExecution?,source:
             if(selected.isNotEmpty())return plan(p.entry,c.invalidation,selected.map{it.second},selected.map{it.third},p.feeRate,"VIRTUAL · сохранённый исходный план"+note,false,selected.map{"TP"+(it.first+1)})
         }
         val b=info?.virtualPreview
-        if(f.open&&b!=null){
+        val retry=VirtualEntryWindow.visibleResult(f,info?.virtualEntry,now)
+        if(b!=null&&(f.status==ForecastStatus.WAITING||retry==VirtualEntryResult.WAITING_RETRY&&VirtualEntryWindow.active(f,now))){
             val ep=c.referencePrice;val stop=c.invalidation;val fee=.0005
             val risk=abs(ep-stop)+fee*(ep+stop)
             val quantity=minOf(b.policy.maxNotional*b.policy.leverage/ep,b.account.balance*b.policy.riskPercent/100/risk,b.account.available/(ep*(1.0/b.policy.leverage+fee)))
@@ -58,7 +60,7 @@ internal fun forecastChartPlan(f:TrackedForecast,info:ForecastExecution?,source:
             val allocated=s?.allocation.orEmpty()
             val quantities=if(allocated.isNotEmpty())allocated.map{it.qty.toDouble()}else if(s!=null&&s.filled.signum()>0)null else p.quantities.map{it.toDouble()}
             val prices=if(allocated.isNotEmpty())allocated.map{it.price.toDouble()}else p.targets.map{it.toDouble()}
-            return plan((s?.average?:p.entry).toDouble(),p.stop.toDouble(),prices,quantities,p.fee.toDouble(),(if(s==null)"LIVE · тестовый план, не сделка" else if(allocated.isEmpty()&&s.filled.signum()>0)"LIVE · фактический объём TP ещё не подтверждён" else "LIVE · исходный план")+note,false)
+            return plan((s?.average?:p.entry).toDouble(),p.stop.toDouble(),prices,quantities,p.fee.toDouble(),(if(s==null)"LIVE · тестовый план, не сделка" else if(allocated.isEmpty()&&s.filled.signum()>0)"LIVE · фактический объём TP ещё не подтверждён" else if(s.filled.signum()==0)"LIVE · план, вход не исполнен" else "LIVE · исходный план")+note,s==null||s.filled.signum()==0)
         }
     }
     if(source=="DEMO"){
@@ -108,7 +110,7 @@ internal fun DrawScope.drawChartLabels(levels:List<ChartLevel>,plot:Float,entry:
         drawRect(Color(0xFF192838),Offset(x-2.dp.toPx(),center-half+1.dp.toPx()),Size((size.width-x+2.dp.toPx()).coerceAtLeast(0f),spacing-2.dp.toPx()))
         drawLabel(l.label+" "+price(l.price),center-2.dp.toPx(),ink,11.sp.toPx())
         val netInk=when{l.net==null->Color(0xFFB8CDDF);l.net.signum()<0->Negative;else->Positive}
-        drawLabel(if(l.label=="Вход")"USDT" else displayNet(l.net),center+11.dp.toPx(),netInk,10.sp.toPx())
+        drawLabel(if(l.label=="Вход")l.detail?:"USDT" else displayNet(l.net),center+11.dp.toPx(),netInk,10.sp.toPx())
     }
 }
 @Composable internal fun ChartLevelFallback(plan:ForecastChartPlan){
@@ -117,7 +119,7 @@ internal fun DrawScope.drawChartLabels(levels:List<ChartLevel>,plot:Float,entry:
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                 Text(l.label,Modifier.weight(.8f),color=l.ink(MaterialTheme.colorScheme.primary),style=MaterialTheme.typography.labelMedium)
                 Text(price(l.price),Modifier.weight(1f),style=MaterialTheme.typography.labelMedium)
-                Text(if(l.label=="Вход")"—" else displayNet(l.net),color=if(l.net==null)MaterialTheme.colorScheme.onSurfaceVariant else if(l.net.signum()<0)Negative else Positive,style=MaterialTheme.typography.labelMedium)
+                Text(if(l.label=="Вход")l.detail?:"—" else displayNet(l.net),color=if(l.net==null)MaterialTheme.colorScheme.onSurfaceVariant else if(l.net.signum()<0)Negative else Positive,style=MaterialTheme.typography.labelMedium)
             }
         }
     }
