@@ -17,7 +17,7 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 import kotlin.math.abs
 
-internal data class VirtualChartBudget(val account:PaperAccount,val policy:RiskPolicy)
+internal data class VirtualChartBudget(val account:PaperAccount,val policy:RiskPolicy,val dailyNet:Double=0.0,val checkedAt:Long=0L)
 internal data class ChartLevel(val label:String,val price:Double,val net:BigDecimal?=null,val detail:String?=null){
     fun ink(entry:Color)=when{label=="SL"->Negative;label.startsWith("TP")->Positive;else->entry}
 }
