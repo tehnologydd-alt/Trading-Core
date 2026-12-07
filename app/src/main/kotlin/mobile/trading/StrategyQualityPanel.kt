@@ -18,6 +18,57 @@ import core.*
 import kotlinx.coroutines.*
 import kotlin.math.roundToInt
 
+internal data class PreEntryIssue(val asset:String,val id:String,val reason:String,val entryAudit:String)
+internal data class PreEntryStudy(val setup:String,val tf:Long,val version:String,val counts:Map<String,Int>,val sample:Int,val fit:AdaptiveFit,val issues:List<PreEntryIssue>)
+private fun preEntryReason(reason:String)=when(reason){
+    "WAITING"->"Ожидает исполнения"
+    "NO_EXECUTION"->"Нет виртуальной позиции"
+    "OPEN"->"Позиция открыта"
+    "UNVERIFIED"->"Закрытие не подтверждено"
+    "FUNDING"->"Ожидается сверка funding"
+    "NO_RESULT"->"Нет проверенного финансового результата"
+    "NOT_YET"->"Результат ещё недоступен"
+    "NO_MEASUREMENT"->"Нет сохранённого измерения"
+    "LEGACY_MODEL"->"Несовместимая версия оценки"
+    "NO_ENTRY_TIME"->"Нет времени входа"
+    "ARCHIVE_CURRENT"->"Архивный полный снимок: версия захвата неизвестна"
+    "NO_FULL_PREENTRY"->"Нет полного предвходового снимка"
+    "INVALID_TIME"->"Снимок вне допустимого окна или нарушена хронология"
+    "ELIGIBLE"->"Пригодно"
+    else->reason
+}
+@Composable private fun PreEntryReadiness(rows:List<PreEntryStudy>){
+    var expanded by remember{mutableStateOf(false)}
+    Text("Предвходовые снимки · отдельное обучение",style=MaterialTheme.typography.titleSmall)
+    Text("Последний полный снимок до входа, не старше 30 с на момент входа модели. Только подтверждённые рабочие VIRTUAL-результаты. Исходная оценка не заменяется.",style=MaterialTheme.typography.labelSmall)
+    if(rows.isEmpty())Text("Нет рабочих прогнозов",color=Amber,style=MaterialTheme.typography.labelSmall)
+    rows.forEach{r->
+        Text("TF "+r.tf/60_000+"м · "+r.version,style=MaterialTheme.typography.labelSmall)
+        Text("Пригодно: "+(r.counts["ELIGIBLE"]?:0)+" · выборка до 240: "+r.sample,style=MaterialTheme.typography.bodySmall)
+        Text("Обучение: "+r.fit.training+" / 60",style=MaterialTheme.typography.labelSmall)
+        LinearProgressIndicator(progress={(r.fit.training/60f).coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth())
+        Text("Историческая проверка: "+r.fit.validation+" / 40",style=MaterialTheme.typography.labelSmall)
+        LinearProgressIndicator(progress={(r.fit.validation/40f).coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth())
+        Text(adaptiveReason(r.fit.reason),color=if(r.fit.accepted)Positive else Amber,style=MaterialTheme.typography.labelSmall)
+        if(r.fit.accepted){
+            Text("Контрольные веса: "+r.fit.weights.joinToString(" / "){String.format(java.util.Locale.US,"%.1f%%",it*100)},style=MaterialTheme.typography.labelSmall)
+            Text("Корреляция с net R: "+(r.fit.baselineCorrelation?.let{price(it)}?:"—")+" → "+(r.fit.trialCorrelation?.let{price(it)}?:"—"),style=MaterialTheme.typography.labelSmall)
+        }
+        r.counts.filterKeys{it!="ELIGIBLE"}.toList().sortedByDescending{it.second}.forEach{(reason,n)->
+            Text(preEntryReason(reason)+": "+n,style=MaterialTheme.typography.labelSmall)
+        }
+    }
+    OutlinedButton(onClick={expanded=!expanded},modifier=Modifier.fillMaxWidth()){Text(if(expanded)"Скрыть причины исключений" else "Причины исключений по прогнозам")}
+    if(expanded)rows.forEach{r->
+        Text("TF "+r.tf/60_000+"м · "+r.version+" · последние 20",style=MaterialTheme.typography.labelSmall)
+        if(r.issues.isEmpty())Text("Нет исключённых завершённых записей",style=MaterialTheme.typography.labelSmall)
+        r.issues.forEach{i->
+            Text(i.asset+" · "+preEntryReason(i.reason),style=MaterialTheme.typography.bodySmall)
+            Text(i.id+(if(i.entryAudit.isBlank())"" else " · сохранённый статус входа: "+i.entryAudit),style=MaterialTheme.typography.labelSmall)
+        }
+    }
+    Text("Отдельный расчёт весов на экране; не используется для допуска прогнозов или исполнения. Архивные снимки остаются доступны.",style=MaterialTheme.typography.labelSmall)
+}
 internal data class TrainingProgress(val setup:String,val tf:Long,val version:String,val measured:Int,val complete:Int,val verified:Int,val fit:AdaptiveFit)
 internal data class VariantReview(val setup:String,val tf:Long,val version:String,val variant:String,val review:PairReview)
 @Composable private fun TrainingReadiness(rows:List<TrainingProgress>){
@@ -220,6 +271,7 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
     var modelLabel by rememberSaveable{mutableStateOf("Все")}
     val model=when(modelLabel){"v1"->1;"v2"->2;else->null}
     var selected by rememberSaveable{mutableStateOf<String?>(null)}
+    var preEntry by remember{mutableStateOf<Map<String,List<PreEntryStudy>>>(emptyMap())}
     var progress by remember{mutableStateOf<Map<String,List<TrainingProgress>>>(emptyMap())}
     var pairReviews by remember{mutableStateOf<Map<String,List<VariantReview>>>(emptyMap())}
     var rows by remember{mutableStateOf<List<QualityStatsRow>>(emptyList())}
@@ -233,7 +285,7 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
     var error by remember{mutableStateOf<String?>(null)}
     var loading by remember{mutableStateOf(true)}
     LaunchedEffect(ledger,period,selected,model){
-        loading=true;progress=emptyMap();pairReviews=emptyMap();rows=emptyList();details=emptyMap();trials=emptyList();stopRows=emptyList();expectancy=emptyMap();adaptiveRows=emptyMap();forwardRows=emptyMap();executionRows=emptyMap()
+        loading=true;preEntry=emptyMap();progress=emptyMap();pairReviews=emptyMap();rows=emptyList();details=emptyMap();trials=emptyList();stopRows=emptyList();expectancy=emptyMap();adaptiveRows=emptyMap();forwardRows=emptyMap();executionRows=emptyMap()
         while(isActive){
             try{
                 val now=System.currentTimeMillis()
@@ -241,10 +293,10 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
                 val result=withContext(Dispatchers.IO){
                     val all=ledger.qualityStats(since,model=model)
                     val setup=selected?.let{Setup.valueOf(it)}
-                    Triple(all,if(setup==null)emptyMap() else listOf("asset","hour","day").associateWith{ledger.qualityStats(since,it,setup,model)},Triple(ledger.structuralStats(since),ledger.stopStats(since),ledger.expectation(since) to (Triple(ledger.adaptiveOverview(),ledger.adaptiveForward(since),ledger.executionPairStats(since))))) to (ledger.analyticsProgress(now) to ledger.pairReviews(now))
+                    Triple(all,if(setup==null)emptyMap() else listOf("asset","hour","day").associateWith{ledger.qualityStats(since,it,setup,model)},Triple(ledger.structuralStats(since),ledger.stopStats(since),ledger.expectation(since) to (Triple(ledger.adaptiveOverview(),ledger.adaptiveForward(since),ledger.executionPairStats(since))))) to Triple(ledger.analyticsProgress(now),ledger.pairReviews(now),ledger.preEntryStudies(now))
                 }
                 val stats=result.first
-                rows=stats.first;details=stats.second;trials=stats.third.first;stopRows=stats.third.second;expectancy=stats.third.third.first;adaptiveRows=stats.third.third.second.first;forwardRows=stats.third.third.second.second;executionRows=stats.third.third.second.third;progress=result.second.first;pairReviews=result.second.second;error=null
+                rows=stats.first;details=stats.second;trials=stats.third.first;stopRows=stats.third.second;expectancy=stats.third.third.first;adaptiveRows=stats.third.third.second.first;forwardRows=stats.third.third.second.second;executionRows=stats.third.third.second.third;progress=result.second.first;pairReviews=result.second.second;preEntry=result.second.third;error=null
             }catch(e:CancellationException){throw e}catch(_:Exception){error="Не удалось прочитать статистику"}
             finally{loading=false}
             delay(5000)
@@ -293,6 +345,8 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
             QualityBars(row?.parts?:List(6){null},row?.coverage?:List(6){0})
             HorizontalDivider()
             TrainingReadiness(progress[setup.name].orEmpty())
+            HorizontalDivider()
+            PreEntryReadiness(preEntry[setup.name].orEmpty())
             val t=trials.firstOrNull{it.key==setup.name}
             Text("Сравнение целей · по тикам",style=MaterialTheme.typography.titleSmall)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
