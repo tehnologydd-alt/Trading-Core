@@ -4,6 +4,20 @@ fun main(){
     val now=200_000_000L
     val q=ForecastQuality(now,List(5){80.0}+null)
     check(q.score==null&&q.coverage==5)
+    val partial=ForecastQuality(now,listOf(83.0,62.0,null,87.0,73.0,null))
+    check(partial.score==null&&partial.weightCoverage==65&&kotlin.math.abs(partial.preliminaryScore!!-49.9/0.65)<1e-8)
+    check(ForecastQuality(now,listOf(80.0,null,null,null,null,null)).preliminaryScore==null)
+    val samples=(0..14).map{Flow(now-it*2000L,.5,.5)}
+    check(ForecastQuality.liquidity(Side.LONG,samples.first(),samples.filterIndexed{i,_->i!=5},now).score!=null)
+    check(ForecastQuality.liquidity(Side.LONG,null,samples,now).score==null)
+    check(ForecastQuality.liquidity(Side.LONG,samples.first(),samples.take(3),now).score==null)
+    check(ForecastQuality.liquidity(Side.LONG,Flow(now-3000,.5,.5),samples,now).score==null)
+    val broad=(1..40).map{WeightedExperience(Outcome("b"+it,now-it,0.4,OutcomeMode.WORKING),.6)}
+    check(q.withWeightedExperience(broad).score!=null)
+    check(q.withWeightedExperience(broad.take(20)).score==null)
+    check(q.withWeightedExperience(broad+broad).sample==40)
+    check(q.withWeightedExperience(broad.map{it.copy(outcome=it.outcome.copy(time=now+1))}).sample==0)
+    check(q.withWeightedExperience(broad.map{it.copy(outcome=it.outcome.copy(mode=OutcomeMode.SHADOW))}).sample==0)
     val rows=(1..20).map{Outcome("q"+it,now-it,0.4,OutcomeMode.WORKING)}
     check(q.withExperience(rows.take(19)).score==null)
     val full=q.withExperience(rows)

@@ -48,6 +48,39 @@ class LedgerIntegrationTest {
             assertNull(ledger.pendingPair(700_000))
         }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
     }
+    @Test fun compatibleExperienceSurvivesV18MigrationAndExcludesIneligibleRows(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val name="integration-experience-v18.db";val file=context.getDatabasePath(name)
+        SQLiteDatabase.deleteDatabase(file)
+        var ledger=SqlLedger(context,name)
+        try{
+            val key=SignalKey("DOGEUSDT",60_000,Setup.BREAKOUT,Phase.RANGE,Side.LONG)
+            fun add(i:Int,k:SignalKey,closed:Long=1000L,mode:OutcomeMode=OutcomeMode.WORKING){
+                val c=Candidate("old:"+i,k,100,100.0,90.0,listOf(110.0,120.0,130.0))
+                ledger.transaction{insertForecast(StoredForecast(c,mode))}
+                ledger.writableDatabase.execSQL("INSERT INTO virtual_filter_result(id,closed,net_r,mode) VALUES(?,?,?,?)",arrayOf<Any>(c.id,closed,.4,mode.name))
+            }
+            add(0,key)
+            add(1,key.copy(side=Side.SHORT))
+            for(i in 2..41)add(i,key.copy(asset="BTCUSDT"))
+            add(42,key.copy(setup=Setup.REVERSAL))
+            add(43,key.copy(version="other"))
+            add(44,key,3000)
+            add(45,key,1000,OutcomeMode.SHADOW)
+            ledger.writableDatabase.execSQL("DROP TABLE quality_context")
+            ledger.writableDatabase.version=18
+            ledger.close();ledger=SqlLedger(context,name)
+            val rows=ledger.trackingTransaction{qualityExperience(key,2000)}
+            assertEquals(43,rows.size)
+            assertEquals(1.0,rows.first().weight,0.00001)
+            assertEquals(0.8,rows[1].weight,0.00001)
+            assertEquals(0.3,rows.last().weight,0.00001)
+            val q=ForecastQuality(2000,List(5){80.0}+null).withWeightedExperience(rows)
+            assertNotNull(q.score)
+            assertEquals(43,q.sample)
+            assertEquals(19,ledger.writableDatabase.version)
+        }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
+    }
     @Test fun adaptiveSnapshotKeepsBaselineWhenTrainingIsUnavailable(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val name="integration-adaptive-quality.db";val file=context.getDatabasePath(name)
@@ -85,8 +118,14 @@ class LedgerIntegrationTest {
             assertNull(tracker.publish(c,201,quality,alt))
             assertEquals(quality,ledger.quality(c.id))
             assertNull(ledger.adaptiveQuality(c.id))
+            val initial=checkNotNull(ledger.qualityContext(c.id,"INITIAL"))
+            tracker.refreshQuality("BTCUSDT",201){quality.copy(measured=201,parts=listOf(80.0,70.0,65.0,60.0,90.0,null),liquidityDetail="test")}
+            assertEquals(initial,ledger.qualityContext(c.id,"INITIAL"))
+            assertEquals(65.0,checkNotNull(ledger.qualityContext(c.id,"CURRENT")).parts[2]!!,0.00001)
             assertEquals(alt.targets,ledger.structuralTrial(c.id)?.targets)
             tracker.onTrade("BTCUSDT",MarketTrade(1,201,100.0,1.0,false))
+            tracker.refreshQuality("BTCUSDT",202){quality.copy(measured=202)}
+            assertEquals(201L,checkNotNull(ledger.qualityContext(c.id,"CURRENT")).measured)
             tracker.onTrade("BTCUSDT",MarketTrade(2,202,124.0,1.0,false))
             assertEquals("TARGETS",ledger.structuralTrial(c.id)?.status)
             assertEquals(0,ledger.structuralStats(0).single().paired)
@@ -265,7 +304,7 @@ class LedgerIntegrationTest {
             assertFalse(ledger.pendingEvents().any{it.seq==first.seq})
             ledger.snapshotTo(copy)
             SQLiteDatabase.openDatabase(copy.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{db->
-                assertEquals(18,db.version)
+                assertEquals(19,db.version)
                 db.rawQuery("SELECT COUNT(*) FROM virtual_deposit",null).use{c->assertTrue(c.moveToFirst());assertEquals(1,c.getInt(0))}
             }
             ledger.close();ledger=SqlLedger(context,dbName)
@@ -319,6 +358,7 @@ class LedgerIntegrationTest {
                 db.execSQL("DROP TABLE forecast_quality")
                 db.execSQL("DROP TABLE structural_trial")
                 db.execSQL("DROP TABLE stop_trial")
+                db.execSQL("DROP TABLE quality_context")
                 db.execSQL("DROP TABLE adaptive_deployment")
                 db.execSQL("DROP TABLE adaptive_quality")
                 db.execSQL("DROP TABLE execution_pair")

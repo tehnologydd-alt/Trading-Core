@@ -8,17 +8,53 @@ enum class QualityComponent(val column:String,val label:String,val weight:Int){
     ENTRY("entry","Качество входа",15),EXPERIENCE("experience","Накопленный опыт",15)
 }
 /** Heuristic score only. Missing evidence is null, never a neutral or invented score. */
-data class ForecastQuality(val measured:Long,val parts:List<Double?>,val sample:Int=0){
+data class WeightedExperience(val outcome:Outcome,val weight:Double)
+data class LiquidityReading(val score:Double?,val detail:String)
+data class ForecastQuality(val measured:Long,val parts:List<Double?>,val sample:Int=0,val liquidityDetail:String?=null,val experienceDetail:String?=null){
     init{require(measured>0&&parts.size==6&&parts.all{it==null||(it.isFinite()&&it in 0.0..100.0)}&&sample>=0)}
     val score:Double? get()=if(parts.any{it==null})null else parts.indices.sumOf{parts[it]!!*QualityComponent.entries[it].weight}/100
     val coverage get()=parts.count{it!=null}
+    val weightCoverage get()=parts.indices.filter{parts[it]!=null}.sumOf{QualityComponent.entries[it].weight}
+    // Display only: never substitute this for a full training or trading score.
+    val preliminaryScore:Double? get()=if(coverage<3||weightCoverage<50)null else parts.indices.sumOf{(parts[it]?:0.0)*QualityComponent.entries[it].weight}/weightCoverage
+    fun withWeightedExperience(outcomes:List<WeightedExperience>):ForecastQuality{
+        val rows=outcomes.filter{it.outcome.mode==OutcomeMode.WORKING&&it.outcome.time<measured&&it.outcome.netR.isFinite()&&it.weight.isFinite()&&it.weight>0&&it.weight<=1}
+            .sortedWith(compareByDescending<WeightedExperience>{it.weight}.thenByDescending{it.outcome.time}).distinctBy{it.outcome.id}.take(100)
+        val weight=rows.sumOf{it.weight}
+        val value=if(weight<20.0-1e-9)null else (50+50*rows.sumOf{it.weight*it.outcome.netR.coerceIn(-3.0,3.0)}/weight).coerceIn(0.0,100.0)
+        val counts=listOf(1.0,.8,.6,.3).joinToString("/") { w->rows.count{it.weight==w}.toString() }
+        return copy(parts=parts.take(5)+value,sample=rows.size,experienceDetail="Точный / актив+стратегия / стратегия / общий: "+counts+" · взвешенная выборка "+kotlin.math.round(weight*10)/10+" / 20")
+    }
     fun withExperience(outcomes:List<Outcome>):ForecastQuality{
         val rows=outcomes.filter{it.mode==OutcomeMode.WORKING&&it.time<measured}.takeLast(50)
         val v=if(rows.size<20)null else (50+50*rows.map{it.netR.coerceIn(-3.0,3.0)}.average()).coerceIn(0.0,100.0)
         return copy(parts=parts.take(5)+v,sample=rows.size)
     }
     companion object{
-        const val MODEL=1
+        const val MODEL=2
+        fun liquidity(side:Side,flow:Flow?,history:List<Flow>,now:Long):LiquidityReading{
+            val valid=history.filter{now-it.time in 0..300_000L}.distinctBy{it.time}.sortedBy{it.time}
+            // Bucket samples to avoid overrepresenting bursts. Missing buckets stay missing.
+            val buckets=valid.groupBy{it.time/2000L}.values.map{it.last()}.sortedBy{it.time}
+            val counts=listOf(30_000L,60_000L,300_000L).map{window->buckets.count{now-it.time in 0..window}}
+            val info="30с / 1м / 5м: "+counts.joinToString("/")+" измерений"
+            if(flow==null||now-flow.time !in 0..2000L)return LiquidityReading(null,"Нет свежего согласованного потока · "+info)
+            val age=now-flow.time
+            fun covered(window:Long,min:Int,span:Long):List<Flow>?{
+                val rows=buckets.filter{now-it.time in 0..window}
+                if(rows.size<min||rows.last().time-rows.first().time<span||now-rows.last().time>5000L||rows.zipWithNext().any{(a,b)->b.time-a.time>10_000L})return null
+                return rows
+            }
+            val short=covered(30_000,8,18_000)
+            val minute=covered(60_000,18,40_000)
+            val long=covered(300_000,90,210_000)
+            val usable=listOfNotNull(short?.let{it to .5},minute?.let{it to .35},long?.let{it to .15})
+            if(usable.isEmpty())return LiquidityReading(null,"Прогрев или разрыв окна · "+info+" · возраст "+age+" мс")
+            val persistence=usable.sumOf{(rows,w)->w*rows.count{it.confirms(side)}.toDouble()/rows.size}/usable.sumOf{it.second}
+            val sign=if(side==Side.LONG)1 else -1
+            val strength=(sign*flow.imbalance+sign*flow.tradeDelta)/2
+            return LiquidityReading(score(50*strength.coerceIn(0.0,1.0)+50*persistence),"Согласовано · "+info+" · возраст "+age+" мс · окон "+usable.size+"/3")
+        }
         private fun score(v:Double)=v.takeIf{it.isFinite()}?.coerceIn(0.0,100.0)
         fun higherScore(side:Side,setup:Setup,frames:Map<Long,List<Candle>>,now:Long):Double?{
             val sign=if(side==Side.LONG)1 else -1
@@ -44,12 +80,7 @@ data class ForecastQuality(val measured:Long,val parts:List<Double?>,val sample:
                 score(50*body.coerceIn(0.0,1.0)+50*closePosition/(x.high-x.low).coerceAtLeast(x.close*1e-12))
             }else null
             val impulse=if(valid&&range>0)score(50+30*sign*state.velocity/range+20*sign*state.acceleration/range)else null
-            val recent=history.filter{now-it.time in 0..60_000}.distinctBy{it.time}.sortedBy{it.time}
-            val liquidity=if(flow!=null&&now-flow.time in 0..2000&&recent.size>=10&&recent.last().time-recent.first().time>=45_000&&recent.zipWithNext().all{(a,z)->z.time-a.time<=5000}){
-                val strength=(sign*flow.imbalance+sign*flow.tradeDelta)/2
-                val persistence=recent.count{it.confirms(c.key.side)}.toDouble()/recent.size
-                score(50*strength.coerceIn(0.0,1.0)+50*persistence)
-            }else null
+            val liquidity=liquidity(c.key.side,flow,history,now)
             val entry=book?.takeIf{BookExecution.fresh(it,now)}?.let{bk->
                 val bid=bk.bids.firstOrNull()?.price;val ask=bk.asks.firstOrNull()?.price
                 val risk=abs(c.referencePrice-c.invalidation)
@@ -59,7 +90,7 @@ data class ForecastQuality(val measured:Long,val parts:List<Double?>,val sample:
                     score(100*(1-drag/risk))
                 }
             }
-            return ForecastQuality(now,listOf(structure,higherScore(c.key.side,c.key.setup,frames,now),liquidity,impulse,entry,null))
+            return ForecastQuality(now,listOf(structure,higherScore(c.key.side,c.key.setup,frames,now),liquidity.score,impulse,entry,null),liquidityDetail=liquidity.detail)
         }
     }
 }

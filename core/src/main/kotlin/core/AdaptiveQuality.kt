@@ -11,7 +11,7 @@ data class AdaptiveForward(val n:Int,val baseCorrelation:Double?,val adaptiveCor
 
 /** Past-only, bounded exploratory weighting. Never used by order or signal admission. */
 object AdaptiveQuality{
-    const val MODEL=1
+    const val MODEL=2
     val baseline get()=QualityComponent.entries.map{it.weight/100.0}
     fun score(parts:List<Double>,weights:List<Double>):Double{
         require(parts.size==6&&weights.size==6&&parts.all{it.isFinite()}&&weights.all{it.isFinite()&&it>=0})
