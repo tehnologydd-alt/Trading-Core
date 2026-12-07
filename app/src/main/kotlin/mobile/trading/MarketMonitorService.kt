@@ -176,10 +176,11 @@ class MarketMonitorService:Service(){
             val active=runtime.liveActive()
             val health=LiveEntryControl.health.value
             val stale=active&&(health.lastChecked==0L||System.currentTimeMillis()-health.lastChecked !in 0..30_000L)
-            if(stale&&!warned){
-                publishLiveAlert("LIVE: сопровождение требует проверки","Нет свежей сверки торгового цикла. Откройте приложение и проверьте позицию и защиту.")
+            val requiresReview=health.external||(active&&(health.requiresReview||stale))
+            if(requiresReview&&!warned){
+                publishLiveAlert("LIVE: сопровождение требует проверки",health.detail.take(180)+". Проверьте позицию и защиту на бирже.")
                 warned=true
-            }else if(!stale&&warned){notifications.cancel(LIVE_ALERT_ID);warned=false}
+            }else if(!requiresReview&&warned){notifications.cancel(LIVE_ALERT_ID);warned=false}
             try{notifications.notify(FOREGROUND_ID,foregroundNotification())}catch(_:Exception){}
             delay(5000)
         }
