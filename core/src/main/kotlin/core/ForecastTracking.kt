@@ -51,6 +51,8 @@ interface TrackingTransaction : LedgerTransaction {
     fun saveVirtualEntry(id:String,result:VirtualEntryResult){}
     fun virtualEntry(id:String):VirtualEntryResult?=null
     fun saveQuality(id:String,value:ForecastQuality){}
+    fun qualityExperience(key:SignalKey,before:Long):List<WeightedExperience> = gateOutcomes(key).filter{it.time<before}.map{WeightedExperience(it,1.0)}
+    fun saveCurrentQuality(id:String,value:ForecastQuality){}
     fun saveStructural(f:TrackedForecast){}
     fun saveStopTrial(f:TrackedForecast){}
     fun hasExecutionPair(id:String):Boolean=false
@@ -125,7 +127,7 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
             if(tracked(c.id)!=null || forecast(c.id)!=null || (BookExecution.usesBook(c.id)&&forecast(c.id.removePrefix(BookExecution.PREFIX))!=null)) return@trackingTransaction null
             val next=lifecycle.start(coordinator.registerIn(this,c,applyFilter),now)
             saveTracked(next)
-            if(quality!=null)saveQuality(c.id,quality.withExperience(if(simulatePaper)gateOutcomes(c.key).filter{it.mode==OutcomeMode.WORKING&&it.time<now}.takeLast(50) else emptyList()))
+            if(quality!=null)saveQuality(c.id,quality.withWeightedExperience(if(simulatePaper)qualityExperience(c.key,quality.measured) else emptyList()))
             if(simulatePaper&&alternative!=null&&structural.size<48&&alternative.id==c.id&&alternative.key==c.key&&alternative.time==c.time&&alternative.referencePrice==c.referencePrice&&alternative.invalidation==c.invalidation&&alternative.targets!=c.targets){
                 trial=lifecycle.start(next.stored.copy(candidate=alternative),now)
                 saveStructural(checkNotNull(trial))
@@ -138,6 +140,19 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
         }
         if(f!=null){active[c.id]=f;trial?.let{structural[c.id]=it};stopTrial?.let{stopTrials[c.id]=it}}
         return f
+    }
+    /** Observational only. Publication snapshot and routing remain immutable. */
+    @Synchronized fun refreshQuality(asset:String,now:Long,measure:(Candidate)->ForecastQuality){
+        if(!simulatePaper)return
+        val waiting=active.values.filter{it.candidate.key.asset==asset&&it.status==ForecastStatus.WAITING}
+        if(waiting.isEmpty())return
+        ledger.trackingTransaction{
+            waiting.forEach{f->
+                val q=measure(f.candidate)
+                if(q.measured==now&&q.measured>f.publishedAt)
+                    saveCurrentQuality(f.candidate.id,q.withWeightedExperience(qualityExperience(f.candidate.key,q.measured)))
+            }
+        }
     }
     @Synchronized fun onTrade(asset: String,t: MarketTrade,book:BookSnapshot?=null,now:Long=t.time,rules:VirtualSymbolRules?=null) {
         val comparisons=structural.values.filter{it.candidate.key.asset==asset}.map{f->
