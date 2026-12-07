@@ -28,14 +28,20 @@ import kotlinx.coroutines.withContext
         TradeVisualCard("Количество тейк-профитов"){
             CoreSegments(listOf("0","1","2","3"),p.targetCount.toString(),listOf("Авто","1 TP","2 TP","3 TP"),enabled=!busy){draft=p.copy(targetCount=it.toInt())}
         }
+        TradeVisualCard("Размер позиции"){
+            CoreSegments(listOf("RISK","FIXED_MARGIN"),p.sizing.name,listOf("По риску","Фикс. маржа"),enabled=!busy){draft=p.copy(sizing=PositionSizing.valueOf(it))}
+            Text(if(p.sizing==PositionSizing.FIXED_MARGIN)"Заданная маржа на вход. При превышении лимитов вход отклоняется, а не уменьшается." else "Маржа рассчитывается автоматически по риску.",style=MaterialTheme.typography.bodySmall)
+        }
         TradeVisualCard("Параметры позиции"){
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                MetricTile("Макс. маржа",price(p.maxNotional),Modifier.weight(1f))
+                MetricTile(if(p.sizing==PositionSizing.FIXED_MARGIN)"Маржа на вход" else "Макс. маржа",price(p.maxNotional),Modifier.weight(1f))
                 MetricTile("Лимит номинала",price(p.maxNotional*p.leverage),Modifier.weight(1f))
             }
-            Text("Максимальная маржа: ${p.maxNotional.toInt()} USDT")
+            Text((if(p.sizing==PositionSizing.FIXED_MARGIN)"Фиксированная маржа: " else "Максимальная маржа: ")+price(p.maxNotional)+" USDT")
             Text("Предельный номинал до ограничений риска: ${price(p.maxNotional*p.leverage)} USDT",style=MaterialTheme.typography.bodySmall)
-            Slider(p.maxNotional.toFloat(),{draft=p.copy(maxNotional=it.toDouble())},valueRange=10f..1000f,enabled=!busy)
+            Slider(p.maxNotional.toFloat().coerceIn(1f,1000f),{draft=p.copy(maxNotional=kotlin.math.round(it).toDouble().coerceAtLeast(1.0))},valueRange=1f..1000f,enabled=!busy)
+            var amountText by remember(p.maxNotional){mutableStateOf(java.math.BigDecimal.valueOf(p.maxNotional).stripTrailingZeros().toPlainString())}
+            OutlinedTextField(value=amountText,onValueChange={v->amountText=v;v.replace(',','.').toDoubleOrNull()?.takeIf{it.isFinite()&&it in 1.0..1000000.0}?.let{draft=p.copy(maxNotional=it)}},label={Text("Точная сумма, USDT")},singleLine=true,keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Decimal),enabled=!busy,modifier=Modifier.fillMaxWidth())
             Text("Риск на вход: ${String.format(java.util.Locale.US,"%.1f",p.riskPercent)}%")
             Slider(p.riskPercent.toFloat().coerceIn(0.1f,5f),{draft=p.copy(riskPercent=it.toDouble())},valueRange=0.1f..5f,enabled=!busy)
             Text("Лимит закрытого убытка UTC: ${p.dailyLoss.toInt()} USDT")
