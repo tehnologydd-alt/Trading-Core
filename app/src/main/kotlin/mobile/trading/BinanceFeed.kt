@@ -177,11 +177,18 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
                             try{closedCandles(symbol,cutoff)}catch(e:CancellationException){throw e}catch(_:Exception){null}
                         }
                     }
-                    val flow=if(pendingTrade==null&&!candleGap&&b!=null && t!=null && latest!=null && tradeFresh && kotlin.math.abs(book.time-latest.time)<=2000) OrderFlow.calculate(minOf(book.time,latest.time),b.first,b.second,t.first,t.second) else null
+                    val qualityFlowNow=if(pendingTrade==null&&b!=null && t!=null && latest!=null && tradeFresh && kotlin.math.abs(book.time-latest.time)<=2000) OrderFlow.calculate(minOf(book.time,latest.time),b.first,b.second,t.first,t.second) else null
+                    // Candle recovery must not discard independently synchronized depth/trade evidence.
+                    val flow=qualityFlowNow.takeUnless{candleGap}
                     if(!recovered && flow!=null && latest!=null && now-latest.time in 0..2000) { recovered=tracker.recoverPaper(symbol,latest) }
                     if(environment==AccountEnvironment.LIVE){
                         val job=higherJob
-                        if(job!=null&&job.isCompleted){higher=job.await();higherJob=null}
+                        if(job!=null&&job.isCompleted){
+                            val received=job.await()
+                            higher=higher+received.filterValues{it.size>=30}
+                            higherJob=null
+                            if(received.size<3||received.values.any{it.size<30})nextHigher=minOf(nextHigher,now+15_000L)
+                        }
                         if(higherJob==null&&now>=nextHigher){
                             nextHigher=now+60_000L
                             val cutoff=now
@@ -191,14 +198,16 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
                                 }}
                             }
                         }
-                        if(flow!=null&&qualityFlow.lastOrNull()?.time?.let{flow.time>it}!=false)qualityFlow.addLast(flow)
+                        if(qualityFlowNow!=null&&qualityFlow.lastOrNull()?.time?.let{qualityFlowNow.time>it}!=false)qualityFlow.addLast(qualityFlowNow)
                         while(qualityFlow.firstOrNull()?.let{now-it.time>300_000L}==true)qualityFlow.removeFirst()
                     }
                     val analysis=core.analyze(symbol,60_000,bars.values.toList(),flow,now)
                     if(environment==AccountEnvironment.LIVE&&now-lastQualityRefresh>=10_000L){
                         tracker.refreshQuality(symbol,now){c->
-                            val q=ForecastQuality.measure(c,analysis.state,bars.values.toList(),flow,qualityFlow.toList(),higher,snapshot,now)
-                            if(candleGap||analysis.reason=="STALE_OR_GAPPED_CANDLES"||analysis.reason=="INSUFFICIENT_HISTORY")q.copy(parts=q.parts.mapIndexed{i,v->if(i==0||i==3)null else v})else q
+                            // Reuse the signal candle's state, not the most recent candle's impulse.
+                            val anchored=bars.values.filter{it.closeTime<=c.time}
+                            val state=core.analyze(symbol,c.key.timeframeMs,anchored,null,c.time).state
+                            ForecastQuality.measure(c,state,anchored,qualityFlowNow,qualityFlow.toList(),higher,snapshot,now)
                         }
                         lastQualityRefresh=now
                     }
