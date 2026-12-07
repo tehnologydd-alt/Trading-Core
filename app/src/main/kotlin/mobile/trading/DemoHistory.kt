@@ -155,7 +155,13 @@ internal class DemoHistoryClient(context:Context,private val environment:Account
                     if(e.message?.endsWith("Binance -2013")==true||e.message?.endsWith("Binance -2011")==true)null else throw e
                 }
             }
-            val entry=order("e")
+            val entry=if(live==null&&cycle.optBoolean("adopted")){
+                val external=cycle.getString("entryOrderId")
+                check(external.matches(Regex("[0-9]+"))&&external!="0")
+                JSONObject(signed("/fapi/v1/order","symbol="+symbol+"&orderId="+external)).also{
+                    check(it.getString("symbol")==symbol&&it.getString("orderId")==external&&it.getString("side")==cycle.getString("side")&&it.getString("positionSide")=="BOTH"&&!it.getBoolean("reduceOnly")&&it.getString("executedQty").toBigDecimal().compareTo(cycle.getString("filled").toBigDecimal())==0&&it.getString("avgPrice").toBigDecimal().compareTo(cycle.getString("avgPrice").toBigDecimal())==0){"Внешний вход DEMO не совпадает с принятой позицией"}
+                }
+            }else order("e")
             val entryId=entry?.getString("orderId")?:cycle.optString("entryOrderId")
             val executed=entry?.getString("executedQty")?.toBigDecimalOrNull()?:cycle.optString("filled").toBigDecimalOrNull()
             check(entryId.matches(Regex("[0-9]+"))&&entryId!="0"&&executed!=null&&executed.signum()>0){"Вход не подтверждён"}
