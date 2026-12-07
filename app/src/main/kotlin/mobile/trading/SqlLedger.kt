@@ -275,16 +275,25 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         val weighted=QualityComponent.entries.joinToString("+"){"COALESCE(q."+it.column+",0.0)*"+it.weight}
         val partial="CASE WHEN q.score IS NULL AND ("+present+")>=3 AND ("+weight+")>=50 THEN ("+weighted+")/("+weight+") END"
         val modelClause=if(model==null)"q.model IN (1,2)" else "q.model="+model
+        // Full tranches only, using the execution ledger, never forecast tracking hits or stop stage.
+        val known="p.id IS NOT NULL AND p.status='CLOSED' AND p.remaining=0 AND p.hits BETWEEN 0 AND 3"
+        val targetCols=(1..3).joinToString(","){i->
+            val eligible="("+known+") AND (plan.id IS NULL OR plan.q"+i+">0)"
+            "SUM(CASE WHEN "+eligible+" AND p.hits>="+i+" THEN 1 ELSE 0 END),SUM(CASE WHEN "+eligible+" THEN 1 ELSE 0 END)"
+        }
         val args=mutableListOf(since.toString());if(setup!=null)args.add(setup.name)
         val query="SELECT "+key+",COUNT(*),SUM(CASE WHEN f.route='WORKING' THEN 1 ELSE 0 END),COUNT(q.id),AVG(q.score),COUNT(q.score),"+cols+
             ",COUNT(v.id),SUM(CASE WHEN v.net_r>0 THEN 1 ELSE 0 END),AVG(v.net_r),AVG("+partial+"),COUNT("+partial+"),AVG(CASE WHEN q.id IS NOT NULL THEN ("+weight+") END),"+
-            "SUM(CASE WHEN q.model=1 THEN 1 ELSE 0 END),SUM(CASE WHEN q.model=2 THEN 1 ELSE 0 END),COUNT(cur.id) "+
+            "SUM(CASE WHEN q.model=1 THEN 1 ELSE 0 END),SUM(CASE WHEN q.model=2 THEN 1 ELSE 0 END),COUNT(cur.id), "+
+            "SUM(CASE WHEN v.net_r<0 THEN 1 ELSE 0 END),SUM(CASE WHEN v.net_r=0 THEN 1 ELSE 0 END),"+
+            "SUM(CASE WHEN "+known+" THEN 1 ELSE 0 END),"+targetCols+" "+
             "FROM forecast f JOIN tracking t ON f.id=t.id LEFT JOIN forecast_quality q ON q.id=f.id AND "+modelClause+
-            " LEFT JOIN quality_context cur ON cur.id=q.id AND cur.kind='CURRENT' LEFT JOIN virtual_filter_result v ON v.id=f.id AND v.mode='WORKING' AND f.route='WORKING' WHERE t.published>=?"+
+            " LEFT JOIN quality_context cur ON cur.id=q.id AND cur.kind='CURRENT' LEFT JOIN virtual_filter_result v ON v.id=f.id AND v.mode='WORKING' AND f.route='WORKING'"+
+            " LEFT JOIN paper_position p ON p.id=v.id LEFT JOIN virtual_target_plan plan ON plan.id=p.id WHERE t.published>=?"+
             (if(setup!=null)" AND f.setup=?" else "")+" GROUP BY "+key+" ORDER BY "+key
         return readableDatabase.rawQuery(query,args.toTypedArray()).use{c->buildList{while(c.moveToNext()){
             fun number(i:Int)=if(c.isNull(i))null else c.getDouble(i)
-            add(QualityStatsRow(c.getString(0),c.getInt(1),c.getInt(2),c.getInt(3),number(4),c.getInt(5),(0..5).map{number(6+it*2)},(0..5).map{c.getInt(7+it*2)},c.getInt(18),c.getInt(19),number(20),number(21),c.getInt(22),number(23),c.getInt(24),c.getInt(25),c.getInt(26)))
+            add(QualityStatsRow(c.getString(0),c.getInt(1),c.getInt(2),c.getInt(3),number(4),c.getInt(5),(0..5).map{number(6+it*2)},(0..5).map{c.getInt(7+it*2)},c.getInt(18),c.getInt(19),number(20),number(21),c.getInt(22),number(23),c.getInt(24),c.getInt(25),c.getInt(26),c.getInt(27),c.getInt(28),c.getInt(29),(0..2).map{c.getInt(30+it*2)},(0..2).map{c.getInt(31+it*2)}))
         }}}
     }
     private class Tx(private val db: SQLiteDatabase) : TrackingTransaction, FilterPolicyTransaction, VirtualEvidenceTransaction, StatisticsTransaction, WalletTransaction {

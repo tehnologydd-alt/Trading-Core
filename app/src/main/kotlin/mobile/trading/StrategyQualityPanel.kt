@@ -64,7 +64,7 @@ private fun adaptiveReason(reason:AdaptiveReason)=when(reason){
 }
 internal data class StructuralTrialView(val targets:List<Double>,val status:String,val hits:Int,val netR:Double?)
 internal data class StructuralStatsRow(val key:String,val proposed:Int,val paired:Int,val baseline:Double?,val alternative:Double?,val better:Int,val unverified:Int)
-internal data class QualityStatsRow(val key:String,val forecasts:Int,val working:Int,val measured:Int,val score:Double?,val complete:Int,val parts:List<Double?>,val coverage:List<Int>,val results:Int,val wins:Int,val meanR:Double?,val partialScore:Double?=null,val partial:Int=0,val weightCoverage:Double?=null,val v1:Int=0,val v2:Int=0,val refreshed:Int=0)
+internal data class QualityStatsRow(val key:String,val forecasts:Int,val working:Int,val measured:Int,val score:Double?,val complete:Int,val parts:List<Double?>,val coverage:List<Int>,val results:Int,val wins:Int,val meanR:Double?,val partialScore:Double?=null,val partial:Int=0,val weightCoverage:Double?=null,val v1:Int=0,val v2:Int=0,val refreshed:Int=0,val losses:Int=0,val neutral:Int=0,val knownTargets:Int=0,val targetHits:List<Int> = List(3){0},val targetEligible:List<Int> = List(3){0})
 private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
 @Composable private fun QualityGauge(score:Double?,title:String,detail:String,preliminary:Boolean=false){
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
@@ -83,6 +83,35 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
             Text(detail,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+}
+@Composable private fun OutcomeBreakdown(wins:Int,losses:Int,neutral:Int,results:Int,known:Int,hits:List<Int>,eligible:List<Int>){
+    Text("Итоги закрытых сделок · VIRTUAL",style=MaterialTheme.typography.titleSmall)
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+        MetricTile("В плюс",wins.toString(),Modifier.weight(1f))
+        MetricTile("В минус",losses.toString(),Modifier.weight(1f))
+        MetricTile("Безубыток",neutral.toString(),Modifier.weight(1f))
+    }
+    if(results>0){
+        Row(Modifier.fillMaxWidth().height(8.dp).background(CoreBorder,RoundedCornerShape(4.dp))){
+            if(wins>0)Box(Modifier.weight(wins.toFloat()).fillMaxHeight().background(Positive))
+            if(losses>0)Box(Modifier.weight(losses.toFloat()).fillMaxHeight().background(Negative))
+            if(neutral>0)Box(Modifier.weight(neutral.toFloat()).fillMaxHeight().background(Amber))
+        }
+    }
+    Text("Win rate = прибыльные / все подтверждённые закрытия, включая безубыток.",style=MaterialTheme.typography.labelSmall)
+    Text("Исполнение целей TP",style=MaterialTheme.typography.titleSmall)
+    (0..2).forEach{i->
+        val n=eligible[i];val h=hits[i]
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+            Text("TP"+(i+1),color=Positive)
+            Text(if(n>0)h.toString()+" / "+n+" · "+String.format(java.util.Locale.US,"%.1f%%",100.0*h/n) else "—",style=MaterialTheme.typography.bodyMedium)
+        }
+        Box(Modifier.fillMaxWidth().height(6.dp).background(CoreBorder,RoundedCornerShape(4.dp))){
+            if(n>0&&h>0)Box(Modifier.fillMaxWidth((h.toFloat()/n).coerceIn(0f,1f)).fillMaxHeight().background(CoreLightBlue,RoundedCornerShape(4.dp)))
+        }
+    }
+    Text("Полностью исполненные части позиции / сделки, где цель предусмотрена. Не касания цены.",style=MaterialTheme.typography.labelSmall)
+    if(results>known)Text("Без сохранённой детализации исполнения: "+(results-known),style=MaterialTheme.typography.labelSmall,color=Amber)
 }
 @Composable private fun QualityBars(parts:List<Double?>,counts:List<Int>?=null){
     QualityComponent.entries.forEachIndexed{i,c->
@@ -201,6 +230,7 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
         Text("Измерения v1: "+rows.sumOf{it.v1}+" · v2: "+rows.sumOf{it.v2}+" · обновлено до входа: "+rows.sumOf{it.refreshed},style=MaterialTheme.typography.labelSmall)
         if(model==null)Text("Без сохранённого измерения: "+(rows.sumOf{it.forecasts}-rows.sumOf{it.measured}),style=MaterialTheme.typography.labelSmall)
         Text("Период по дате публикации. Результаты только рабочих виртуальных исполнений из журнала фильтра; не касания TP.",style=MaterialTheme.typography.labelSmall)
+        OutcomeBreakdown(rows.sumOf{it.wins},rows.sumOf{it.losses},rows.sumOf{it.neutral},rows.sumOf{it.results},rows.sumOf{it.knownTargets},(0..2).map{i->rows.sumOf{it.targetHits[i]}},(0..2).map{i->rows.sumOf{it.targetEligible[i]}})
     }
     if(loading)LinearProgressIndicator(Modifier.fillMaxWidth())
     error?.let{Text(it,color=Amber)}
@@ -224,6 +254,8 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
                 MetricTile("Средний net R",row?.meanR?.let{price(it)}?:"—",Modifier.weight(1f))
                 MetricTile("Сделок",(row?.results?:0).toString(),Modifier.weight(1f))
             }
+            OutcomeBreakdown(row?.wins?:0,row?.losses?:0,row?.neutral?:0,row?.results?:0,row?.knownTargets?:0,row?.targetHits?:List(3){0},row?.targetEligible?:List(3){0})
+            HorizontalDivider()
             QualityBars(row?.parts?:List(6){null},row?.coverage?:List(6){0})
             val t=trials.firstOrNull{it.key==setup.name}
             Text("Сравнение целей · по тикам",style=MaterialTheme.typography.titleSmall)
