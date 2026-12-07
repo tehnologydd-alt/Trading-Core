@@ -515,7 +515,7 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
                     db.delete("preentry_score","id=?",arrayOf(id))
                     val f=forecast(id)
                     val k=f?.candidate?.key
-                    if(k!=null&&f.route==OutcomeMode.WORKING){
+                    if(k!=null&&f?.route==OutcomeMode.WORKING){
                         val p=readPreEntryProfile(db,k.setup.name,k.timeframeMs,k.version)
                         if(p!=null&&p.created<value.measured&&p.reviewed<=value.measured&&p.stage in setOf(DeploymentStage.PENDING,DeploymentStage.ACTIVE)&&PreEntryDeployment.validWeights(p.weights)){
                             val baseline=checkNotNull(value.score)
