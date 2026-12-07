@@ -52,7 +52,11 @@ class PaperEngine(private val notional: Double = 100.0, private val feeRate: Dou
             if(policy!=null && (a.open>=policy.maxPositions || rt.closedNetSince(time/86_400_000*86_400_000)<=-policy.dailyLoss)) return
             val unitRisk=kotlin.math.abs(entry-c.invalidation)+feeRate*(entry+c.invalidation)
             val leverage=policy?.leverage?:1
-            val quantity=if(policy==null) notional/entry else minOf(policy.maxNotional*leverage/entry, a.balance*policy.riskPercent/100/unitRisk, a.available/(entry*(1.0/leverage+feeRate)))
+            val quantity=if(policy?.sizing==PositionSizing.FIXED_MARGIN){
+                val q=policy.maxNotional*leverage/entry
+                if(q*unitRisk>a.balance*policy.riskPercent/100||q*unitRisk>policy.dailyLoss+minOf(0.0,rt.closedNetSince(time/86_400_000*86_400_000)))return
+                q
+            }else if(policy==null) notional/entry else minOf(policy.maxNotional*leverage/entry, a.balance*policy.riskPercent/100/unitRisk, a.available/(entry*(1.0/leverage+feeRate)))
             if(!quantity.isFinite() || quantity<=0 || a.available+1e-9<quantity*entry*(1.0/leverage+feeRate)) return
             tx.savePaperPosition(PaperPosition(c.id,c.key.asset,c.key.side,time,entry,quantity,feeRate,breakEven=true,leverage=leverage))
             return
