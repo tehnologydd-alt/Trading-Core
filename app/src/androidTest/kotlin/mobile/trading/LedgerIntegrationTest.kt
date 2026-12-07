@@ -600,7 +600,7 @@ class LedgerIntegrationTest {
             assertEquals(virtual.copy(maxPositions=3,breakEven=true),store.read())
             virtual=RiskPolicy(leverage=3)
             assertEquals(12,store.read().leverage)
-            val saved=store.read().copy(leverage=20,maxNotional=30.5,riskPercent=0.5,dailyLoss=12.0,maxPositions=2,breakEven=true,targetCount=2)
+            val saved=store.read().copy(leverage=20,maxNotional=30.5,riskPercent=0.5,dailyLoss=12.0,maxPositions=2,breakEven=true,targetCount=2,sizing=PositionSizing.FIXED_MARGIN)
             store.save(saved)
             assertEquals(saved,DemoRiskStore(context,{virtual},name).read())
             assertEquals(3,virtual.leverage)
