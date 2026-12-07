@@ -72,7 +72,7 @@ class LedgerIntegrationTest {
             closed("one-target",1,3.0,listOf(3.0),"TARGETS")
             closed("all-targets",3,6.0,listOf(1.0,1.0,1.0),"TARGETS")
             val archived=forecast("no-position")
-            ledger.writableDatabase.execSQL("INSERT INTO virtual_filter_result(id,closed,net_r,mode) VALUES(?,?,?,?)",arrayOf<Any>(archived.id,300L,-.1,"WORKING"))
+            ledger.writableDatabase.execSQL("INSERT INTO virtual_filter_result(id,closed,net_r,mode) VALUES(?,?,?,?)",arrayOf<Any>(archived.id,System.currentTimeMillis(),-.1,"WORKING"))
             val pending=forecast("pending-funding")
             ledger.trackingTransaction{
                 val tx=this as PaperTransaction
