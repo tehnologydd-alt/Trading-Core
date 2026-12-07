@@ -16,7 +16,7 @@ object VirtualEntryWindow{
     fun retryable(result:VirtualEntryResult)=result in setOf(
         VirtualEntryResult.NO_FRESH_BOOK,VirtualEntryResult.NO_RULES_OR_BOOK,
         VirtualEntryResult.BOOK_AFTER_TRADE_OR_OLD,VirtualEntryResult.NO_LEVEL,
-        VirtualEntryResult.IOC_PRICE,VirtualEntryResult.EXCHANGE_MINIMUM,VirtualEntryResult.FIXED_LIQUIDITY)
+        VirtualEntryResult.IOC_PRICE,VirtualEntryResult.EXCHANGE_MINIMUM)
     fun active(f:TrackedForecast,now:Long)=f.status==ForecastStatus.ACTIVE&&f.hits==0&&
         f.enteredAt?.let{now-it in 0..DURATION}==true
     /** Interpret stale saved retry state without inventing an execution. */
