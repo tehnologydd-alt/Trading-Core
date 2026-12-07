@@ -99,7 +99,7 @@ private class LiveExchangeApi(private val runtime:TradingRuntime,private val api
             reached=s.plan.targets.take(2).count{if(long)price>=it else price<=it}
             for(i in 0 until minOf(2,s.allocation.size))if(targets[s.child("t"+i)]?.status=="FILLED")reached=maxOf(reached,i+1)
         }
-        return LiveCycleEvidence(time,amount,owned&&amount!=null,entry,entryRaw?.optString("avgPrice")?.toBigDecimalOrNull(),stops,targets,exit,price,quote?.getLong("time"),reached,open.toSet(),true,missingStops,missingTargets)
+        return LiveCycleEvidence(time,amount,owned&&amount!=null,entry,entryRaw?.optString("avgPrice")?.toBigDecimalOrNull(),stops,targets,exit,price,quote?.getLong("time"),reached,open.toSet(),true,missingStops,missingTargets,row?.getString("entryPrice")?.toBigDecimal())
     }
     fun entryQuote(s:LiveCycleState){
         val symbol=s.plan.symbol
@@ -161,6 +161,8 @@ internal class LiveExchangeExecutor(private val runtime:TradingRuntime){
                     val result=driver.step(current,e,false)
                     val next=checkNotNull(db.get(r.account,r.state.plan.signal))
                     TradingAlerts.liveProgress(context,current,next,e)
+                    val review=LiveReconciliationCheck.assess(next.state,e)
+                    LiveEntryControl.report(review.detail,review.status==LiveReconciliationStatus.VERIFIED,review.status==LiveReconciliationStatus.REVIEW)
                     if(next.state.phase==LiveCyclePhase.DONE)return@withContext true
                     if(result!=LiveDriverResult.DISPATCHED&&next.state.phase==current.state.phase)return@withContext true
                     if(next.state.phase==current.state.phase)return@withContext true
