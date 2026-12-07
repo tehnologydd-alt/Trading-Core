@@ -76,5 +76,12 @@ fun main(){
     val bad=good.takeLast(30).map{Triple(it.second,it.first,it.third)}
     check(AdaptiveDeployment.evaluate(good+bad).stage==DeploymentStage.REJECTED)
     check(AdaptiveDeployment.evaluate(List(60){Triple(50.0,50.0,1.0)}).stage==DeploymentStage.REJECTED)
-    println("PASS: quality, structural levels, expectation, chronological weighting and forward deployment")
+    val pairs=(1..60).map{i->PairEvidence("p"+i,100L+i*10,105L+i*10,0.1,0.2)}
+    check(PairEvidenceReview.evaluate(pairs,1000).stage==PairReviewStage.CONSISTENT)
+    check(PairEvidenceReview.evaluate(pairs.take(59),1000).stage==PairReviewStage.COLLECTING)
+    check(PairEvidenceReview.evaluate(pairs+pairs,1000).n==60)
+    check(PairEvidenceReview.evaluate(pairs.map{if(it.opened<410)it.copy(verified=800)else it},1000).stage==PairReviewStage.COLLECTING)
+    check(PairEvidenceReview.evaluate(pairs.map{if(it.opened>=410)it.copy(alternative=0.0)else it},1000).stage==PairReviewStage.NOT_IMPROVED)
+    check(PairEvidenceReview.evaluate(pairs,705).n==59)
+    println("PASS: quality, structural levels, expectation, chronological weighting, forward deployment and pair review")
 }
