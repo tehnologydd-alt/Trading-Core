@@ -165,6 +165,7 @@ class LedgerIntegrationTest {
             add(43,key.copy(version="other"))
             add(44,key,3000)
             add(45,key,1000,OutcomeMode.SHADOW)
+            ledger.writableDatabase.execSQL("DROP TABLE preentry_fit")
             ledger.writableDatabase.execSQL("DROP TABLE quality_context")
             ledger.writableDatabase.version=18
             ledger.close();ledger=SqlLedger(context,name)
@@ -176,7 +177,7 @@ class LedgerIntegrationTest {
             val q=ForecastQuality(2000,List(5){80.0}+null).withWeightedExperience(rows)
             assertNotNull(q.score)
             assertEquals(43,q.sample)
-            assertEquals(19,ledger.writableDatabase.version)
+            assertEquals(20,ledger.writableDatabase.version)
         }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
     }
     @Test fun preEntryLearningUsesOnlyFrozenCompletePreEntryEvidence(){
@@ -231,6 +232,18 @@ class LedgerIntegrationTest {
             assertEquals(1,study.fit.validation)
             assertEquals(0,study.fit.training)
             assertEquals(0,ledger.analyticsProgress(System.currentTimeMillis()+1000)[Setup.BREAKOUT.name]!!.single().verified)
+            val before=ledger.preEntryStudies(System.currentTimeMillis()+1000,evaluate=false)[Setup.BREAKOUT.name]!!.single()
+            assertEquals(0L,before.evaluated)
+            assertEquals(0,before.sample)
+            val now=System.currentTimeMillis()+1000
+            assertEquals(1,ledger.refreshPreEntryFits(now))
+            ledger.close();ledger=SqlLedger(context,name)
+            val saved=ledger.preEntryStudies(now+1,evaluate=false)[Setup.BREAKOUT.name]!!.single()
+            assertEquals(now,saved.evaluated)
+            assertEquals(1,saved.sample)
+            assertEquals(study.fit,saved.fit)
+            assertEquals(ledger.verifiedWorkingSequence(),saved.sourceSeq)
+            assertNull(ledger.quality(good)!!.score)
         }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
     }
     @Test fun adaptiveSnapshotKeepsBaselineWhenTrainingIsUnavailable(){
@@ -500,7 +513,7 @@ class LedgerIntegrationTest {
             assertFalse(ledger.pendingEvents().any{it.seq==first.seq})
             ledger.snapshotTo(copy)
             SQLiteDatabase.openDatabase(copy.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{db->
-                assertEquals(19,db.version)
+                assertEquals(20,db.version)
                 db.rawQuery("SELECT COUNT(*) FROM virtual_deposit",null).use{c->assertTrue(c.moveToFirst());assertEquals(1,c.getInt(0))}
             }
             ledger.close();ledger=SqlLedger(context,dbName)
@@ -548,6 +561,7 @@ class LedgerIntegrationTest {
             SQLiteDatabase.openDatabase(file.absolutePath,null,SQLiteDatabase.OPEN_READWRITE).use{db->
                 val names=db.rawQuery("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'event_%'",null).use{c->buildList{while(c.moveToNext())add(c.getString(0))}}
                 names.forEach{db.execSQL("DROP TRIGGER "+it)}
+                db.execSQL("DROP TABLE preentry_fit")
                 db.execSQL("DROP TABLE monitor_event")
                 db.execSQL("DROP TABLE virtual_entry_audit")
                 db.execSQL("DROP TABLE risk_target_count")
