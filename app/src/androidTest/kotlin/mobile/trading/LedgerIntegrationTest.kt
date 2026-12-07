@@ -509,6 +509,41 @@ class LedgerIntegrationTest {
             assertEquals(6,manager.rows().single().total)
         }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
     }
+    @Test fun adoptedDemoCycleSurvivesRestartAndDisarming(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val name="integration-demo-handoff-"+java.util.UUID.randomUUID().toString()
+        val prefs=context.getSharedPreferences(name,android.content.Context.MODE_PRIVATE)
+        try{
+            val store=DemoAutoStore(context,name)
+            assertFalse(store.handoffEnabled())
+            assertFalse(store.enabled())
+            store.enableHandoff(true)
+            assertTrue(store.handoffEnabled())
+            assertFalse(store.enabled())
+            val cycle=org.json.JSONObject().put("adopted",true).put("phase","NEED_STOP")
+                .put("marketSource","DEMO").put("signal","test:adopted").put("symbol","BTCUSDT")
+                .put("account","a".repeat(64)).put("base","ta-"+"b".repeat(26))
+                .put("entryOrderId","123456").put("entryExchangeTime",100L)
+                .put("qty","0.125").put("filled","0.125").put("avgPrice","100.25")
+            val wrong=org.json.JSONObject(cycle.toString()).put("phase","ENTRY_PENDING")
+            assertTrue(runCatching{store.begin(wrong,200L)}.isFailure)
+            assertTrue(store.states().isEmpty())
+            store.begin(cycle,200L)
+            val reopened=DemoAutoStore(context,name)
+            assertTrue(reopened.active())
+            assertEquals("NEED_STOP",reopened.activeStates().single().getString("phase"))
+            assertEquals("123456",reopened.activeStates().single().getString("entryOrderId"))
+            reopened.enable(false)
+            reopened.enableHandoff(false)
+            val restored=DemoAutoStore(context,name)
+            assertFalse(restored.enabled())
+            assertFalse(restored.handoffEnabled())
+            assertTrue(restored.active())
+            assertEquals(cycle.toString(),restored.activeStates().single().toString())
+            assertTrue(runCatching{restored.begin(cycle,201L)}.isFailure)
+            assertEquals(1,restored.activeStates().size)
+        }finally{prefs.edit().clear().commit()}
+    }
     @Test fun demoRiskMigrationAndIndependence(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val name="integration-demo-risk"
