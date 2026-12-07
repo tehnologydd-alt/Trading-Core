@@ -66,7 +66,7 @@ internal data class StructuralTrialView(val targets:List<Double>,val status:Stri
 internal data class StructuralStatsRow(val key:String,val proposed:Int,val paired:Int,val baseline:Double?,val alternative:Double?,val better:Int,val unverified:Int)
 internal data class QualityStatsRow(val key:String,val forecasts:Int,val working:Int,val measured:Int,val score:Double?,val complete:Int,val parts:List<Double?>,val coverage:List<Int>,val results:Int,val wins:Int,val meanR:Double?)
 private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
-@Composable private fun QualityGauge(score:Double?,title:String,detail:String){
+@Composable private fun QualityGauge(score:Double?,title:String,detail:String,preliminary:Boolean=false){
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
         Box(Modifier.size(120.dp),contentAlignment=Alignment.Center){
             Canvas(Modifier.fillMaxSize().padding(5.dp)){
@@ -79,7 +79,7 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
             }
         }
         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){
-            Text(title,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold,color=if(score==null)Amber else if(score>=75)Positive else CoreLightBlue)
+            Text(title,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold,color=if(score==null||preliminary)Amber else if(score>=75)Positive else CoreLightBlue)
             Text(detail,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -101,6 +101,7 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
 @Composable internal fun ForecastQualityPanel(c:Candidate){
     val context=LocalContext.current.applicationContext
     var q by remember(c.id){mutableStateOf<ForecastQuality?>(null)}
+    var current by remember(c.id){mutableStateOf<ForecastQuality?>(null)}
     var adaptive by remember(c.id){mutableStateOf<AdaptiveView?>(null)}
     var trial by remember(c.id){mutableStateOf<StructuralTrialView?>(null)}
     var sl by remember(c.id){mutableStateOf<Double?>(null)}
@@ -108,24 +109,38 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
     var error by remember(c.id){mutableStateOf(false)}
     var expanded by rememberSaveable(c.id){mutableStateOf(false)}
     LaunchedEffect(c.id){
-        try{
-            val ledger=TradingRuntime.get(context).ledger
-            val pair=withContext(Dispatchers.IO){Triple(ledger.quality(c.id),ledger.structuralTrial(c.id),ledger.stopTrial(c.id) to ledger.adaptiveQuality(c.id))}
-            q=pair.first;trial=pair.second;sl=pair.third.first;adaptive=pair.third.second
+        while(isActive){
+            try{
+                val ledger=TradingRuntime.get(context).ledger
+                val pair=withContext(Dispatchers.IO){
+                    Triple((ledger.qualityContext(c.id,"INITIAL")?:ledger.quality(c.id)) to ledger.qualityContext(c.id,"CURRENT"),ledger.structuralTrial(c.id),ledger.stopTrial(c.id) to ledger.adaptiveQuality(c.id))
+                }
+                q=pair.first.first;current=pair.first.second;trial=pair.second;sl=pair.third.first;adaptive=pair.third.second;error=false
+            }
+            catch(e:CancellationException){throw e}catch(_:Exception){error=true}finally{loaded=true}
+            delay(5000L)
         }
-        catch(e:CancellationException){throw e}catch(_:Exception){error=true}finally{loaded=true}
     }
     TradeVisualCard("Качество прогноза"){
-        val item=q
+        val item=current?:q
         if(item==null){Text(if(error)"Не удалось прочитать оценку" else if(loaded)"Оценка при публикации не сохранялась" else "Загрузка",style=MaterialTheme.typography.labelSmall,color=Amber)}
         else{
-            val effective=adaptive?.deployment?.score?:item.score
-            QualityGauge(effective,if(effective==null)"Неполная оценка" else if(effective>=75)"Высокая оценка" else "Оценка анализа",c.key.asset+" · "+c.key.side.name+"\n"+setupLabel(c.key.setup)+" · "+item.coverage+"/6 компонентов")
+            val full=if(current==null)adaptive?.deployment?.score?:item.score else item.score
+            val effective=full?:item.preliminaryScore
+            QualityGauge(effective,if(effective==null)"Недостаточно данных" else if(full==null)"Предварительная оценка" else if(effective>=75)"Высокая оценка" else "Оценка анализа",c.key.asset+" · "+c.key.side.name+"\n"+setupLabel(c.key.setup)+" · "+item.coverage+"/6 компонентов",full==null)
+            Text("Покрытие по весам: "+item.weightCoverage+"% · "+if(current!=null)"последняя оценка до входа" else "при публикации",style=MaterialTheme.typography.labelSmall,color=if(full==null)Amber else MaterialTheme.colorScheme.onSurfaceVariant)
+            if(current!=null)Text("При публикации: "+fmtScore(q?.score?:q?.preliminaryScore)+" / 100 · покрытие "+(q?.weightCoverage?:0)+"% · последнее измерение "+java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.MEDIUM).format(java.util.Date(item.measured)),style=MaterialTheme.typography.labelSmall)
+            if(error)Text("Не удалось обновить оценку · показано последнее сохранённое измерение",style=MaterialTheme.typography.labelSmall,color=Amber)
             adaptive?.deployment?.let{d->Text(deploymentLabel(d.stage)+" · "+d.samples+" / 60",style=MaterialTheme.typography.labelSmall,color=if(d.stage==DeploymentStage.ACTIVE)Positive else Amber)}
             TextButton(onClick={expanded=!expanded}){Text(if(expanded)"Свернуть компоненты" else "Компоненты качества")}
             adaptive?.let{v->Text("Исходная: "+fmtScore(v.baseline)+" / 100 · адаптивная: "+fmtScore(v.adjusted)+" / 100",style=MaterialTheme.typography.bodyMedium,color=CoreLightBlue)}
-            if(expanded){QualityBars(item.parts);Text("Выборка опыта: "+item.sample+" / минимум 20",style=MaterialTheme.typography.labelSmall);adaptive?.let{AdaptiveWeights(it)}}
-            Text("Эвристика при публикации · не вероятность прибыли",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            if(expanded){
+                QualityBars(item.parts)
+                Text("Ликвидность: "+(item.liquidityDetail?:"Диагностика старой записи отсутствует"),style=MaterialTheme.typography.labelSmall)
+                Text("Выборка опыта: "+item.sample+" · "+(item.experienceDetail?:"Старая запись · точное совпадение"),style=MaterialTheme.typography.labelSmall)
+                adaptive?.let{AdaptiveWeights(it)}
+            }
+            Text("Предварительная оценка не участвует в обучении. Не вероятность прибыли.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     sl?.let{stop->TradeVisualCard("Структурный SL · контроль"){
