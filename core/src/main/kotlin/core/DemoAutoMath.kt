@@ -34,7 +34,7 @@ object DemoAutoMath {
         require(entry.signum()>0&&stop.signum()>0&&qty.signum()>0&&fee.signum()>=0)
         return qty*((entry-stop).abs()+(entry+stop)*fee)
     }
-    fun riskQuantity(entry:BigDecimal,stop:BigDecimal,fee:BigDecimal,balance:BigDecimal,available:BigDecimal,maxMargin:BigDecimal,riskPercent:BigDecimal,dailyRemaining:BigDecimal,leverage:Int,exchangeCap:BigDecimal,rules:DemoSymbolRules):BigDecimal{
+    fun riskQuantity(entry:BigDecimal,stop:BigDecimal,fee:BigDecimal,balance:BigDecimal,available:BigDecimal,maxMargin:BigDecimal,riskPercent:BigDecimal,dailyRemaining:BigDecimal,leverage:Int,exchangeCap:BigDecimal,rules:DemoSymbolRules,sizing:PositionSizing=PositionSizing.RISK):BigDecimal{
         require(leverage in 1..MAX_TRADING_LEVERAGE&&entry.signum()>0&&stop.signum()>0&&entry!=stop&&fee.signum()>=0&&fee<BigDecimal("0.01"))
         require(balance.signum()>0&&available.signum()>0&&maxMargin.signum()>0&&dailyRemaining.signum()>0&&exchangeCap.signum()>0)
         val lev=BigDecimal(leverage)
@@ -42,6 +42,15 @@ object DemoAutoMath {
         val budget=minOf(balance*riskPercent.divide(BigDecimal(100)),dailyRemaining)
         val notional=minOf(BigDecimal("1000"),maxMargin*lev,exchangeCap)
         val availableQty=available.multiply(BigDecimal("0.95")).divide(entry.multiply(BigDecimal.ONE.divide(lev,24,RoundingMode.CEILING)+fee),18,RoundingMode.DOWN)
+        if(sizing==PositionSizing.FIXED_MARGIN){
+            val requested=maxMargin*lev
+            val q=requested.divide(entry,18,RoundingMode.DOWN)
+            require(requested<=BigDecimal("1000")&&requested<=exchangeCap){"Фиксированная маржа: превышен лимит номинала (до 1000 USDT)"}
+            require(q*unitRisk<=budget){"Фиксированная маржа: превышен риск на вход или дневной резерв"}
+            require(q<=availableQty){"Фиксированная маржа: недостаточно свободной маржи с комиссиями"}
+            require(q<=rules.maxQty){"Фиксированная маржа: превышен лимит объёма"}
+            return round(q,rules.step,false)
+        }
         return round(minOf(notional.divide(entry,18,RoundingMode.DOWN),budget.divide(unitRisk,18,RoundingMode.DOWN),availableQty,rules.maxQty),rules.step,false)
     }
     fun round(value:BigDecimal,step:BigDecimal,up:Boolean):BigDecimal{
