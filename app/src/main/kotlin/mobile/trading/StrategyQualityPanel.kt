@@ -18,6 +18,37 @@ import core.*
 import kotlinx.coroutines.*
 import kotlin.math.roundToInt
 
+internal data class TrainingProgress(val setup:String,val tf:Long,val version:String,val measured:Int,val complete:Int,val verified:Int,val fit:AdaptiveFit)
+internal data class VariantReview(val setup:String,val tf:Long,val version:String,val variant:String,val review:PairReview)
+@Composable private fun TrainingReadiness(rows:List<TrainingProgress>){
+    Text("Готовность адаптации · вся история v2",style=MaterialTheme.typography.titleSmall)
+    if(rows.isEmpty())Text("Нет сохранённых измерений v2",color=Amber,style=MaterialTheme.typography.labelSmall)
+    rows.forEach{p->
+        Text("TF "+p.tf/60_000+"м · версия сигнала "+p.version,style=MaterialTheme.typography.labelSmall)
+        Text("Рабочих измерений: "+p.measured+" · полных: "+p.complete+" · закрытых с полным баллом: "+p.verified,style=MaterialTheme.typography.labelSmall)
+        Text("Обучение: "+p.fit.training+" / 60",style=MaterialTheme.typography.labelSmall)
+        LinearProgressIndicator(progress={ (p.fit.training/60f).coerceIn(0f,1f) },modifier=Modifier.fillMaxWidth())
+        Text("Историческая проверка: "+p.fit.validation+" / 40",style=MaterialTheme.typography.labelSmall)
+        LinearProgressIndicator(progress={ (p.fit.validation/40f).coerceIn(0f,1f) },modifier=Modifier.fillMaxWidth())
+        Text(adaptiveReason(p.fit.reason),style=MaterialTheme.typography.labelSmall,color=if(p.fit.accepted)Positive else Amber)
+        Text("Расчёт готовности на текущих данных; действующий профиль отдельно в деталях. Для обучения используются только полные снимки при публикации.",style=MaterialTheme.typography.labelSmall)
+    }
+}
+@Composable private fun VariantReadiness(rows:List<VariantReview>){
+    Text("Проверка вариантов · вся история",style=MaterialTheme.typography.titleSmall)
+    if(rows.isEmpty())Text("Нет сохранённых пар исполнения",color=Amber,style=MaterialTheme.typography.labelSmall)
+    rows.forEach{v->
+        val r=v.review
+        Text(v.variant+" · "+v.tf/60_000+"м · "+v.version,style=MaterialTheme.typography.bodyMedium)
+        Text("Подтверждённых пар: "+r.n+" (до 240) · окна "+r.firstCount+"/30 и "+r.secondCount+"/30",style=MaterialTheme.typography.labelSmall)
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            MetricTile("ΔR окно 1",r.firstDelta?.let{price(it)}?:"—",Modifier.weight(1f))
+            MetricTile("ΔR окно 2",r.secondDelta?.let{price(it)}?:"—",Modifier.weight(1f))
+        }
+        Text(when(r.stage){PairReviewStage.COLLECTING->"Накопление непересекающихся выборок";PairReviewStage.NOT_IMPROVED->"Улучшение не подтверждено в обоих окнах";PairReviewStage.CONSISTENT->"Положительная средняя разница в обоих окнах"},color=if(r.stage==PairReviewStage.CONSISTENT)Positive else Amber,style=MaterialTheme.typography.labelSmall)
+    }
+    Text("Описательная проверка, не доказательство будущей прибыли; рабочие TP и SL не заменяются.",style=MaterialTheme.typography.labelSmall)
+}
 internal data class DeploymentView(val stage:DeploymentStage,val score:Double,val trial:Double,val samples:Int,val weights:List<Double>)
 private fun deploymentLabel(stage:DeploymentStage)=when(stage){
     DeploymentStage.BASELINE->"Исходная оценка"
@@ -189,6 +220,8 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
     var modelLabel by rememberSaveable{mutableStateOf("Все")}
     val model=when(modelLabel){"v1"->1;"v2"->2;else->null}
     var selected by rememberSaveable{mutableStateOf<String?>(null)}
+    var progress by remember{mutableStateOf<Map<String,List<TrainingProgress>>>(emptyMap())}
+    var pairReviews by remember{mutableStateOf<Map<String,List<VariantReview>>>(emptyMap())}
     var rows by remember{mutableStateOf<List<QualityStatsRow>>(emptyList())}
     var details by remember{mutableStateOf<Map<String,List<QualityStatsRow>>>(emptyMap())}
     var trials by remember{mutableStateOf<List<StructuralStatsRow>>(emptyList())}
@@ -200,7 +233,7 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
     var error by remember{mutableStateOf<String?>(null)}
     var loading by remember{mutableStateOf(true)}
     LaunchedEffect(ledger,period,selected,model){
-        loading=true;rows=emptyList();details=emptyMap();trials=emptyList();stopRows=emptyList();expectancy=emptyMap();adaptiveRows=emptyMap();forwardRows=emptyMap();executionRows=emptyMap()
+        loading=true;progress=emptyMap();pairReviews=emptyMap();rows=emptyList();details=emptyMap();trials=emptyList();stopRows=emptyList();expectancy=emptyMap();adaptiveRows=emptyMap();forwardRows=emptyMap();executionRows=emptyMap()
         while(isActive){
             try{
                 val now=System.currentTimeMillis()
@@ -208,9 +241,10 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
                 val result=withContext(Dispatchers.IO){
                     val all=ledger.qualityStats(since,model=model)
                     val setup=selected?.let{Setup.valueOf(it)}
-                    Triple(all,if(setup==null)emptyMap() else listOf("asset","hour","day").associateWith{ledger.qualityStats(since,it,setup,model)},Triple(ledger.structuralStats(since),ledger.stopStats(since),ledger.expectation(since) to (Triple(ledger.adaptiveOverview(),ledger.adaptiveForward(since),ledger.executionPairStats(since)))))
+                    Triple(all,if(setup==null)emptyMap() else listOf("asset","hour","day").associateWith{ledger.qualityStats(since,it,setup,model)},Triple(ledger.structuralStats(since),ledger.stopStats(since),ledger.expectation(since) to (Triple(ledger.adaptiveOverview(),ledger.adaptiveForward(since),ledger.executionPairStats(since))))) to (ledger.analyticsProgress(now) to ledger.pairReviews(now))
                 }
-                rows=result.first;details=result.second;trials=result.third.first;stopRows=result.third.second;expectancy=result.third.third.first;adaptiveRows=result.third.third.second.first;forwardRows=result.third.third.second.second;executionRows=result.third.third.second.third;error=null
+                val stats=result.first
+                rows=stats.first;details=stats.second;trials=stats.third.first;stopRows=stats.third.second;expectancy=stats.third.third.first;adaptiveRows=stats.third.third.second.first;forwardRows=stats.third.third.second.second;executionRows=stats.third.third.second.third;progress=result.second.first;pairReviews=result.second.second;error=null
             }catch(e:CancellationException){throw e}catch(_:Exception){error="Не удалось прочитать статистику"}
             finally{loading=false}
             delay(5000)
@@ -257,6 +291,8 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
             OutcomeBreakdown(row?.wins?:0,row?.losses?:0,row?.neutral?:0,row?.results?:0,row?.knownTargets?:0,row?.targetHits?:List(3){0},row?.targetEligible?:List(3){0})
             HorizontalDivider()
             QualityBars(row?.parts?:List(6){null},row?.coverage?:List(6){0})
+            HorizontalDivider()
+            TrainingReadiness(progress[setup.name].orEmpty())
             val t=trials.firstOrNull{it.key==setup.name}
             Text("Сравнение целей · по тикам",style=MaterialTheme.typography.titleSmall)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
@@ -286,6 +322,7 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
                 Text("Лучше: "+p.better+" · funding ожидается: "+p.pending+" · неполных: "+p.unverified,style=MaterialTheme.typography.labelSmall)
             }
             Text("Один снимок, одинаковый бюджет риска; R относительно этого бюджета. Комиссии и funding. Не баланс счёта.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            VariantReadiness(pairReviews[setup.name].orEmpty())
             val e=expectancy[setup.name]
             HorizontalDivider()
             Text("Математическое ожидание · VIRTUAL",style=MaterialTheme.typography.titleSmall)
