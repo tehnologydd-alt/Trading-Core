@@ -48,6 +48,39 @@ class LedgerIntegrationTest {
             assertNull(ledger.pendingPair(700_000))
         }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
     }
+    @Test fun compatibleExperienceSurvivesV18MigrationAndExcludesIneligibleRows(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val name="integration-experience-v18.db";val file=context.getDatabasePath(name)
+        SQLiteDatabase.deleteDatabase(file)
+        var ledger=SqlLedger(context,name)
+        try{
+            val key=SignalKey("DOGEUSDT",60_000,Setup.BREAKOUT,Phase.RANGE,Side.LONG)
+            fun add(i:Int,k:SignalKey,closed:Long=1000L,mode:OutcomeMode=OutcomeMode.WORKING){
+                val c=Candidate("old:"+i,k,100,100.0,90.0,listOf(110.0,120.0,130.0))
+                ledger.transaction{insertForecast(StoredForecast(c,mode))}
+                ledger.writableDatabase.execSQL("INSERT INTO virtual_filter_result(id,closed,net_r,mode) VALUES(?,?,?,?)",arrayOf<Any>(c.id,closed,.4,mode.name))
+            }
+            add(0,key)
+            add(1,key.copy(side=Side.SHORT))
+            for(i in 2..41)add(i,key.copy(asset="BTCUSDT"))
+            add(42,key.copy(setup=Setup.REVERSAL))
+            add(43,key.copy(version="other"))
+            add(44,key,3000)
+            add(45,key,1000,OutcomeMode.SHADOW)
+            ledger.writableDatabase.execSQL("DROP TABLE quality_context")
+            ledger.writableDatabase.version=18
+            ledger.close();ledger=SqlLedger(context,name)
+            val rows=ledger.trackingTransaction{qualityExperience(key,2000)}
+            assertEquals(43,rows.size)
+            assertEquals(1.0,rows.first().weight,0.00001)
+            assertEquals(0.8,rows[1].weight,0.00001)
+            assertEquals(0.3,rows.last().weight,0.00001)
+            val q=ForecastQuality(2000,List(5){80.0}+null).withWeightedExperience(rows)
+            assertNotNull(q.score)
+            assertEquals(43,q.sample)
+            assertEquals(19,ledger.writableDatabase.version)
+        }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
+    }
     @Test fun adaptiveSnapshotKeepsBaselineWhenTrainingIsUnavailable(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val name="integration-adaptive-quality.db";val file=context.getDatabasePath(name)
