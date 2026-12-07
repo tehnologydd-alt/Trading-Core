@@ -96,3 +96,22 @@ object PairEvidenceReview{
         return PairReview(rows.size,first.size,second.size,a,b,stage)
     }
 }
+
+
+/** Frozen candidate, assessed solely on subsequent observations. */
+object PreEntryDeployment {
+    const val WINDOW=30
+    fun validWeights(w:List<Double>)=w.size==6&&w.all{it.isFinite()&&it>0}&&kotlin.math.abs(w.sum()-1.0)<1e-8
+    fun evaluate(input:List<AdaptiveSample>,created:Long,now:Long,weights:List<Double>,prior:DeploymentStage):DeploymentDecision{
+        require(validWeights(weights)&&created>0&&now>=created)
+        val rows=input.filter{it.valid&&it.measured>created&&it.closed<now}.sortedBy{it.measured}.takeLast(240)
+        if(prior==DeploymentStage.REJECTED)return DeploymentDecision(prior,rows.size)
+        val second=rows.takeLast(WINDOW)
+        val split=second.firstOrNull()?.measured?:now
+        val first=rows.dropLast(second.size).filter{it.closed<split}.takeLast(WINDOW)
+        val n=first.size+second.size
+        if(first.size<WINDOW||second.size<WINDOW)return DeploymentDecision(if(prior==DeploymentStage.ACTIVE)prior else DeploymentStage.PENDING,n)
+        val scored=(first+second).map{Triple(AdaptiveQuality.score(it.parts,AdaptiveQuality.baseline),AdaptiveQuality.score(it.parts,weights),it.netR)}
+        return AdaptiveDeployment.evaluate(scored)
+    }
+}

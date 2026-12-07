@@ -20,7 +20,9 @@ import kotlin.math.roundToInt
 
 internal data class PreEntryIssue(val asset:String,val id:String,val reason:String,val entryAudit:String)
 internal data class PreEntryCheckpoint(val evaluated:Long,val sample:Int,val sourceSeq:Long,val fit:AdaptiveFit)
-internal data class PreEntryStudy(val setup:String,val tf:Long,val version:String,val counts:Map<String,Int>,val sample:Int,val fit:AdaptiveFit,val issues:List<PreEntryIssue>,val evaluated:Long=0L,val sourceSeq:Long=0L)
+internal data class PreEntryProfile(val created:Long,val reviewed:Long,val weights:List<Double>,val stage:DeploymentStage,val samples:Int)
+internal data class PreEntryScore(val measured:Long,val profileCreated:Long,val stage:DeploymentStage,val baseline:Double,val trial:Double,val effective:Double)
+internal data class PreEntryStudy(val setup:String,val tf:Long,val version:String,val counts:Map<String,Int>,val sample:Int,val fit:AdaptiveFit,val issues:List<PreEntryIssue>,val evaluated:Long=0L,val sourceSeq:Long=0L,val profile:PreEntryProfile?=null,val forward:DeploymentDecision?=null,val renewal:Int=0)
 private fun preEntryReason(reason:String)=when(reason){
     "WAITING"->"Ожидает исполнения"
     "NO_EXECUTION"->"Нет виртуальной позиции"
@@ -56,6 +58,14 @@ private fun preEntryReason(reason:String)=when(reason){
             Text("Контрольные веса: "+r.fit.weights.joinToString(" / "){String.format(java.util.Locale.US,"%.1f%%",it*100)},style=MaterialTheme.typography.labelSmall)
             Text("Корреляция с net R: "+(r.fit.baselineCorrelation?.let{price(it)}?:"—")+" → "+(r.fit.trialCorrelation?.let{price(it)}?:"—"),style=MaterialTheme.typography.labelSmall)
         }
+        val p=r.profile
+        Text("Последующая проверка: "+(p?.samples?:0)+" / 60",style=MaterialTheme.typography.labelSmall)
+        LinearProgressIndicator(progress={((p?.samples?:0)/60f).coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth())
+        Text(p?.let{deploymentLabel(it.stage)}?:"Исходные веса · профиль ещё не принят",color=if(p?.stage==DeploymentStage.ACTIVE)Positive else Amber,style=MaterialTheme.typography.bodySmall)
+        if(p!=null){
+            Text("Зафиксированные веса: "+p.weights.joinToString(" / "){String.format(java.util.Locale.US,"%.1f%%",it*100)},style=MaterialTheme.typography.labelSmall)
+            Text("Профиль от "+java.text.DateFormat.getDateTimeInstance().format(java.util.Date(p.created)),style=MaterialTheme.typography.labelSmall)
+        }
         r.counts.filterKeys{it!="ELIGIBLE"}.toList().sortedByDescending{it.second}.forEach{(reason,n)->
             Text(preEntryReason(reason)+": "+n,style=MaterialTheme.typography.labelSmall)
         }
@@ -69,7 +79,7 @@ private fun preEntryReason(reason:String)=when(reason){
             Text(i.id+(if(i.entryAudit.isBlank())"" else " · сохранённый статус входа: "+i.entryAudit),style=MaterialTheme.typography.labelSmall)
         }
     }
-    Text("Фоновый контрольный расчёт весов выполняется при работающем наблюдении; экран показывает сохранённый результат. Не используется для допуска или исполнения. Архивные снимки остаются доступны.",style=MaterialTheme.typography.labelSmall)
+    Text("Профиль включается для предвходовой оценки после двух последовательных проверок по 30 сделок; при ухудшении возвращаются исходные веса. Допуск и исполнение не изменяются.",style=MaterialTheme.typography.labelSmall)
 }
 internal data class TrainingProgress(val setup:String,val tf:Long,val version:String,val measured:Int,val complete:Int,val verified:Int,val fit:AdaptiveFit)
 internal data class VariantReview(val setup:String,val tf:Long,val version:String,val variant:String,val review:PairReview)
@@ -216,6 +226,7 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
     var q by remember(c.id){mutableStateOf<ForecastQuality?>(null)}
     var current by remember(c.id){mutableStateOf<ForecastQuality?>(null)}
     var adaptive by remember(c.id){mutableStateOf<AdaptiveView?>(null)}
+    var preScore by remember(c.id){mutableStateOf<PreEntryScore?>(null)}
     var trial by remember(c.id){mutableStateOf<StructuralTrialView?>(null)}
     var sl by remember(c.id){mutableStateOf<Double?>(null)}
     var loaded by remember(c.id){mutableStateOf(false)}
@@ -226,9 +237,9 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
             try{
                 val ledger=TradingRuntime.get(context).ledger
                 val pair=withContext(Dispatchers.IO){
-                    Triple((ledger.qualityContext(c.id,"INITIAL")?:ledger.quality(c.id)) to ledger.qualityContext(c.id,"CURRENT"),ledger.structuralTrial(c.id),ledger.stopTrial(c.id) to ledger.adaptiveQuality(c.id))
+                    Triple((ledger.qualityContext(c.id,"INITIAL")?:ledger.quality(c.id)) to ledger.qualityContext(c.id,"CURRENT"),ledger.structuralTrial(c.id),ledger.stopTrial(c.id) to ledger.adaptiveQuality(c.id)) to ledger.preEntryScore(c.id)
                 }
-                q=pair.first.first;current=pair.first.second;trial=pair.second;sl=pair.third.first;adaptive=pair.third.second;error=false
+                q=pair.first.first.first;current=pair.first.first.second;trial=pair.first.second;sl=pair.first.third.first;adaptive=pair.first.third.second;preScore=pair.second;error=false
             }
             catch(e:CancellationException){throw e}catch(_:Exception){error=true}finally{loaded=true}
             delay(5000L)
@@ -238,11 +249,13 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
         val item=current?:q
         if(item==null){Text(if(error)"Не удалось прочитать оценку" else if(loaded)"Оценка при публикации не сохранялась" else "Загрузка",style=MaterialTheme.typography.labelSmall,color=Amber)}
         else{
-            val full=if(current==null)adaptive?.deployment?.score?:item.score else item.score
+            val recorded=preScore?.takeIf{current!=null&&it.measured==item.measured&&item.score!=null}
+            val full=if(current==null)adaptive?.deployment?.score?:item.score else recorded?.effective?:item.score
             val effective=full?:item.preliminaryScore
             QualityGauge(effective,if(effective==null)"Недостаточно данных" else if(full==null)"Предварительная оценка" else if(effective>=75)"Высокая оценка" else "Оценка анализа",c.key.asset+" · "+c.key.side.name+"\n"+setupLabel(c.key.setup)+" · "+item.coverage+"/6 компонентов",full==null)
-            Text("Покрытие по весам: "+item.weightCoverage+"% · "+if(current!=null)"последняя базовая оценка до входа" else "при публикации",style=MaterialTheme.typography.labelSmall,color=if(full==null)Amber else MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Покрытие по весам: "+item.weightCoverage+"% · "+if(current!=null)if(recorded?.stage==DeploymentStage.ACTIVE)"адаптивная оценка на момент снимка" else "последняя базовая оценка до входа" else "при публикации",style=MaterialTheme.typography.labelSmall,color=if(full==null)Amber else MaterialTheme.colorScheme.onSurfaceVariant)
             if(current!=null)Text("При публикации: "+fmtScore(q?.score?:q?.preliminaryScore)+" / 100 · покрытие "+(q?.weightCoverage?:0)+"% · последнее измерение "+java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.MEDIUM).format(java.util.Date(item.measured)),style=MaterialTheme.typography.labelSmall)
+            recorded?.let{Text("Предвходовой профиль: "+deploymentLabel(it.stage)+" · исходная "+fmtScore(it.baseline)+" · контрольная "+fmtScore(it.trial),style=MaterialTheme.typography.labelSmall)}
             if(error)Text("Не удалось обновить оценку · показано последнее сохранённое измерение",style=MaterialTheme.typography.labelSmall,color=Amber)
             adaptive?.deployment?.let{d->Text(deploymentLabel(d.stage)+" · "+d.samples+" / 60",style=MaterialTheme.typography.labelSmall,color=if(d.stage==DeploymentStage.ACTIVE)Positive else Amber)}
             TextButton(onClick={expanded=!expanded}){Text(if(expanded)"Свернуть компоненты" else "Компоненты качества")}

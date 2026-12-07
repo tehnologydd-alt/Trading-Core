@@ -83,5 +83,13 @@ fun main(){
     check(PairEvidenceReview.evaluate(pairs.map{if(it.opened<410)it.copy(verified=800)else it},1000).stage==PairReviewStage.COLLECTING)
     check(PairEvidenceReview.evaluate(pairs.map{if(it.opened>=410)it.copy(alternative=0.0)else it},1000).stage==PairReviewStage.NOT_IMPROVED)
     check(PairEvidenceReview.evaluate(pairs,705).n==59)
+    val prospective=strong.take(60).map{it.copy(measured=it.measured+4000,closed=it.closed+4000)}
+    val weights=listOf(.8,.04,.04,.04,.04,.04)
+    fun decision(rows:List<AdaptiveSample>,prior:DeploymentStage=DeploymentStage.PENDING)=PreEntryDeployment.evaluate(rows,4000,10000,weights,prior)
+    check(decision(strong+prospective.take(59)).stage==DeploymentStage.PENDING)
+    check(decision(prospective).stage==DeploymentStage.ACTIVE)
+    check(decision(prospective.map{if(it.measured<5300)it.copy(closed=9000)else it}).stage==DeploymentStage.PENDING)
+    check(decision(prospective.map{it.copy(netR=-it.netR)},DeploymentStage.ACTIVE).stage==DeploymentStage.REJECTED)
+    check(decision(prospective,DeploymentStage.REJECTED).stage==DeploymentStage.REJECTED)
     println("PASS: quality, structural levels, expectation, chronological weighting, forward deployment and pair review")
 }

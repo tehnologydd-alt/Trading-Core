@@ -7,7 +7,12 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import core.*
 
-class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpenHelper(context.applicationContext, databaseName, null, 20), TrackingLedger {
+private fun readPreEntryProfile(db:SQLiteDatabase,setup:String,tf:Long,version:String):PreEntryProfile?=
+    db.rawQuery("SELECT created,reviewed,weights,stage,samples FROM preentry_profile WHERE setup=? AND tf=? AND version=? ORDER BY created DESC LIMIT 1",arrayOf(setup,tf.toString(),version)).use{c->
+        if(!c.moveToFirst())null else PreEntryProfile(c.getLong(0),c.getLong(1),c.getString(2).split(",").map{it.toDouble()},DeploymentStage.valueOf(c.getString(3)),c.getInt(4))
+    }
+
+class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpenHelper(context.applicationContext, databaseName, null, 21), TrackingLedger {
     override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE forecast (id TEXT PRIMARY KEY NOT NULL, asset TEXT NOT NULL, tf INTEGER NOT NULL, setup TEXT NOT NULL, phase TEXT NOT NULL, side TEXT NOT NULL, version TEXT NOT NULL, created INTEGER NOT NULL, entry REAL NOT NULL, stop REAL NOT NULL, tp1 REAL NOT NULL, tp2 REAL NOT NULL, tp3 REAL NOT NULL, route TEXT NOT NULL)")
@@ -32,6 +37,11 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         createAdaptiveDeployment(db)
         createQualityContext(db)
         createPreEntryFits(db)
+        createPreEntryDeployment(db)
+    }
+    private fun createPreEntryDeployment(db:SQLiteDatabase){
+        db.execSQL("CREATE TABLE preentry_profile (setup TEXT NOT NULL, tf INTEGER NOT NULL, version TEXT NOT NULL, created INTEGER NOT NULL, reviewed INTEGER NOT NULL, weights TEXT NOT NULL, stage TEXT NOT NULL, samples INTEGER NOT NULL, PRIMARY KEY(setup,tf,version,created))")
+        db.execSQL("CREATE TABLE preentry_score (id TEXT PRIMARY KEY NOT NULL REFERENCES forecast_quality(id), measured INTEGER NOT NULL, profile_created INTEGER NOT NULL, stage TEXT NOT NULL, baseline REAL NOT NULL, trial REAL NOT NULL, effective REAL NOT NULL)")
     }
     private fun createPreEntryFits(db:SQLiteDatabase){
         db.execSQL("CREATE TABLE preentry_fit (setup TEXT NOT NULL, tf INTEGER NOT NULL, version TEXT NOT NULL, evaluated INTEGER NOT NULL, sample INTEGER NOT NULL, source_seq INTEGER NOT NULL, weights TEXT NOT NULL, training INTEGER NOT NULL, validation INTEGER NOT NULL, baseline_corr REAL, trial_corr REAL, accepted INTEGER NOT NULL, reason TEXT NOT NULL, PRIMARY KEY(setup,tf,version))")
@@ -109,7 +119,7 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         db.execSQL("CREATE INDEX paper_account ON paper_position(account_id,status)")
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        require(oldVersion in 1..19 && newVersion == 20)
+        require(oldVersion in 1..20 && newVersion == 21)
         if(oldVersion == 1) createTracking(db)
         if(oldVersion < 3) createFilter(db)
         if(oldVersion < 4) createPaper(db)
@@ -128,7 +138,8 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         if(oldVersion<17)createExecutionPairs(db)
         if(oldVersion<18)createAdaptiveDeployment(db)
         if(oldVersion<19)createQualityContext(db)
-        createPreEntryFits(db)
+        if(oldVersion<20)createPreEntryFits(db)
+        createPreEntryDeployment(db)
     }
     private fun createEvents(db:SQLiteDatabase) {
         db.execSQL("CREATE TABLE monitor_event (seq INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT NOT NULL UNIQUE, forecast_id TEXT NOT NULL REFERENCES forecast(id), asset TEXT NOT NULL, kind TEXT NOT NULL, happened INTEGER NOT NULL, message TEXT NOT NULL, handled INTEGER NOT NULL DEFAULT 0)")
@@ -160,7 +171,7 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         source.copyTo(destination,overwrite=true)
         SQLiteDatabase.openDatabase(destination.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use { copy ->
             copy.rawQuery("PRAGMA quick_check",null).use { c -> check(c.moveToFirst() && c.getString(0)=="ok"){"Проверка копии SQLite не пройдена"} }
-            check(copy.version==20)
+            check(copy.version==21)
         }
     }
     // Restore rows, not a live database file. SQLite rolls back the whole operation on error.
@@ -168,20 +179,20 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         require(assets.size in 1..3 && assets.all{it.matches(Regex("[A-Z0-9]{1,20}USDT"))})
         val db=writableDatabase
         val restoredVersion=SQLiteDatabase.openDatabase(file.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{copy->
-            check(copy.version in 7..20){"Несовместимая версия базы"}
+            check(copy.version in 7..21){"Несовместимая версия базы"}
             copy.rawQuery("PRAGMA integrity_check",null).use{c->check(c.moveToFirst()&&c.getString(0)=="ok"&&!c.moveToNext()){"База повреждена"}}
             copy.rawQuery("PRAGMA foreign_key_check",null).use{c->check(!c.moveToFirst()){"Нарушены связи базы"}}
             copy.rawQuery("SELECT f.asset FROM tracking t JOIN forecast f ON f.id=t.id WHERE t.status IN ('WAITING','ACTIVE') UNION SELECT asset FROM paper_position WHERE status!='CLOSED'",null).use{c->while(c.moveToNext())check(c.getString(0) in assets){"В архиве нет активного инструмента в избранном"}}
             copy.version
         }
-        val tables=listOf("forecast","outcome","tracking","filter_policy","filter_control","virtual_account","virtual_deposit","paper_config","risk_policy","paper_position","monitor_event","virtual_filter_result","shadow_position","virtual_funding_state","virtual_fill","virtual_funding_charge","virtual_target_plan","virtual_entry_audit","risk_target_count","forecast_quality","structural_trial","stop_trial","adaptive_quality","execution_pair","adaptive_deployment","quality_context","preentry_fit")
+        val tables=listOf("forecast","outcome","tracking","filter_policy","filter_control","virtual_account","virtual_deposit","paper_config","risk_policy","paper_position","monitor_event","virtual_filter_result","shadow_position","virtual_funding_state","virtual_fill","virtual_funding_charge","virtual_target_plan","virtual_entry_audit","risk_target_count","forecast_quality","structural_trial","stop_trial","adaptive_quality","execution_pair","adaptive_deployment","quality_context","preentry_fit","preentry_profile","preentry_score")
         db.execSQL("ATTACH DATABASE ? AS restored",arrayOf(file.absolutePath))
         try{
             db.beginTransaction()
             try{
                 fun schema(prefix:String)=db.rawQuery("SELECT type,name,sql FROM $prefix.sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY type,name",null).use{c->buildList{while(c.moveToNext())add(Triple(c.getString(0),c.getString(1),c.getString(2).trim()))}}
                 val expected=schema("main")
-                val newNames=(if(restoredVersion<8)setOf("virtual_filter_result","shadow_position","shadow_active")else emptySet())+(if(restoredVersion<9)setOf("virtual_funding_state","funding_pending","virtual_fill","virtual_fill_id","virtual_funding_charge")else emptySet())+(if(restoredVersion<10)setOf("virtual_target_plan")else emptySet())+(if(restoredVersion<11)setOf("virtual_entry_audit")else emptySet())+(if(restoredVersion<12)setOf("risk_target_count")else emptySet())+(if(restoredVersion<13)setOf("forecast_quality")else emptySet())+(if(restoredVersion<14)setOf("structural_trial")else emptySet())+(if(restoredVersion<15)setOf("stop_trial")else emptySet())+(if(restoredVersion<16)setOf("adaptive_quality")else emptySet())+(if(restoredVersion<17)setOf("execution_pair")else emptySet())+(if(restoredVersion<18)setOf("adaptive_deployment","deployment_profile")else emptySet())+(if(restoredVersion<19)setOf("quality_context")else emptySet())+(if(restoredVersion<20)setOf("preentry_fit")else emptySet())
+                val newNames=(if(restoredVersion<8)setOf("virtual_filter_result","shadow_position","shadow_active")else emptySet())+(if(restoredVersion<9)setOf("virtual_funding_state","funding_pending","virtual_fill","virtual_fill_id","virtual_funding_charge")else emptySet())+(if(restoredVersion<10)setOf("virtual_target_plan")else emptySet())+(if(restoredVersion<11)setOf("virtual_entry_audit")else emptySet())+(if(restoredVersion<12)setOf("risk_target_count")else emptySet())+(if(restoredVersion<13)setOf("forecast_quality")else emptySet())+(if(restoredVersion<14)setOf("structural_trial")else emptySet())+(if(restoredVersion<15)setOf("stop_trial")else emptySet())+(if(restoredVersion<16)setOf("adaptive_quality")else emptySet())+(if(restoredVersion<17)setOf("execution_pair")else emptySet())+(if(restoredVersion<18)setOf("adaptive_deployment","deployment_profile")else emptySet())+(if(restoredVersion<19)setOf("quality_context")else emptySet())+(if(restoredVersion<20)setOf("preentry_fit")else emptySet())+(if(restoredVersion<21)setOf("preentry_profile","preentry_score")else emptySet())
                 val legacy=restoredVersion==7
                 check(expected.filterNot{it.second in newNames}==schema("restored")){"Схема архива не совпадает с приложением"}
                 val triggers=expected.filter{it.first=="trigger"}
@@ -296,8 +307,34 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
             }
             val checkpoint=readPreEntryFit(db,setup,tf,version)
             val fit=if(evaluate)AdaptiveQuality.fit(rows.asReversed(),now) else checkpoint?.fit?:AdaptiveQuality.fit(emptyList(),now)
-            PreEntryStudy(setup,tf,version,counts,if(evaluate)rows.size else checkpoint?.sample?:0,fit,issues,checkpoint?.evaluated?:0L,checkpoint?.sourceSeq?:0L)
+            val profile=readPreEntryProfile(db,setup,tf,version)
+            val forward=if(evaluate&&profile!=null&&profile.stage!=DeploymentStage.REJECTED&&now>=profile.reviewed){
+                val future=db.rawQuery(base+"SELECT e.measured,e.closed,e.structure,e.higher,e.liquidity,e.impulse,e.entry,e.experience,e.net_r FROM evidence e JOIN preentry_score x ON x.id=e.id AND x.measured=e.measured WHERE e.reason='ELIGIBLE' AND x.profile_created=? AND e.measured>? ORDER BY e.measured DESC,e.id DESC LIMIT 240",args+arrayOf(profile.created.toString(),profile.created.toString())).use{c->buildList{while(c.moveToNext())add(AdaptiveSample(c.getLong(0),c.getLong(1),(2..7).map{c.getDouble(it)},c.getDouble(8)))}}.asReversed()
+                PreEntryDeployment.evaluate(future,profile.created,now,profile.weights,profile.stage)
+            }else null
+            val renewal=if(evaluate&&profile?.stage==DeploymentStage.REJECTED)db.rawQuery(base+"SELECT COUNT(*) FROM evidence WHERE reason='ELIGIBLE' AND measured>?",args+profile.reviewed.toString()).use{c->check(c.moveToFirst());c.getInt(0)}else 0
+            PreEntryStudy(setup,tf,version,counts,if(evaluate)rows.size else checkpoint?.sample?:0,fit,issues,checkpoint?.evaluated?:0L,checkpoint?.sourceSeq?:0L,profile,forward,renewal)
         }.groupBy{it.setup}
+    }
+    @Synchronized internal fun preEntryScore(id:String):PreEntryScore?=
+        readableDatabase.rawQuery("SELECT measured,profile_created,stage,baseline,trial,effective FROM preentry_score WHERE id=?",arrayOf(id)).use{c->
+            if(!c.moveToFirst())null else PreEntryScore(c.getLong(0),c.getLong(1),DeploymentStage.valueOf(c.getString(2)),c.getDouble(3),c.getDouble(4),c.getDouble(5))
+        }
+    private fun advancePreEntryProfile(db:SQLiteDatabase,r:PreEntryStudy,now:Long){
+        val p=r.profile
+        if(p!=null&&now<=p.reviewed)return
+        if(p==null||p.stage==DeploymentStage.REJECTED){
+            if(!r.fit.accepted||!PreEntryDeployment.validWeights(r.fit.weights)||(p!=null&&r.renewal<60))return
+            db.insertOrThrow("preentry_profile",null,ContentValues().apply{
+                put("setup",r.setup);put("tf",r.tf);put("version",r.version);put("created",now);put("reviewed",now)
+                put("weights",r.fit.weights.joinToString(","));put("stage",DeploymentStage.PENDING.name);put("samples",0)
+            })
+        }else{
+            val decision=r.forward?:return
+            check(db.update("preentry_profile",ContentValues().apply{
+                put("reviewed",now);put("stage",decision.stage.name);put("samples",decision.samples)
+            },"setup=? AND tf=? AND version=? AND created=?",arrayOf(r.setup,r.tf.toString(),r.version,p.created.toString()))==1)
+        }
     }
     private fun readPreEntryFit(db:SQLiteDatabase,setup:String,tf:Long,version:String):PreEntryCheckpoint?=
         db.rawQuery("SELECT evaluated,sample,source_seq,weights,training,validation,baseline_corr,trial_corr,accepted,reason FROM preentry_fit WHERE setup=? AND tf=? AND version=?",arrayOf(setup,tf.toString(),version)).use{c->
@@ -323,6 +360,7 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
                     put("baseline_corr",fit.baselineCorrelation);put("trial_corr",fit.trialCorrelation)
                     put("accepted",if(fit.accepted)1 else 0);put("reason",fit.reason.name)
                 })
+                advancePreEntryProfile(db,r,now)
             }
             db.setTransactionSuccessful()
             return studies.size
@@ -472,7 +510,24 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
                 // Keep the latest complete refresh even if a later refresh loses a component.
                 // Existing CURRENT rows remain archive evidence, not silently reclassified.
                 val compatible=db.rawQuery("SELECT 1 FROM forecast_quality WHERE id=? AND model=?",arrayOf(id,ForecastQuality.MODEL.toString())).use{it.moveToFirst()}
-                if(compatible&&value.score!=null)saveContext(id,"PRE_ENTRY_FULL",value)
+                if(compatible&&value.score!=null){
+                    saveContext(id,"PRE_ENTRY_FULL",value)
+                    // A score is recorded when observed, never retroactively using later weights.
+                    db.delete("preentry_score","id=?",arrayOf(id))
+                    val f=forecast(id)
+                    val k=f?.candidate?.key
+                    if(k!=null&&f?.route==OutcomeMode.WORKING){
+                        val p=readPreEntryProfile(db,k.setup.name,k.timeframeMs,k.version)
+                        if(p!=null&&p.created<value.measured&&p.reviewed<=value.measured&&p.stage in setOf(DeploymentStage.PENDING,DeploymentStage.ACTIVE)&&PreEntryDeployment.validWeights(p.weights)){
+                            val baseline=checkNotNull(value.score)
+                            val trial=AdaptiveQuality.score(value.parts.filterNotNull(),p.weights)
+                            db.insertOrThrow("preentry_score",null,ContentValues().apply{
+                                put("id",id);put("measured",value.measured);put("profile_created",p.created);put("stage",p.stage.name)
+                                put("baseline",baseline);put("trial",trial);put("effective",if(p.stage==DeploymentStage.ACTIVE)trial else baseline)
+                            })
+                        }
+                    }
+                }
             }
         }
         override fun saveQuality(id:String,value:ForecastQuality){
