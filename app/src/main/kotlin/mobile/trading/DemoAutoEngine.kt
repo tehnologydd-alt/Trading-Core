@@ -16,8 +16,8 @@ import java.util.concurrent.TimeUnit
 
 // All automatic and manual DEMO writes use this one process lock.
 internal object DemoExecutionLock
-internal class DemoAutoStore(private val context:Context){
-    private val p=context.getSharedPreferences("demo_auto_v1",Context.MODE_PRIVATE)
+internal class DemoAutoStore(private val context:Context,prefsName:String="demo_auto_v1"){
+    private val p=context.getSharedPreferences(prefsName,Context.MODE_PRIVATE)
     fun enabled()=p.getBoolean("enabled",false)
     fun handoffEnabled()=p.getBoolean("handoff",false)
     fun enableHandoff(v:Boolean){
@@ -60,6 +60,13 @@ internal class DemoAutoStore(private val context:Context){
         TradingAlerts.demoProgress(context,previous,s)
     }
     fun begin(s:JSONObject,at:Long){
+        if(s.optBoolean("adopted")){
+            // An adopted position begins with protection, never an entry intent.
+            require(s.getString("phase")=="NEED_STOP"&&s.getString("marketSource")=="DEMO")
+            require(s.getString("entryOrderId").matches(Regex("[1-9][0-9]*"))&&s.getLong("entryExchangeTime")>0)
+            require(s.getString("qty").toBigDecimal().signum()>0&&s.getString("qty").toBigDecimal().compareTo(s.getString("filled").toBigDecimal())==0)
+            require(s.getString("avgPrice").toBigDecimal().signum()>0)
+        }
         val rows=states()
         val active=rows.filter{it.getString("phase")!="DONE"}
         check(active.size<3&&active.none{it.getString("symbol")==s.getString("symbol")})
