@@ -85,8 +85,14 @@ class LedgerIntegrationTest {
             assertNull(tracker.publish(c,201,quality,alt))
             assertEquals(quality,ledger.quality(c.id))
             assertNull(ledger.adaptiveQuality(c.id))
+            val initial=checkNotNull(ledger.qualityContext(c.id,"INITIAL"))
+            tracker.refreshQuality("BTCUSDT",201){quality.copy(measured=201,parts=listOf(80.0,70.0,65.0,60.0,90.0,null),liquidityDetail="test")}
+            assertEquals(initial,ledger.qualityContext(c.id,"INITIAL"))
+            assertEquals(65.0,checkNotNull(ledger.qualityContext(c.id,"CURRENT")).parts[2]!!,0.00001)
             assertEquals(alt.targets,ledger.structuralTrial(c.id)?.targets)
             tracker.onTrade("BTCUSDT",MarketTrade(1,201,100.0,1.0,false))
+            tracker.refreshQuality("BTCUSDT",202){quality.copy(measured=202)}
+            assertEquals(201L,checkNotNull(ledger.qualityContext(c.id,"CURRENT")).measured)
             tracker.onTrade("BTCUSDT",MarketTrade(2,202,124.0,1.0,false))
             assertEquals("TARGETS",ledger.structuralTrial(c.id)?.status)
             assertEquals(0,ledger.structuralStats(0).single().paired)
@@ -265,7 +271,7 @@ class LedgerIntegrationTest {
             assertFalse(ledger.pendingEvents().any{it.seq==first.seq})
             ledger.snapshotTo(copy)
             SQLiteDatabase.openDatabase(copy.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{db->
-                assertEquals(18,db.version)
+                assertEquals(19,db.version)
                 db.rawQuery("SELECT COUNT(*) FROM virtual_deposit",null).use{c->assertTrue(c.moveToFirst());assertEquals(1,c.getInt(0))}
             }
             ledger.close();ledger=SqlLedger(context,dbName)
@@ -319,6 +325,7 @@ class LedgerIntegrationTest {
                 db.execSQL("DROP TABLE forecast_quality")
                 db.execSQL("DROP TABLE structural_trial")
                 db.execSQL("DROP TABLE stop_trial")
+                db.execSQL("DROP TABLE quality_context")
                 db.execSQL("DROP TABLE adaptive_deployment")
                 db.execSQL("DROP TABLE adaptive_quality")
                 db.execSQL("DROP TABLE execution_pair")
