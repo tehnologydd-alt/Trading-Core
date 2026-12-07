@@ -48,6 +48,51 @@ class LedgerIntegrationTest {
             assertNull(ledger.pendingPair(700_000))
         }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
     }
+    @Test fun strategyQualityHistoryIncludesV1AndV2AndPartialScores(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val name="integration-strategy-quality-archive.db";val file=context.getDatabasePath(name)
+        SQLiteDatabase.deleteDatabase(file)
+        var ledger=SqlLedger(context,name)
+        try{
+            Setup.entries.forEach{setup->
+                val key=SignalKey("DOGEUSDT",60_000,setup,Phase.RANGE,Side.LONG)
+                fun add(suffix:String,q:ForecastQuality?):String{
+                    val c=Candidate("archive:"+setup.name+":"+suffix,key,100,100.0,90.0,listOf(110.0,120.0,130.0))
+                    assertNotNull(ForecastTracker(ledger).publish(c,200,q))
+                    return c.id
+                }
+                val old=add("v1",ForecastQuality(200,listOf(83.0,62.0,null,87.0,73.0,null)))
+                ledger.writableDatabase.execSQL("UPDATE forecast_quality SET model=1 WHERE id=?",arrayOf(old))
+                val recent=add("v2",ForecastQuality(200,listOf(50.0,50.0,50.0,50.0,50.0,null)))
+                add("unmeasured",null)
+                ledger.trackingTransaction{saveCurrentQuality(recent,ForecastQuality(210,List(6){60.0},20))}
+                ledger.writableDatabase.execSQL("INSERT INTO virtual_filter_result(id,closed,net_r,mode) VALUES(?,?,?,?)",arrayOf<Any>(old,300L,.4,"WORKING"))
+            }
+            ledger.close();ledger=SqlLedger(context,name)
+            val all=ledger.qualityStats(0)
+            assertEquals(Setup.entries.size,all.size)
+            all.forEach{row->
+                assertEquals(3,row.forecasts)
+                assertEquals(2,row.measured)
+                assertEquals(1,row.v1)
+                assertEquals(1,row.v2)
+                assertEquals(0,row.complete)
+                assertNull(row.score)
+                assertEquals(2,row.partial)
+                assertEquals((4990.0/65.0+50.0)/2,checkNotNull(row.partialScore),0.00001)
+                assertEquals(75.0,checkNotNull(row.weightCoverage),0.00001)
+                assertEquals(listOf(2,2,1,2,2,0),row.coverage)
+                assertEquals(1,row.refreshed)
+                assertEquals(1,row.results)
+            }
+            val old=ledger.qualityStats(0,model=1)
+            val recent=ledger.qualityStats(0,model=2)
+            old.forEach{assertEquals(1,it.measured);assertEquals(1,it.results);assertEquals(4990.0/65.0,checkNotNull(it.partialScore),0.00001)}
+            recent.forEach{assertEquals(1,it.measured);assertEquals(1,it.results);assertEquals(50.0,checkNotNull(it.partialScore),0.00001)}
+            assertEquals(1,ledger.qualityStats(0,"asset",Setup.BREAKOUT).size)
+            assertTrue(ledger.qualityStats(201).isEmpty())
+        }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
+    }
     @Test fun compatibleExperienceSurvivesV18MigrationAndExcludesIneligibleRows(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val name="integration-experience-v18.db";val file=context.getDatabasePath(name)

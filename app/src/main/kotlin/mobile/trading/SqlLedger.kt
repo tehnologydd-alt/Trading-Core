@@ -265,14 +265,26 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         if(c.moveToFirst())ForecastQuality(c.getLong(0),(1..6).map{if(c.isNull(it))null else c.getDouble(it)},c.getInt(7),c.getString(8),c.getString(9))else null
     }
     @Synchronized internal fun quality(id:String):ForecastQuality?=readableDatabase.rawQuery("SELECT measured,structure,higher,liquidity,impulse,entry,experience,sample FROM forecast_quality WHERE id=? AND model IN (1,2)",arrayOf(id)).use{c->if(c.moveToFirst())ForecastQuality(c.getLong(0),(1..6).map{if(c.isNull(it))null else c.getDouble(it)},c.getInt(7))else null}
-    @Synchronized internal fun qualityStats(since:Long,group:String="setup",setup:Setup?=null):List<QualityStatsRow>{
+    // Descriptive history only. Model filtering here must never change the adaptive training queries.
+    @Synchronized internal fun qualityStats(since:Long,group:String="setup",setup:Setup?=null,model:Int?=null):List<QualityStatsRow>{
+        require(model==null||model==1||model==2)
         val key=when(group){"setup"->"f.setup";"asset"->"f.asset";"hour"->"strftime('%H',t.published/1000,'unixepoch')";"day"->"strftime('%Y-%m-%d',t.published/1000,'unixepoch')";else->error("Unknown group")}
         val cols=QualityComponent.entries.joinToString(","){"AVG(q."+it.column+"),COUNT(q."+it.column+")"}
+        val weight=QualityComponent.entries.joinToString("+"){"CASE WHEN q."+it.column+" IS NOT NULL THEN "+it.weight+" ELSE 0 END"}
+        val present=QualityComponent.entries.joinToString("+"){"CASE WHEN q."+it.column+" IS NOT NULL THEN 1 ELSE 0 END"}
+        val weighted=QualityComponent.entries.joinToString("+"){"COALESCE(q."+it.column+",0.0)*"+it.weight}
+        val partial="CASE WHEN q.score IS NULL AND ("+present+")>=3 AND ("+weight+")>=50 THEN ("+weighted+")/("+weight+") END"
+        val modelClause=if(model==null)"q.model IN (1,2)" else "q.model="+model
         val args=mutableListOf(since.toString());if(setup!=null)args.add(setup.name)
-        val query="SELECT "+key+",COUNT(*),SUM(CASE WHEN f.route='WORKING' THEN 1 ELSE 0 END),COUNT(q.id),AVG(q.score),COUNT(q.score),"+cols+",COUNT(v.id),SUM(CASE WHEN v.net_r>0 THEN 1 ELSE 0 END),AVG(v.net_r) FROM forecast f JOIN tracking t ON f.id=t.id LEFT JOIN forecast_quality q ON q.id=f.id AND q.model=2 LEFT JOIN virtual_filter_result v ON v.id=f.id AND v.mode='WORKING' AND f.route='WORKING' WHERE t.published>=?"+(if(setup!=null)" AND f.setup=?" else "")+" GROUP BY "+key+" ORDER BY "+key
+        val query="SELECT "+key+",COUNT(*),SUM(CASE WHEN f.route='WORKING' THEN 1 ELSE 0 END),COUNT(q.id),AVG(q.score),COUNT(q.score),"+cols+
+            ",COUNT(v.id),SUM(CASE WHEN v.net_r>0 THEN 1 ELSE 0 END),AVG(v.net_r),AVG("+partial+"),COUNT("+partial+"),AVG(CASE WHEN q.id IS NOT NULL THEN ("+weight+") END),"+
+            "SUM(CASE WHEN q.model=1 THEN 1 ELSE 0 END),SUM(CASE WHEN q.model=2 THEN 1 ELSE 0 END),COUNT(cur.id) "+
+            "FROM forecast f JOIN tracking t ON f.id=t.id LEFT JOIN forecast_quality q ON q.id=f.id AND "+modelClause+
+            " LEFT JOIN quality_context cur ON cur.id=q.id AND cur.kind='CURRENT' LEFT JOIN virtual_filter_result v ON v.id=f.id AND v.mode='WORKING' AND f.route='WORKING' WHERE t.published>=?"+
+            (if(setup!=null)" AND f.setup=?" else "")+" GROUP BY "+key+" ORDER BY "+key
         return readableDatabase.rawQuery(query,args.toTypedArray()).use{c->buildList{while(c.moveToNext()){
             fun number(i:Int)=if(c.isNull(i))null else c.getDouble(i)
-            add(QualityStatsRow(c.getString(0),c.getInt(1),c.getInt(2),c.getInt(3),number(4),c.getInt(5),(0..5).map{number(6+it*2)},(0..5).map{c.getInt(7+it*2)},c.getInt(18),c.getInt(19),number(20)))
+            add(QualityStatsRow(c.getString(0),c.getInt(1),c.getInt(2),c.getInt(3),number(4),c.getInt(5),(0..5).map{number(6+it*2)},(0..5).map{c.getInt(7+it*2)},c.getInt(18),c.getInt(19),number(20),number(21),c.getInt(22),number(23),c.getInt(24),c.getInt(25),c.getInt(26)))
         }}}
     }
     private class Tx(private val db: SQLiteDatabase) : TrackingTransaction, FilterPolicyTransaction, VirtualEvidenceTransaction, StatisticsTransaction, WalletTransaction {
