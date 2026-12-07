@@ -5,8 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -64,6 +63,10 @@ private fun reasonLabel(reason:String)=when(reason){
     val tradePrice=m.price?.takeIf{monitor.running&&sampleAge!=null&&m.tradeAge!=null&&FeedWatchdog.tradeFresh(m.tradeAge+sampleAge)}
     val quoteBook=m.executionBook?.takeIf{monitor.running&&sampleAge!=null&&m.depthAge!=null&&m.depthAge+sampleAge in 0L..1000L}
     val online=monitor.running&&m.flow!=null&&tradePrice!=null
+    val shownPrice=retainedDisplay(tradePrice,m.environment,m.symbol)
+    val shownBook=retainedDisplay(quoteBook,m.environment,m.symbol)
+    val shownCandles=retainedDisplay(m.candles.takeIf{it.isNotEmpty()},m.environment,m.symbol)
+    val shownFlow=retainedDisplay(m.flow.takeIf{online},m.environment,m.symbol)
     CoreFrame(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
@@ -74,17 +77,20 @@ private fun reasonLabel(reason:String)=when(reason){
                 Text(monitor.detail,color=Amber,style=MaterialTheme.typography.bodySmall)
                 if(!monitor.busy)Button(onClick={context.monitorActivity()?.let{runtime.startIfIdle(it)}}){Text("Возобновить получение цен")}
             }
-            Text(tradePrice?.let{price(it)+" USDT"}?:"—",style=MaterialTheme.typography.headlineMedium,color=MaterialTheme.colorScheme.onSurface)
-            if(quoteBook!=null)Text("BID "+price(quoteBook.bids.first().price)+" · ASK "+price(quoteBook.asks.first().price),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
-            if(m.candles.isNotEmpty()){
-                CandleChart(m.candles)
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("Закрытые свечи · ${m.candles.size}",style=MaterialTheme.typography.labelSmall);Text("M1",style=MaterialTheme.typography.labelSmall)}
-            }else Text("Свечной график появится после загрузки данных.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(shownPrice.value?.let{price(it)+" USDT"}?:"—",style=MaterialTheme.typography.headlineMedium,color=if(shownPrice.fresh)MaterialTheme.colorScheme.onSurface else Amber)
+            Text(if(shownPrice.fresh)"Цена актуальна" else if(shownPrice.value!=null)"Последняя известная цена" else "Ожидаем цену",style=MaterialTheme.typography.labelSmall,color=if(shownPrice.fresh)Positive else Amber)
+            val b=shownBook.value
+            Text(if(b!=null)"BID "+price(b.bids.first().price)+" · ASK "+price(b.asks.first().price) else "BID — · ASK —",style=MaterialTheme.typography.labelMedium,color=if(shownBook.fresh)MaterialTheme.colorScheme.onSurfaceVariant else Amber,maxLines=1,overflow=TextOverflow.Ellipsis)
+            val candles=shownCandles.value
+            if(candles!=null)CandleChart(candles) else Box(Modifier.fillMaxWidth().height(150.dp),contentAlignment=Alignment.Center){Text("Ожидаем свечи",style=MaterialTheme.typography.bodySmall)}
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("Закрытые свечи · "+(candles?.size?:0),style=MaterialTheme.typography.labelSmall);Text("M1",style=MaterialTheme.typography.labelSmall)}
             HorizontalDivider(color=MaterialTheme.colorScheme.outline.copy(alpha=.35f))
             Text("Рыночная фаза · ${phaseLabel(m.phase)}",style=MaterialTheme.typography.titleSmall)
             Text(reasonLabel(m.reason),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-            if(m.flow!=null){FlowMeter("Дисбаланс стакана",m.flow.imbalance);FlowMeter("Дельта сделок",m.flow.tradeDelta)}
-            else Text(m.message,style=MaterialTheme.typography.bodySmall,color=Amber)
+            val flow=shownFlow.value
+            if(flow!=null){FlowMeter("Дисбаланс стакана",flow.imbalance,shownFlow.fresh);FlowMeter("Дельта сделок",flow.tradeDelta,shownFlow.fresh)}
+            else {FlowMeter("Дисбаланс стакана",null,false);FlowMeter("Дельта сделок",null,false)}
+            Text(if(shownFlow.fresh)"Поток актуален" else "Поток ожидает обновления",style=MaterialTheme.typography.labelSmall,color=if(shownFlow.fresh)Positive else Amber)
             Text("Сделки: ${m.tradeAge?.let{it.toString()+" мс"}?:"нет"} · стакан: ${m.depthAge?.let{it.toString()+" мс"}?:"нет"}",style=MaterialTheme.typography.labelSmall)
             Text("Рыночный WS: ${m.marketEventAge?.let{it.toString()+" мс"}?:"нет"}",style=MaterialTheme.typography.labelSmall)
             m.recoveryStatus?.let{Text(it,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
@@ -109,10 +115,10 @@ private fun reasonLabel(reason:String)=when(reason){
         }
     }
 }
-@Composable private fun FlowMeter(label:String,value:Double){
-    val v=value.coerceIn(-1.0,1.0)
-    val color=if(v>=0)Positive else Negative
-    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(label,style=MaterialTheme.typography.labelMedium);Text(String.format(java.util.Locale.US,"%+.1f%%",v*100),color=color,style=MaterialTheme.typography.labelMedium)}
+@Composable private fun FlowMeter(label:String,value:Double?,fresh:Boolean=true){
+    val v=(value?:0.0).coerceIn(-1.0,1.0)
+    val color=if(!fresh)Amber else if(v>=0)Positive else Negative
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(label,style=MaterialTheme.typography.labelMedium);Text(if(value==null)"—" else String.format(java.util.Locale.US,"%+.1f%%",v*100),color=color,style=MaterialTheme.typography.labelMedium)}
     val rail=MaterialTheme.colorScheme.surfaceVariant
     Canvas(Modifier.fillMaxWidth().height(6.dp)){
         drawRect(rail);val center=size.width/2;val end=center+(center*v).toFloat()
@@ -151,9 +157,18 @@ private fun reasonLabel(reason:String)=when(reason){
 }
 private fun quantityText(value:Double):String = java.math.BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()
 private fun moneyText(value:Double):String=String.format(java.util.Locale.US,"%.2f",value)
+/** Cache only in this composition. Never pass a retained quote to an executor. */
+@Composable internal fun <T:Any> retainedDisplay(current:T?,vararg identity:Any?):DisplayObservation<T>{
+    var last by remember(*identity){mutableStateOf<T?>(null)}
+    val observation=displayObservation(last,current)
+    SideEffect{if(current!=null&&last!=current)last=current}
+    return observation
+}
 @Composable internal fun PositionTile(p:PaperPosition,f:TrackedForecast?=null,quote:Double?=null){
     val asset=p.asset.removeSuffix("USDT")
-    val v=p.valuation(quote)
+    val shownQuote=retainedDisplay(quote,p.id,p.remaining,p.status)
+    val valuation=retainedDisplay(p.valuation(quote),p.id,p.remaining,p.realized,p.feeRate,p.entry,p.side,p.status)
+    val v=valuation.value
     val activeStop=f?.candidate?.let{virtualProtectiveStop(p,it)}
     CoreFrame(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
@@ -163,7 +178,7 @@ private fun moneyText(value:Double):String=String.format(java.util.Locale.US,"%.
             }
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 MetricTile("Вход · USDT",price(p.entry),Modifier.weight(1f))
-                MetricTile("Текущая · USDT",quote?.let(::price)?:"—",Modifier.weight(1f))
+                MetricTile("Текущая · USDT",shownQuote.value?.let(::price)?:"—",Modifier.weight(1f))
             }
             Text("Объём при открытии: ${quantityText(p.quantity)} $asset",style=MaterialTheme.typography.bodyMedium)
             Text("Открытый объём: ${quantityText(p.remaining)} $asset",style=MaterialTheme.typography.titleMedium)
@@ -173,11 +188,10 @@ private fun moneyText(value:Double):String=String.format(java.util.Locale.US,"%.
             }
             Text("Плечо ${p.leverage}× · остаточная маржа ${moneyText(p.margin)} USDT",style=MaterialTheme.typography.labelMedium)
             HorizontalDivider()
-            if(v!=null){
-                Text("Плавающий P&L: ${moneyText(v.floatingGross)} USDT",color=if(v.floatingGross>=0)Positive else Negative,style=MaterialTheme.typography.titleMedium)
-                Text("Чистый результат при закрытии: ${moneyText(v.estimatedTotalNet)} USDT",color=if(v.estimatedTotalNet>=0)Positive else Negative,style=MaterialTheme.typography.bodyMedium)
-                Text(if(BookExecution.usesBook(p.id))"Оценка закрытия по видимой глубине BID/ASK, с модельными комиссиями." else "Старая модель: оценка по последней сделке, с учётом комиссий.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-            }else Text("Плавающий P&L недоступен: нет актуальной котировки или позиция не проверена.",style=MaterialTheme.typography.bodySmall,color=Amber)
+            Text(when{p.status!=PaperStatus.OPEN->"Позиция требует сверки";valuation.fresh->"Котировка актуальна";v!=null->"Последняя оценка · данные устарели";shownQuote.value!=null->"Последняя цена · оценка недоступна";else->"Ожидаем котировку"},color=if(valuation.fresh)Positive else Amber,style=MaterialTheme.typography.labelMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
+            Text("Плавающий P&L: "+(v?.let{moneyText(it.floatingGross)+" USDT"}?:"—"),color=if(!valuation.fresh||v==null)Amber else if(v.floatingGross>=0)Positive else Negative,style=MaterialTheme.typography.titleMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
+            Text("Чистый результат: "+(v?.let{moneyText(it.estimatedTotalNet)+" USDT"}?:"—"),color=if(!valuation.fresh||v==null)Amber else if(v.estimatedTotalNet>=0)Positive else Negative,style=MaterialTheme.typography.bodyMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
+            Text(if(BookExecution.usesBook(p.id))"Оценка по глубине BID/ASK, с модельными комиссиями." else "Оценка по последней сделке, с комиссиями.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant,minLines=2,maxLines=2,overflow=TextOverflow.Ellipsis)
             Text("Реализованный P&L: ${moneyText(p.realized)} USDT",color=if(p.realized>=0)Positive else Negative,style=MaterialTheme.typography.bodyMedium)
             Text("Уплаченные комиссии: ${moneyText(p.fees)} USDT",style=MaterialTheme.typography.bodySmall)
             HorizontalDivider()
