@@ -64,7 +64,7 @@ private fun adaptiveReason(reason:AdaptiveReason)=when(reason){
 }
 internal data class StructuralTrialView(val targets:List<Double>,val status:String,val hits:Int,val netR:Double?)
 internal data class StructuralStatsRow(val key:String,val proposed:Int,val paired:Int,val baseline:Double?,val alternative:Double?,val better:Int,val unverified:Int)
-internal data class QualityStatsRow(val key:String,val forecasts:Int,val working:Int,val measured:Int,val score:Double?,val complete:Int,val parts:List<Double?>,val coverage:List<Int>,val results:Int,val wins:Int,val meanR:Double?)
+internal data class QualityStatsRow(val key:String,val forecasts:Int,val working:Int,val measured:Int,val score:Double?,val complete:Int,val parts:List<Double?>,val coverage:List<Int>,val results:Int,val wins:Int,val meanR:Double?,val partialScore:Double?=null,val partial:Int=0,val weightCoverage:Double?=null,val v1:Int=0,val v2:Int=0,val refreshed:Int=0)
 private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
 @Composable private fun QualityGauge(score:Double?,title:String,detail:String,preliminary:Boolean=false){
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
@@ -157,6 +157,8 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
 }
 @Composable internal fun StrategyQualityPanel(ledger:SqlLedger){
     var period by rememberSaveable{mutableStateOf("7д")}
+    var modelLabel by rememberSaveable{mutableStateOf("Все")}
+    val model=when(modelLabel){"v1"->1;"v2"->2;else->null}
     var selected by rememberSaveable{mutableStateOf<String?>(null)}
     var rows by remember{mutableStateOf<List<QualityStatsRow>>(emptyList())}
     var details by remember{mutableStateOf<Map<String,List<QualityStatsRow>>>(emptyMap())}
@@ -168,16 +170,16 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
     var executionRows by remember{mutableStateOf<Map<String,List<ExecutionPairStats>>>(emptyMap())}
     var error by remember{mutableStateOf<String?>(null)}
     var loading by remember{mutableStateOf(true)}
-    LaunchedEffect(ledger,period,selected){
+    LaunchedEffect(ledger,period,selected,model){
         loading=true;rows=emptyList();details=emptyMap();trials=emptyList();stopRows=emptyList();expectancy=emptyMap();adaptiveRows=emptyMap();forwardRows=emptyMap();executionRows=emptyMap()
         while(isActive){
             try{
                 val now=System.currentTimeMillis()
                 val since=when(period){"24ч"->now-86_400_000L;"7д"->now-7*86_400_000L;"30д"->now-30*86_400_000L;else->0L}
                 val result=withContext(Dispatchers.IO){
-                    val all=ledger.qualityStats(since)
+                    val all=ledger.qualityStats(since,model=model)
                     val setup=selected?.let{Setup.valueOf(it)}
-                    Triple(all,if(setup==null)emptyMap() else listOf("asset","hour","day").associateWith{ledger.qualityStats(since,it,setup)},Triple(ledger.structuralStats(since),ledger.stopStats(since),ledger.expectation(since) to (Triple(ledger.adaptiveOverview(),ledger.adaptiveForward(since),ledger.executionPairStats(since)))))
+                    Triple(all,if(setup==null)emptyMap() else listOf("asset","hour","day").associateWith{ledger.qualityStats(since,it,setup,model)},Triple(ledger.structuralStats(since),ledger.stopStats(since),ledger.expectation(since) to (Triple(ledger.adaptiveOverview(),ledger.adaptiveForward(since),ledger.executionPairStats(since)))))
                 }
                 rows=result.first;details=result.second;trials=result.third.first;stopRows=result.third.second;expectancy=result.third.third.first;adaptiveRows=result.third.third.second.first;forwardRows=result.third.third.second.second;executionRows=result.third.third.second.third;error=null
             }catch(e:CancellationException){throw e}catch(_:Exception){error="Не удалось прочитать статистику"}
@@ -186,11 +188,18 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
         }
     }
     CoreSegments(listOf("24ч","7д","30д","Всё"),period){period=it}
+    CoreSegments(listOf("Все","v1","v2"),modelLabel){modelLabel=it}
+    Text(if(model==null)"Все сохранённые измерения · архив v1 и текущая v2 · только описательная статистика" else "Измерения модели "+modelLabel+" · количество прогнозов и сделок за весь выбранный период",style=MaterialTheme.typography.labelSmall)
     TradeVisualCard("Общее качество анализа"){
         val n=rows.sumOf{it.complete}
+        val p=rows.sumOf{it.partial}
         val total=if(n==0)null else rows.sumOf{(it.score?:0.0)*it.complete}/n
-        QualityGauge(total,if(n==0)"Недостаточно данных" else "Средний балл", "VIRTUAL · модель оценки v2 · полных оценок "+n+" / "+rows.sumOf{it.forecasts})
+        val preliminary=if(p==0)null else rows.sumOf{(it.partialScore?:0.0)*it.partial}/p
+        QualityGauge(total?:preliminary,if(total!=null)"Средний полный балл" else if(preliminary!=null)"Средний предварительный балл" else "Нет сохранённых баллов", "VIRTUAL · полных: "+n+" · предварительных: "+p+" / "+rows.sumOf{it.forecasts},total==null&&preliminary!=null)
+        if(total!=null&&preliminary!=null)Text("Предварительный балл отдельно: "+fmtScore(preliminary)+"/100",style=MaterialTheme.typography.labelSmall,color=Amber)
         Text("Рабочих: "+rows.sumOf{it.working}+" · измерено: "+rows.sumOf{it.measured},style=MaterialTheme.typography.bodySmall)
+        Text("Измерения v1: "+rows.sumOf{it.v1}+" · v2: "+rows.sumOf{it.v2}+" · обновлено до входа: "+rows.sumOf{it.refreshed},style=MaterialTheme.typography.labelSmall)
+        if(model==null)Text("Без сохранённого измерения: "+(rows.sumOf{it.forecasts}-rows.sumOf{it.measured}),style=MaterialTheme.typography.labelSmall)
         Text("Период по дате публикации. Результаты только рабочих виртуальных исполнений из журнала фильтра; не касания TP.",style=MaterialTheme.typography.labelSmall)
     }
     if(loading)LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -198,13 +207,20 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
     if(!loading&&error==null)Setup.entries.forEach{setup->
         val row=rows.firstOrNull{it.key==setup.name}
         TradeVisualCard(setupLabel(setup)){
-            QualityGauge(row?.score,if(row?.score==null)"Нет полной оценки" else "Среднее качество","Прогнозов: "+(row?.forecasts?:0)+" · полных: "+(row?.complete?:0))
+            val full=row?.score
+            val preliminary=row?.partialScore
+            QualityGauge(full?:preliminary,if(full!=null)"Среднее полное качество" else if(preliminary!=null)"Предварительная оценка" else "Нет сохранённых баллов","Прогнозов: "+(row?.forecasts?:0)+" · полных: "+(row?.complete?:0)+" · предварительных: "+(row?.partial?:0),full==null&&preliminary!=null)
+            if(full!=null&&preliminary!=null)Text("Предварительный балл отдельно: "+fmtScore(preliminary)+"/100",style=MaterialTheme.typography.labelSmall,color=Amber)
+            Text("Измерено: "+(row?.measured?:0)+" · v1: "+(row?.v1?:0)+" · v2: "+(row?.v2?:0),style=MaterialTheme.typography.labelSmall)
+            Text("Среднее покрытие: "+(row?.weightCoverage?.let{fmtScore(it)+"%"}?:"—")+" · обновлено до входа: "+(row?.refreshed?:0),style=MaterialTheme.typography.labelSmall)
+            if(model==null)Text("Без сохранённого измерения: "+(row?.let{it.forecasts-it.measured}?:0),style=MaterialTheme.typography.labelSmall)
+            if((row?.measured?:0)==0)Text(if((row?.forecasts?:0)==0)"Нет прогнозов за период" else if(model!=null)"Нет измерений выбранной версии. Выберите «Все» для архива." else "Прогнозы есть, но измерения при публикации не сохранены. Старые данные не реконструируются.",style=MaterialTheme.typography.labelSmall,color=Amber)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                 MetricTile("Рабочие",(row?.working?:0).toString(),Modifier.weight(1f))
                 MetricTile("Контроль",(row?.let{it.forecasts-it.working}?:0).toString(),Modifier.weight(1f))
             }
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                MetricTile("Win rate",row?.takeIf{it.results>0}?.let{price(100.0*it.wins/it.results)+"%"}?:"—",Modifier.weight(1f))
+                MetricTile("Win rate",row?.takeIf{it.results>0}?.let{String.format(java.util.Locale.US,"%.1f%%",100.0*it.wins/it.results)}?:"—",Modifier.weight(1f))
                 MetricTile("Средний net R",row?.meanR?.let{price(it)}?:"—",Modifier.weight(1f))
                 MetricTile("Сделок",(row?.results?:0).toString(),Modifier.weight(1f))
             }
@@ -257,7 +273,7 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
                     details[k].orEmpty().takeLast(if(k=="day")30 else 100).forEach{d->
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)){
                             Text(d.key,Modifier.weight(1.3f),style=MaterialTheme.typography.labelSmall)
-                            Text(fmtScore(d.score)+"/100",Modifier.weight(1f),style=MaterialTheme.typography.labelSmall)
+                            Text(fmtScore(d.score?:d.partialScore)+"/100"+if(d.score==null&&d.partialScore!=null)" предв." else "",Modifier.weight(1f),style=MaterialTheme.typography.labelSmall)
                             Text((d.meanR?.let{price(it)+" R"}?:"—")+" · "+d.results,Modifier.weight(1.3f),style=MaterialTheme.typography.labelSmall)
                         }
                     }
@@ -266,5 +282,5 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
             }
         }
     }
-    CoreDetails("Методика оценки","Веса: структура 20%, старшие ТФ 15%, ликвидность 20%, импульс 15%, вход 15%, опыт 15%. Компоненты — эвристические измерения; полный балл только при всех шести. Средние компонентов могут иметь разные выборки. Старые прогнозы без измерений не оцениваются задним числом. Контрольные адаптивные веса рассчитываются только из ранее завершённых VIRTUAL-сделок, после временного разделения обучения и проверки. Качество пока не влияет на допуск и порядок входов. DEMO и LIVE не смешиваются с VIRTUAL.")
+    CoreDetails("Методика оценки","Веса: структура 20%, старшие ТФ 15%, ликвидность 20%, импульс 15%, вход 15%, опыт 15%. Компоненты — эвристические измерения; полный балл только при всех шести. Средние компонентов могут иметь разные выборки. Архив v1 и v2 доступен в режиме «Все»; смешанные средние только описательные. Предварительные баллы рассчитываются по сохранённым компонентам каждого прогноза (3 и более, покрытие от 50%) и усредняются отдельно от полных. Шкалы отражают снимки при публикации, обновления до входа считаются отдельно. Старые прогнозы без измерений не оцениваются задним числом. Контрольные адаптивные веса рассчитываются только из ранее завершённых VIRTUAL-сделок, после временного разделения обучения и проверки. Качество пока не влияет на допуск и порядок входов. DEMO и LIVE не смешиваются с VIRTUAL.")
 }
