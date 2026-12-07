@@ -250,7 +250,7 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
     }
     @Synchronized internal fun adaptiveOverview():Map<String,AdaptiveView>{
         val out=linkedMapOf<String,AdaptiveView>()
-        for(setup in Setup.entries)readableDatabase.rawQuery("SELECT a.measured,a.weights,a.baseline,a.adjusted,a.training,a.validation,a.base_corr,a.trial_corr,a.accepted,a.reason,a.id FROM adaptive_quality a JOIN forecast f ON f.id=a.id WHERE f.setup=? AND a.model IN (1,2) ORDER BY a.measured DESC,a.id DESC LIMIT 1",arrayOf(setup.name)).use{c->if(c.moveToFirst())out[setup.name]=readAdaptive(c).copy(deployment=deployment(c.getString(10)))}
+        for(setup in Setup.entries)readableDatabase.rawQuery("SELECT a.measured,a.weights,a.baseline,a.adjusted,a.training,a.validation,a.base_corr,a.trial_corr,a.accepted,a.reason,a.id FROM adaptive_quality a JOIN forecast f ON f.id=a.id WHERE f.setup=? AND a.model=2 ORDER BY a.measured DESC,a.id DESC LIMIT 1",arrayOf(setup.name)).use{c->if(c.moveToFirst())out[setup.name]=readAdaptive(c).copy(deployment=deployment(c.getString(10)))}
         return out
     }
     @Synchronized internal fun adaptiveForward(since:Long):Map<String,AdaptiveForward>{
