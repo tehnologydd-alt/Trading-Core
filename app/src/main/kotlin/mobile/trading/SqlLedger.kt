@@ -191,7 +191,7 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         source.copyTo(destination,overwrite=true)
         SQLiteDatabase.openDatabase(destination.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use { copy ->
             copy.rawQuery("PRAGMA quick_check",null).use { c -> check(c.moveToFirst() && c.getString(0)=="ok"){"Проверка копии SQLite не пройдена"} }
-            check(copy.version==21)
+            check(copy.version==22){"Несовместимая версия снимка SQLite"}
         }
     }
     // Restore rows, not a live database file. SQLite rolls back the whole operation on error.
