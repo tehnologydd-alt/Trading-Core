@@ -201,11 +201,11 @@ private enum class Screen(val title: String) {
                         if(a.uncertain>0) InfoCard("Разрыв данных", "Новые виртуальные входы заблокированы. Остаток зарезервирован до восстановления синхронного потока; затем закрывается по наблюдаемой цене.")
                         val live=positions.filter { it.status!=PaperStatus.CLOSED }
  
-                        live.forEach { p ->
+                        live.forEach { p -> key(a.sessionId,p.id){
                             val m=markets[p.asset]
                             val q=if(BookExecution.usesBook(p.id))m?.executionBook?.takeIf{freshQuote(m.price,m.depthAge,m.sampledElapsedMs,quoteClock)!=null&&m.depthAge!=null&&m.sampledElapsedMs!=null&&m.depthAge+(quoteClock-m.sampledElapsedMs).coerceAtLeast(0) in 0..1000}?.let{BookExecution.exitQuote(p,it)} else freshQuote(m?.price,m?.tradeAge,m?.sampledElapsedMs,quoteClock)
                             PositionTile(p,positionForecasts[p.id],q)
-                        }
+                        }}
                         TextButton(onClick={historyMode="VIRTUAL";tab=Screen.HISTORY.name}){Text("История закрытых сделок")}
                     }
                     }
