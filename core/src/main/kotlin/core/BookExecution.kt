@@ -8,7 +8,7 @@ enum class VirtualEntryResult {
     OPENED, SHADOW_OPENED, DISABLED, FILTER_SHADOW, NO_FRESH_BOOK, NO_RULES_OR_BOOK, INVALID_FORECAST,
     ALREADY_OPEN, BOOK_AFTER_TRADE_OR_OLD, NO_LEVEL, IOC_PRICE, UNCERTAIN_POSITION, ASSET_BUSY,
     POSITION_LIMIT, DAILY_LOSS, INSUFFICIENT_BALANCE, EXCHANGE_MINIMUM, INVALID_QUANTITY, SHADOW_LIMIT,
-    WAITING_RETRY, RETRY_EXPIRED, RETRY_CANCELLED
+    WAITING_RETRY, RETRY_EXPIRED, RETRY_CANCELLED, FIXED_RISK_LIMIT, FIXED_DAILY_LIMIT, FIXED_LIQUIDITY, FIXED_SYMBOL_LIMIT
 }
 /** A bounded retry window after the observed model entry, never after TP1 or a stop. */
 object VirtualEntryWindow{
@@ -92,7 +92,17 @@ object BookExecution {
         val priorNet=rt?.closedNetSince(time/86_400_000*86_400_000)?:0.0
         if(policy!=null&&account.open>=policy.maxPositions)return VirtualEntryResult.POSITION_LIMIT
         if(policy!=null&&priorNet<=-policy.dailyLoss)return VirtualEntryResult.DAILY_LOSS
-        val wanted=if(policy==null)defaultNotional/entry else minOf(policy.maxNotional*leverage/entry,account.balance*policy.riskPercent/100/risk,account.available/(entry*(1.0/leverage+fee)))
+        val fixed=policy?.sizing==PositionSizing.FIXED_MARGIN
+        val wanted=if(fixed&&policy!=null){
+            val q=policy.maxNotional*leverage/entry
+            if(q*risk>account.balance*policy.riskPercent/100+1e-9)return VirtualEntryResult.FIXED_RISK_LIMIT
+            if(q*risk>policy.dailyLoss+minOf(0.0,priorNet)+1e-9)return VirtualEntryResult.FIXED_DAILY_LIMIT
+            if(q*entry*(1.0/leverage+fee)>account.available+1e-9)return VirtualEntryResult.INSUFFICIENT_BALANCE
+            if(rules==null)return VirtualEntryResult.NO_RULES_OR_BOOK
+            if(q>minOf(rules.maxQty,rules.marketMax).toDouble())return VirtualEntryResult.FIXED_SYMBOL_LIMIT
+            if(q>level.quantity)return VirtualEntryResult.FIXED_LIQUIDITY
+            q
+        }else if(policy==null)defaultNotional/entry else minOf(policy.maxNotional*leverage/entry,account.balance*policy.riskPercent/100/risk,account.available/(entry*(1.0/leverage+fee)))
         // Conservative partial IOC at the best level only; unfilled remainder is canceled.
         val capped=minOf(wanted,level.quantity)
         val plan=if(rules!=null)rules.allocation(capped,entry,c.targets,policy?.targetCount?:0)?:return if(account.available<=0||account.balance<=0)VirtualEntryResult.INSUFFICIENT_BALANCE else VirtualEntryResult.EXCHANGE_MINIMUM else null

@@ -50,4 +50,17 @@ fun main(){
     println("PASS: mandatory step protection LONG/SHORT, observed exit, no duplicate settlement")
     val g=start("gap");e.transition(db,g,true);e.transition(db,l.gap(g,202));e.recover(db,"BTCUSDT",MarketTrade(1,201,99.0,1.0,false));check(db.pos.getValue("gap").status==PaperStatus.UNVERIFIED);e.recover(db,"BTCUSDT",MarketTrade(2,203,97.0,1.0,false));val recovered=db.pos.getValue("gap");check(recovered.closeReason=="GAP_RECOVERY"&&recovered.exit==97.0&&recovered.remaining==0.0);e.recover(db,"BTCUSDT",MarketTrade(3,204,98.0,1.0,false));check(recovered==db.pos.getValue("gap"))
     println("PASS: gap recovery only at subsequent observed trade, idempotent")
+    val fixed=RiskMemory();fixed.cfg=RiskPolicy(maxNotional=50.0,leverage=2,riskPercent=2.0,sizing=PositionSizing.FIXED_MARGIN)
+    val b=start("book:fixed")
+    val rules=VirtualSymbolRules("0.1".toBigDecimal(),"0.1".toBigDecimal(),"10000".toBigDecimal(),"0.001".toBigDecimal(),"0.001".toBigDecimal(),"100".toBigDecimal(),"0.001".toBigDecimal(),"0.001".toBigDecimal(),"100".toBigDecimal(),"5".toBigDecimal())
+    fun snapshot(q:Double)=BookSnapshot(201,201,listOf(Level(99.9,q)),listOf(Level(100.0,q)))
+    check(e.openFromBook(fixed,b,snapshot(0.5),201,rules)==VirtualEntryResult.FIXED_LIQUIDITY)
+    fixed.cfg=fixed.cfg.copy(riskPercent=0.1)
+    check(e.openFromBook(fixed,b,snapshot(5.0),201,rules)==VirtualEntryResult.FIXED_RISK_LIMIT)
+    fixed.cfg=fixed.cfg.copy(riskPercent=2.0);fixed.net=-25.0
+    check(e.openFromBook(fixed,b,snapshot(5.0),201,rules)==VirtualEntryResult.FIXED_DAILY_LIMIT)
+    fixed.net=0.0
+    check(e.openFromBook(fixed,b,snapshot(5.0),201,rules)==VirtualEntryResult.OPENED)
+    check(abs(fixed.pos.getValue(b.candidate.id).margin-50.0)<1e-8)
+    println("PASS: fixed margin, explicit depth/risk/daily refusal")
 }

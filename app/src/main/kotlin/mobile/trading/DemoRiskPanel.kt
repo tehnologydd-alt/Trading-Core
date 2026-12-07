@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import core.RiskPolicy
+import core.PositionSizing
 import core.MAX_TRADING_LEVERAGE
 import kotlinx.coroutines.*
 import java.math.BigDecimal
@@ -29,6 +30,7 @@ private fun exactRiskValue(value:Double)=BigDecimal.valueOf(value).stripTrailing
     var daily by remember(store){mutableStateOf("")}
     var positions by remember(store){mutableIntStateOf(3)}
     var targetCount by remember(store){mutableIntStateOf(0)}
+    var sizing by remember(store){mutableStateOf(PositionSizing.RISK)}
     var be by remember(store){mutableStateOf(true)}
     var busy by remember(store){mutableStateOf(false)}
     var error by remember(store){mutableStateOf<String?>(null)}
@@ -36,7 +38,7 @@ private fun exactRiskValue(value:Double)=BigDecimal.valueOf(value).stripTrailing
     val scope=rememberCoroutineScope()
     fun apply(p:RiskPolicy){
         loaded=p; margin=exactRiskValue(p.maxNotional); leverage=p.leverage
-        risk=exactRiskValue(p.riskPercent); daily=exactRiskValue(p.dailyLoss);positions=p.maxPositions;be=p.breakEven;targetCount=p.targetCount
+        risk=exactRiskValue(p.riskPercent); daily=exactRiskValue(p.dailyLoss);positions=p.maxPositions;be=p.breakEven;targetCount=p.targetCount;sizing=p.sizing
     }
     LaunchedEffect(store){
         try{apply(withContext(Dispatchers.IO){store.read()})}
@@ -44,7 +46,7 @@ private fun exactRiskValue(value:Double)=BigDecimal.valueOf(value).stripTrailing
     }
     fun number(s:String)=s.trim().replace(',','.').toDoubleOrNull()?.takeIf{it.isFinite()}
     val m=number(margin); val rp=number(risk); val dl=number(daily)
-    val draft=if(m!=null&&rp!=null&&dl!=null)runCatching{RiskPolicy(m,rp,dl,positions,be,leverage,targetCount)}.getOrNull()else null
+    val draft=if(m!=null&&rp!=null&&dl!=null)runCatching{RiskPolicy(m,rp,dl,positions,be,leverage,targetCount,sizing)}.getOrNull()else null
     Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(7.dp)){
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
             Text("Настройки сделки "+mode,modifier=Modifier.weight(1f),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
@@ -94,12 +96,17 @@ private fun exactRiskValue(value:Double)=BigDecimal.valueOf(value).stripTrailing
             }
             Text(if(targetCount==0)"Прежний автоматический подбор целей." else "Ближайшие "+targetCount+" TP · объём проверяется по фильтрам биржи.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        TradeVisualCard("Размер позиции"){
+            CoreSegments(listOf("RISK","FIXED_MARGIN"),sizing.name,listOf("По риску","Фикс. маржа"),enabled=!busy){sizing=PositionSizing.valueOf(it)}
+            OutlinedTextField(value=margin,onValueChange={margin=it},label={Text(if(sizing==PositionSizing.FIXED_MARGIN)"Маржа на вход, USDT" else "Макс. маржа, USDT")},singleLine=true,modifier=Modifier.fillMaxWidth(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),isError=m==null||m !in 1.0..1000000.0,enabled=!busy)
+            Text(if(sizing==PositionSizing.FIXED_MARGIN)"Запрошенный номинал: "+(m?.let{exactRiskValue(it*leverage)}?:"—")+" USDT. При превышении риска или лимита 1000 USDT вход отклоняется. IOC может исполниться частично." else "Автоматический объём в рамках риска и лимитов.",style=MaterialTheme.typography.bodySmall)
+        }
         TradeVisualCard("Параметры позиции"){
             val p=visual?.plan
             val est=visual?.estimate()
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)){
-                TradeMetric("Предельная маржа",m?.let{exactRiskValue(it)}?:"—",Modifier.weight(1f))
-                TradeMetric(if(p!=null)"Номинал плана" else "Лимит номинала",p?.notional?.stripTrailingZeros()?.toPlainString()?:m?.let{exactRiskValue(minOf(1000.0,it*leverage))}?:"—",Modifier.weight(1f))
+                TradeMetric(if(sizing==PositionSizing.FIXED_MARGIN)"Маржа на вход" else "Предельная маржа",m?.let{exactRiskValue(it)}?:"—",Modifier.weight(1f))
+                TradeMetric(if(p!=null)"Номинал плана" else "Лимит номинала",p?.notional?.stripTrailingZeros()?.toPlainString()?:m?.let{exactRiskValue(if(sizing==PositionSizing.FIXED_MARGIN)it*leverage else minOf(1000.0,it*leverage))}?:"—",Modifier.weight(1f))
                 TradeMetric("Комиссии ≈",est?.totalFees?.stripTrailingZeros()?.toPlainString()?:"—",Modifier.weight(1f))
             }
             Text(if(visual!=null)"USDT · "+visual.label() else "USDT · лимиты, не размер заявки. Комиссии после расчёта плана.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -107,7 +114,6 @@ private fun exactRiskValue(value:Double)=BigDecimal.valueOf(value).stripTrailing
         afterSummary(targetCount)
         OutlinedButton(onClick={editDetails=!editDetails},modifier=Modifier.fillMaxWidth()){Text(if(editDetails)"Скрыть лимиты риска" else "Маржа и лимиты риска")}
         if(editDetails)TradeVisualCard("Лимиты риска"){
-            OutlinedTextField(value=margin,onValueChange={margin=it},label={Text("Макс. маржа на сделку, USDT")},singleLine=true,modifier=Modifier.fillMaxWidth(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),isError=m==null||m !in 1.0..1000000.0,enabled=!busy)
             OutlinedTextField(value=risk,onValueChange={risk=it},label={Text("Макс. риск на вход, % баланса")},singleLine=true,modifier=Modifier.fillMaxWidth(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),isError=rp==null||rp !in 0.1..10.0,enabled=!busy)
             OutlinedTextField(value=daily,onValueChange={daily=it},label={Text("Дневной лимит убытка, USDT")},singleLine=true,modifier=Modifier.fillMaxWidth(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),isError=dl==null||dl !in 1.0..1000000.0,enabled=!busy)
             Text("Одновременных позиций: "+positions,style=MaterialTheme.typography.bodyMedium)
