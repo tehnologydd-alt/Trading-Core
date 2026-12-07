@@ -223,6 +223,28 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         val q="SELECT f.setup,p.variant,COUNT(*),SUM(CASE WHEN p.state='VERIFIED' THEN 1 ELSE 0 END),AVG(CASE WHEN p.state='VERIFIED' THEN p.base_r END),AVG(CASE WHEN p.state='VERIFIED' THEN p.alt_r END),SUM(CASE WHEN p.state='VERIFIED' AND p.alt_r>p.base_r THEN 1 ELSE 0 END),SUM(CASE WHEN p.state='UNVERIFIED' THEN 1 ELSE 0 END),SUM(CASE WHEN p.state='PENDING' THEN 1 ELSE 0 END) FROM execution_pair p JOIN forecast f ON f.id=p.id WHERE p.opened>=? GROUP BY f.setup,p.variant"
         return readableDatabase.rawQuery(q,arrayOf(since.toString())).use{c->buildList{while(c.moveToNext())add(ExecutionPairStats(c.getString(0),c.getString(1),c.getInt(2),c.getInt(3),if(c.isNull(4))null else c.getDouble(4),if(c.isNull(5))null else c.getDouble(5),c.getInt(6),c.getInt(7),c.getInt(8)))}}.groupBy{it.setup}
     }
+    @Synchronized internal fun analyticsProgress(now:Long):Map<String,List<TrainingProgress>>{
+        val db=readableDatabase
+        val groups=db.rawQuery("SELECT DISTINCT f.setup,f.tf,f.version FROM forecast f JOIN forecast_quality q ON q.id=f.id WHERE q.model=2 ORDER BY f.setup,f.tf,f.version",null).use{c->
+            buildList{while(c.moveToNext())add(Triple(c.getString(0),c.getLong(1),c.getString(2)))}
+        }
+        return groups.map{(setup,tf,version)->
+            val args=arrayOf(setup,tf.toString(),version,now.toString(),now.toString())
+            val rows=db.rawQuery("SELECT q.measured,v.closed,q.structure,q.higher,q.liquidity,q.impulse,q.entry,q.experience,v.net_r FROM forecast_quality q JOIN forecast f ON f.id=q.id JOIN virtual_filter_result v ON v.id=q.id WHERE q.model=2 AND q.score IS NOT NULL AND f.setup=? AND f.tf=? AND f.version=? AND f.route='WORKING' AND v.mode='WORKING' AND q.measured<? AND v.closed<? ORDER BY q.measured DESC,q.id DESC LIMIT 240",args).use{c->buildList{while(c.moveToNext()){
+                val x=AdaptiveSample(c.getLong(0),c.getLong(1),(2..7).map{c.getDouble(it)},c.getDouble(8));if(x.valid)add(x)
+            }}}
+            val count=db.rawQuery("SELECT COUNT(*),COUNT(q.score),SUM(CASE WHEN q.score IS NOT NULL AND v.id IS NOT NULL THEN 1 ELSE 0 END) FROM forecast_quality q JOIN forecast f ON f.id=q.id LEFT JOIN virtual_filter_result v ON v.id=f.id AND v.mode='WORKING' AND v.closed<? AND v.closed>q.measured WHERE q.model=2 AND f.setup=? AND f.tf=? AND f.version=? AND f.route='WORKING' AND q.measured<?",arrayOf(now.toString(),setup,tf.toString(),version,now.toString())).use{c->check(c.moveToFirst());Triple(c.getInt(0),c.getInt(1),c.getInt(2))}
+            TrainingProgress(setup,tf,version,count.first,count.second,count.third,AdaptiveQuality.fit(rows.asReversed(),now))
+        }.groupBy{it.setup}
+    }
+    @Synchronized internal fun pairReviews(now:Long):Map<String,List<VariantReview>>{
+        val db=readableDatabase
+        val groups=db.rawQuery("SELECT DISTINCT f.setup,f.tf,f.version,p.variant FROM execution_pair p JOIN forecast f ON f.id=p.id ORDER BY f.setup,f.tf,f.version,p.variant",null).use{c->buildList{while(c.moveToNext())add(listOf(c.getString(0),c.getString(1),c.getString(2),c.getString(3)))}} 
+        return groups.map{g->
+            val rows=db.rawQuery("SELECT p.id,p.opened,p.checked,p.base_r,p.alt_r FROM execution_pair p JOIN forecast f ON f.id=p.id WHERE f.setup=? AND f.tf=? AND f.version=? AND p.variant=? AND p.state='VERIFIED' AND p.base_r IS NOT NULL AND p.alt_r IS NOT NULL AND p.checked<? ORDER BY p.opened DESC,p.id DESC LIMIT 240",(g+now.toString()).toTypedArray()).use{c->buildList{while(c.moveToNext())add(PairEvidence(c.getString(0),c.getLong(1),c.getLong(2),c.getDouble(3),c.getDouble(4))) }}
+            VariantReview(g[0],g[1].toLong(),g[2],g[3],PairEvidenceReview.evaluate(rows,now))
+        }.groupBy{it.setup}
+    }
     @Synchronized internal fun stopTrial(id:String):Double?=readableDatabase.rawQuery("SELECT stop FROM stop_trial WHERE id=?",arrayOf(id)).use{c->if(c.moveToFirst())c.getDouble(0)else null}
     @Synchronized internal fun stopStats(since:Long):List<StructuralStatsRow>{
         val paired="a.net_r IS NOT NULL AND t.net_r IS NOT NULL AND a.status IN ('TARGETS','STOP') AND t.status IN ('TARGETS','STOP') AND a.entered=t.entered AND a.actual_entry=t.actual_entry AND ABS(t.actual_entry-f.stop)>0"
