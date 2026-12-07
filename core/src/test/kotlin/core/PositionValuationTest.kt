@@ -15,5 +15,17 @@ fun main(){
     check(freshQuote(100.0,1000,10000,14001)==null)
     check(freshQuote(100.0,null,10000,10001)==null)
     check(freshQuote(100.0,0,10000,9999)==null)
-    println("PASS: position display valuation, partial size, commissions and stale quote rejection")
+    var last:Double?=null
+    repeat(100){
+        val received=if(it%2==0)100.0+it else null
+        val visible=displayObservation(last,received)
+        check(visible.value!=null)
+        check(visible.fresh==(received!=null))
+        if(received==null)check(visible.value==last)
+        last=visible.value
+    }
+    check(displayObservation<Double>(null,null)==DisplayObservation<Double>(null,false))
+    check(displayObservation(90.0,91.0)==DisplayObservation(91.0,true))
+    check(short.valuation(freshQuote(90.0,1000,10000,14001))==null)
+    println("PASS: position display valuation, partial size, commissions and stale quote rejection; retained display is not fresh")
 }

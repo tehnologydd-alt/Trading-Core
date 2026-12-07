@@ -139,12 +139,12 @@ private enum class Screen(val title: String) {
                     CoreSettingsItem("timeline","Система и диагностика","Фоновая работа, резервное копирование"){settingsTab=2}
                     CoreSettingsItem("bell","Уведомления","События по режимам и типам"){settingsTab=3}
                     CoreSettingsItem("wallet","Подключения и торговые настройки","LIVE / DEMO"){settings=false;tab=Screen.TRADING.name}
-                    InfoCard("Trading Core","Версия 0.24.4 · Android 8+")
+                    InfoCard("Trading Core","Версия 0.24.5 · Android 8+")
                 }else when(settingsTab) {
                     0 -> FilterPanel(filters)
                     1 -> RiskPanel(paper)
                     3 -> NotificationSettingsPanel()
-                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — отдельное реальное исполнение с явным включением."); InfoCard("Trading Core","Версия 0.24.4 · Android 8+ · Локальное математическое ядро · адаптация оценок по проверенным VIRTUAL-результатам.") }
+                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — отдельное реальное исполнение с явным включением."); InfoCard("Trading Core","Версия 0.24.5 · Android 8+ · Локальное математическое ядро · адаптация оценок по проверенным VIRTUAL-результатам.") }
                 }
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
@@ -201,11 +201,11 @@ private enum class Screen(val title: String) {
                         if(a.uncertain>0) InfoCard("Разрыв данных", "Новые виртуальные входы заблокированы. Остаток зарезервирован до восстановления синхронного потока; затем закрывается по наблюдаемой цене.")
                         val live=positions.filter { it.status!=PaperStatus.CLOSED }
  
-                        live.forEach { p ->
+                        live.forEach { p -> key(a.sessionId,p.id){
                             val m=markets[p.asset]
                             val q=if(BookExecution.usesBook(p.id))m?.executionBook?.takeIf{freshQuote(m.price,m.depthAge,m.sampledElapsedMs,quoteClock)!=null&&m.depthAge!=null&&m.sampledElapsedMs!=null&&m.depthAge+(quoteClock-m.sampledElapsedMs).coerceAtLeast(0) in 0..1000}?.let{BookExecution.exitQuote(p,it)} else freshQuote(m?.price,m?.tradeAge,m?.sampledElapsedMs,quoteClock)
                             PositionTile(p,positionForecasts[p.id],q)
-                        }
+                        }}
                         TextButton(onClick={historyMode="VIRTUAL";tab=Screen.HISTORY.name}){Text("История закрытых сделок")}
                     }
                     }

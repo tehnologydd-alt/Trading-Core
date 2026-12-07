@@ -74,7 +74,7 @@ import core.LiveCycleRecord
     var showConnection by remember(environment){mutableStateOf(false)}
     if(live&&configured){
         OutlinedButton(onClick={showConnection=!showConnection},modifier=Modifier.fillMaxWidth()){Text(if(showConnection)"Скрыть подключение Binance" else "Подключение Binance LIVE")}
-        if(stale)Text(error?:"Снимок счёта устарел",color=Amber,style=MaterialTheme.typography.bodySmall)
+        Text(if(stale)error?:"Снимок счёта устарел" else "Счёт подключён",color=if(stale)Amber else MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
     if(!live||!configured||showConnection){
     SectionHeading("Binance $mode",if(live)"USDⓈ-M Futures · реальный счёт" else "USDⓈ-M Futures · тестовое исполнение")
@@ -139,8 +139,8 @@ import core.LiveCycleRecord
                 }
             }
             if(configured){Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("Автообновление · 5 сек",modifier=Modifier.weight(1f));Switch(checked=autoRefresh,onCheckedChange={autoRefresh=it},enabled=!busy)}}
-            if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
-            error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
+            Box(Modifier.fillMaxWidth().height(4.dp)){if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())}
+            Text(error?:" ",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.labelSmall,minLines=2,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
     }
 
@@ -194,11 +194,11 @@ import core.LiveCycleRecord
         }}
         CoreListSection("Обычные ордера","Binance $mode",s.orders.size,"layers",
             if(s.orders.isEmpty())if(visualStale)"Последний снимок без ордеров · требуется обновление" else "Нет открытых ордеров" else if(visualStale)"Данные устарели" else null,visualStale)
-        s.orders.forEach{DemoOrderCard(it)}
+        s.orders.forEach{key(mode,it.symbol,it.id){DemoOrderCard(it)}}
         val conditional=s.conditionalOrders
         CoreListSection("Условные ордера","TP/SL и другие algo-ордера",conditional?.size,"target",
             when{conditional==null->s.conditionalError?:"Не проверены";conditional.isEmpty()->if(visualStale)"Последний снимок без условных ордеров · требуется обновление" else "Нет открытых условных ордеров";visualStale->"Данные устарели";else->null},visualStale||conditional==null)
-        conditional?.forEach{DemoOrderCard(it)}
+        conditional?.forEach{key(mode,"algo",it.symbol,it.id){DemoOrderCard(it)}}
     }
     if(displayed==null)CoreListSection("Позиции и ордера","Binance $mode",glyph="layers",empty=if(configured)"Ожидается снимок счёта" else "Подключите счёт для получения данных",warning=true)
     CoreDetails("Обновление и режим исполнения","$mode обновляется последовательно каждые 5 секунд после успешного запроса, при ошибках — с паузой до 60 секунд. Автообновление работает на открытом экране $mode. Данные не смешиваются с виртуальной статистикой. ${if(live)"Реальные заявки отправляются только после включения входов LIVE." else "DEMO: автоматический тестовый контур или ручная проверка при выключенной автоматике."} Virtual продолжает работать независимо.")

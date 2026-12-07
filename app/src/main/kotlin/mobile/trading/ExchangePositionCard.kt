@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import core.ExchangePositionMath
 import java.math.BigDecimal
@@ -93,7 +94,7 @@ private fun decimal(v:String?)=v?.toBigDecimalOrNull()
                 StatusPill(p.side,if(p.side=="LONG")Positive else Negative)
             }
             Text(mode+" · "+(if(p.marginType.isBlank())"тип маржи не получен" else p.marginType)+" · "+(p.leverage.ifBlank{"—"})+"×",style=MaterialTheme.typography.labelMedium)
-            if(stale)Text("Снимок устарел · требуется обновление",color=Amber,style=MaterialTheme.typography.bodySmall)
+            Text(if(stale)"Снимок устарел · требуется обновление" else "Снимок счёта получен",color=if(stale)Amber else MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall,maxLines=1,overflow=TextOverflow.Ellipsis)
             if(mode=="LIVE"&&liveCycle!=null)Text("Связанный цикл LIVE · "+liveCycle.phase.name+" · плечо плана "+liveCycle.plan.leverage+"×",style=MaterialTheme.typography.labelSmall)
             if(mode=="DEMO")Text(if(owner!=null)"Связанный цикл · "+owner.optString("phase") else "Связь с прогнозом не подтверждена",color=if(owner!=null&&!stale)Positive else Amber,style=MaterialTheme.typography.labelSmall)
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
@@ -111,24 +112,23 @@ private fun decimal(v:String?)=v?.toBigDecimalOrNull()
             LaunchedEffect(Unit){while(true){kotlinx.coroutines.delay(500);clock=android.os.SystemClock.elapsedRealtime()}}
             val now=maxOf(clock,android.os.SystemClock.elapsedRealtime())
             val ws=streamQuote?.takeIf{it.fresh(now)}
-            val quote=ws?.quote?:p.top
-            val age=ws?.ageMs?:p.topAgeMs
-            val elapsed=ws?.sampledElapsed?:p.topSampleElapsed
-            val quoteFresh=quote!=null&&age!=null&&elapsed!=null&&now-elapsed in 0..(5000L-age)
+            val restFresh=p.top!=null&&p.topAgeMs!=null&&p.topSampleElapsed!=null&&now-p.topSampleElapsed in 0..(5000L-p.topAgeMs)
+            val candidate=if(ws!=null)ws.quote to "WS" else if(restFresh) p.top?.let{it to "REST"} else null
+            val shown=retainedDisplay(candidate,mode,p.symbol,p.positionSide,p.side,p.entry)
+            val quote=(shown.value?:p.top?.let{it to "REST"})?.first
+            val source=(shown.value?.second?:if(p.top!=null)"REST" else "—")
+            val quoteFresh=shown.fresh
             HorizontalDivider()
-            Text("Стакан "+mode+" · BID / ASK · "+if(ws!=null)"WS" else "REST",style=MaterialTheme.typography.titleSmall)
-            if(quote!=null){
-                PositionLine("BID · продажа",displayDecimal(quote.bid,8)+" USDT")
-                PositionLine("Объём BID",displayDecimal(quote.bidQty,12)+" "+asset)
-                PositionLine("ASK · покупка",displayDecimal(quote.ask,8)+" USDT")
-                PositionLine("Объём ASK",displayDecimal(quote.askQty,12)+" "+asset)
-                PositionLine("Спред",displayDecimal(quote.spread,8)+" USDT")
-                if(quoteFresh){
-                    val long=p.side=="LONG"
-                    PositionLine("Ориентир выхода "+if(long)"BID" else "ASK",displayDecimal(quote.exitPrice(long),8)+" USDT")
-                    if(qty>quote.exitQty(long))Text("Объём позиции больше видимого объёма лучшей цены.",color=Amber,style=MaterialTheme.typography.labelSmall)
-                }else Text("Снимок стакана устарел",color=Amber,style=MaterialTheme.typography.labelSmall)
-            }else Text("Свежий стакан "+mode+" не подтверждён",color=Amber,style=MaterialTheme.typography.bodySmall)
+            Text("Стакан "+mode+" · BID / ASK · "+source,style=MaterialTheme.typography.titleSmall)
+            Text(if(quoteFresh)"Котировка актуальна" else if(quote!=null)"Последний стакан · устарел" else "Ожидаем стакан",color=if(quoteFresh)Positive else Amber,style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
+            PositionLine("BID · продажа",quote?.let{displayDecimal(it.bid,8)+" USDT"}?:"—")
+            PositionLine("Объём BID",quote?.let{displayDecimal(it.bidQty,12)+" "+asset}?:"—")
+            PositionLine("ASK · покупка",quote?.let{displayDecimal(it.ask,8)+" USDT"}?:"—")
+            PositionLine("Объём ASK",quote?.let{displayDecimal(it.askQty,12)+" "+asset}?:"—")
+            PositionLine("Спред",quote?.let{displayDecimal(it.spread,8)+" USDT"}?:"—")
+            val long=p.side=="LONG"
+            PositionLine("Ориентир выхода "+if(long)"BID" else "ASK",quote?.let{displayDecimal(it.exitPrice(long),8)+" USDT"}?:"—")
+            Text(if(!quoteFresh)"Ориентир не актуален" else if(quote!=null&&qty>quote.exitQty(long))"Недостаточная глубина лучшей цены" else "Видимая глубина получена",color=if(!quoteFresh||quote!=null&&qty>quote.exitQty(long))Amber else MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
             Text("Котировки не подтверждают исполнения. Статусы ордеров проверяются отдельно.",style=MaterialTheme.typography.labelSmall)
             PositionLine("Безубыток Binance",displayDecimal(decimal(p.breakEven),5))
             if(p.marginType.equals("ISOLATED",true))PositionLine("Изолированный кошелёк",displayDecimal(decimal(p.isolatedWallet))+" USDT")
