@@ -179,6 +179,60 @@ class LedgerIntegrationTest {
             assertEquals(19,ledger.writableDatabase.version)
         }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
     }
+    @Test fun preEntryLearningUsesOnlyFrozenCompletePreEntryEvidence(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val name="integration-preentry-learning.db";val file=context.getDatabasePath(name)
+        SQLiteDatabase.deleteDatabase(file)
+        var ledger=SqlLedger(context,name)
+        val start=System.currentTimeMillis()-120_000L
+        val key=SignalKey("BTCUSDT",60_000,Setup.BREAKOUT,Phase.RANGE,Side.LONG)
+        val parts=List(6){60.0}
+        try{
+            fun add(suffix:String,measured:Long?,partialAfter:Boolean=false,archive:Boolean=false,pending:Boolean=false,model:Int=2):String{
+                val c=Candidate("book:preentry:"+suffix,key,start,100.0,90.0,listOf(110.0,120.0,130.0))
+                val f=ForecastLifecycle().start(StoredForecast(c,OutcomeMode.WORKING),start+1000)
+                ledger.trackingTransaction{
+                    insertForecast(f.stored)
+                    saveTracked(f)
+                    saveQuality(c.id,ForecastQuality(start+1000,List(5){60.0}+null))
+                    if(measured!=null)saveCurrentQuality(c.id,ForecastQuality(measured,parts,20))
+                    if(partialAfter)saveCurrentQuality(c.id,ForecastQuality(start+49_000,List(5){50.0}+null))
+                    saveTracked(f.copy(status=ForecastStatus.ACTIVE,enteredAt=start+50_000,entry=100.0))
+                    // A refresh after the model entry must not replace evidence.
+                    saveCurrentQuality(c.id,ForecastQuality(start+51_000,List(6){99.0},20))
+                    val tx=this as PaperTransaction
+                    val p=PaperPosition(c.id,key.asset,key.side,start+50_100,100.0,3.0,.0005)
+                    if(pending)tx.savePaperPosition(p)
+                    tx.savePaperPosition(p.copy(status=PaperStatus.CLOSED,remaining=0.0,realized=2.0,hits=1,endedAt=start+60_000,exit=100.0,closeReason="BREAK_EVEN"))
+                }
+                if(archive)ledger.writableDatabase.execSQL("DELETE FROM quality_context WHERE id=? AND kind='PRE_ENTRY_FULL'",arrayOf(c.id))
+                if(model!=2)ledger.writableDatabase.execSQL("UPDATE forecast_quality SET model=? WHERE id=?",arrayOf(model,c.id))
+                return c.id
+            }
+            val good=add("good",start+45_000,partialAfter=true)
+            add("old",start+5_000)
+            add("missing",null)
+            add("archive",start+45_000,archive=true)
+            add("pending",start+45_000,pending=true)
+            add("v1",start+45_000,model=1)
+            ledger.close();ledger=SqlLedger(context,name)
+            assertNull(ledger.quality(good)!!.score)
+            assertNull(ledger.qualityContext(good,"CURRENT")!!.score)
+            assertEquals(60.0,ledger.qualityContext(good,"PRE_ENTRY_FULL")!!.score!!,0.000001)
+            val study=ledger.preEntryStudies(System.currentTimeMillis()+1000)[Setup.BREAKOUT.name]!!.single()
+            assertEquals(1,study.sample)
+            assertEquals(1,study.counts["ELIGIBLE"])
+            assertEquals(1,study.counts["INVALID_TIME"])
+            assertEquals(1,study.counts["NO_FULL_PREENTRY"])
+            assertEquals(1,study.counts["ARCHIVE_CURRENT"])
+            assertEquals(1,study.counts["FUNDING"])
+            assertEquals(1,study.counts["LEGACY_MODEL"])
+            assertEquals(5,study.issues.size)
+            assertEquals(1,study.fit.validation)
+            assertEquals(0,study.fit.training)
+            assertEquals(0,ledger.analyticsProgress(System.currentTimeMillis()+1000)[Setup.BREAKOUT.name]!!.single().verified)
+        }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
+    }
     @Test fun adaptiveSnapshotKeepsBaselineWhenTrainingIsUnavailable(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val name="integration-adaptive-quality.db";val file=context.getDatabasePath(name)

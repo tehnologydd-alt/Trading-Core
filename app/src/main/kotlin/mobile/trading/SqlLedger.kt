@@ -237,6 +237,61 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
             TrainingProgress(setup,tf,version,count.first,count.second,count.third,AdaptiveQuality.fit(rows.asReversed(),now))
         }.groupBy{it.setup}
     }
+    /** Isolated retrospective fit of frozen pre-entry snapshots, never used by order routing.
+     *  Older CURRENT rows have no compatible capture-version guarantee; report, don't mix them.
+     */
+    @Synchronized internal fun preEntryStudies(now:Long):Map<String,List<PreEntryStudy>>{
+        val db=readableDatabase
+        val groups=db.rawQuery("SELECT DISTINCT setup,tf,version FROM forecast WHERE route='WORKING' ORDER BY setup,tf,version",null).use{c->
+            buildList{while(c.moveToNext())add(Triple(c.getString(0),c.getLong(1),c.getString(2)))}
+        }
+        val full=QualityComponent.entries.joinToString(" AND "){"c."+it.column+" BETWEEN 0 AND 100"}
+        val archiveFull=QualityComponent.entries.joinToString(" AND "){"cur."+it.column+" BETWEEN 0 AND 100"}
+        val base="""WITH evidence AS (
+            SELECT f.id,f.asset,t.published,t.entered,p.opened,p.ended,v.closed,v.net_r,c.measured,
+            c.structure,c.higher,c.liquidity,c.impulse,c.entry,c.experience,
+            CASE
+                WHEN p.id IS NULL AND t.status IN ('WAITING','ACTIVE') THEN 'WAITING'
+                WHEN p.id IS NULL THEN 'NO_EXECUTION'
+                WHEN p.status='OPEN' THEN 'OPEN'
+                WHEN p.status!='CLOSED' OR p.remaining!=0 THEN 'UNVERIFIED'
+                WHEN funding.state IN ('OPEN','PENDING') THEN 'FUNDING'
+                WHEN v.id IS NULL THEN 'NO_RESULT'
+                WHEN v.closed>=? THEN 'NOT_YET'
+                WHEN q.id IS NULL THEN 'NO_MEASUREMENT'
+                WHEN q.model!=2 THEN 'LEGACY_MODEL'
+                WHEN t.entered IS NULL OR t.published IS NULL THEN 'NO_ENTRY_TIME'
+                WHEN c.id IS NULL AND ($archiveFull) THEN 'ARCHIVE_CURRENT'
+                WHEN c.id IS NULL OR NOT ($full) OR c.structure IS NULL OR c.higher IS NULL OR c.liquidity IS NULL OR c.impulse IS NULL OR c.entry IS NULL OR c.experience IS NULL THEN 'NO_FULL_PREENTRY'
+                WHEN c.measured<=t.published OR c.measured>=t.entered OR c.measured>=p.opened OR t.entered-c.measured>30000 OR p.ended IS NULL OR p.ended<p.opened OR v.closed<p.ended OR v.closed<=c.measured THEN 'INVALID_TIME'
+                ELSE 'ELIGIBLE'
+            END AS reason,COALESCE(a.result,'') AS entry_audit
+            FROM forecast f
+            LEFT JOIN tracking t ON t.id=f.id
+            LEFT JOIN paper_position p ON p.id=f.id
+            LEFT JOIN virtual_funding_state funding ON funding.id=f.id
+            LEFT JOIN virtual_filter_result v ON v.id=f.id AND v.mode='WORKING'
+            LEFT JOIN forecast_quality q ON q.id=f.id
+            LEFT JOIN quality_context c ON c.id=q.id AND c.kind='PRE_ENTRY_FULL'
+            LEFT JOIN quality_context cur ON cur.id=q.id AND cur.kind='CURRENT'
+            LEFT JOIN virtual_entry_audit a ON a.id=f.id
+            WHERE f.route='WORKING' AND f.setup=? AND f.tf=? AND f.version=?
+        ) """
+        return groups.map{(setup,tf,version)->
+            val args=arrayOf(now.toString(),setup,tf.toString(),version)
+            val counts=db.rawQuery(base+"SELECT reason,COUNT(*) FROM evidence GROUP BY reason",args).use{c->
+                buildMap{while(c.moveToNext())put(c.getString(0),c.getInt(1))}
+            }
+            val rows=db.rawQuery(base+"SELECT measured,closed,structure,higher,liquidity,impulse,entry,experience,net_r FROM evidence WHERE reason='ELIGIBLE' ORDER BY measured DESC,id DESC LIMIT 240",args).use{c->buildList{while(c.moveToNext()){
+                val sample=AdaptiveSample(c.getLong(0),c.getLong(1),(2..7).map{c.getDouble(it)},c.getDouble(8))
+                if(sample.valid)add(sample)
+            }}}
+            val issues=db.rawQuery(base+"SELECT asset,id,reason,entry_audit FROM evidence WHERE reason NOT IN ('ELIGIBLE','WAITING','OPEN') ORDER BY COALESCE(closed,ended,published,0) DESC,id DESC LIMIT 20",args).use{c->
+                buildList{while(c.moveToNext())add(PreEntryIssue(c.getString(0),c.getString(1),c.getString(2),c.getString(3)))}
+            }
+            PreEntryStudy(setup,tf,version,counts,rows.size,AdaptiveQuality.fit(rows.asReversed(),now),issues)
+        }.groupBy{it.setup}
+    }
     @Synchronized internal fun pairReviews(now:Long):Map<String,List<VariantReview>>{
         val db=readableDatabase
         val groups=db.rawQuery("SELECT DISTINCT f.setup,f.tf,f.version,p.variant FROM execution_pair p JOIN forecast f ON f.id=p.id ORDER BY f.setup,f.tf,f.version,p.variant",null).use{c->buildList{while(c.moveToNext())add(listOf(c.getString(0),c.getString(1),c.getString(2),c.getString(3)))}} 
@@ -376,7 +431,13 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
             if(tracked(id)?.status!=ForecastStatus.WAITING)return
             if(!db.rawQuery("SELECT 1 FROM forecast_quality WHERE id=?",arrayOf(id)).use{it.moveToFirst()})return
             val previous=db.rawQuery("SELECT MAX(measured) FROM quality_context WHERE id=?",arrayOf(id)).use{it.moveToFirst();it.getLong(0)}
-            if(value.measured>previous)saveContext(id,"CURRENT",value)
+            if(value.measured>previous){
+                saveContext(id,"CURRENT",value)
+                // Keep the latest complete refresh even if a later refresh loses a component.
+                // Existing CURRENT rows remain archive evidence, not silently reclassified.
+                val compatible=db.rawQuery("SELECT 1 FROM forecast_quality WHERE id=? AND model=?",arrayOf(id,ForecastQuality.MODEL.toString())).use{it.moveToFirst()}
+                if(compatible&&value.score!=null)saveContext(id,"PRE_ENTRY_FULL",value)
+            }
         }
         override fun saveQuality(id:String,value:ForecastQuality){
             db.insertOrThrow("forecast_quality",null,ContentValues().apply{
