@@ -37,7 +37,7 @@ internal class LiveEntryQueueDb(context:Context):SQLiteOpenHelper(context.applic
     }}
 }
 internal data class LiveEntrySelection(val armedAt:Long=0,val account:String="",val manual:String?=null,val generation:Long=0,val detail:String="Автопроверка выключена")
-internal data class LiveFollowHealth(val lastChecked:Long=0,val detail:String="Нет сверки")
+internal data class LiveFollowHealth(val lastChecked:Long=0,val detail:String="Нет сверки",val requiresReview:Boolean=false,val external:Boolean=false)
 internal object LiveEntryControl{
     private val mutable=MutableStateFlow(LiveEntrySelection())
     val state=mutable.asStateFlow()
@@ -46,8 +46,8 @@ internal object LiveEntryControl{
     private val healthState=MutableStateFlow(LiveFollowHealth())
     val health=healthState.asStateFlow()
     fun setBusy(value:Boolean){busy.value=value}
-    fun report(detail:String,checked:Boolean){
-        healthState.value=LiveFollowHealth(if(checked)System.currentTimeMillis() else healthState.value.lastChecked,detail.take(180))
+    fun report(detail:String,checked:Boolean,requiresReview:Boolean=false,external:Boolean=false,reset:Boolean=false){
+        healthState.value=LiveFollowHealth(if(checked)System.currentTimeMillis() else if(reset)0L else healthState.value.lastChecked,detail.take(180),requiresReview,external)
     }
     @Synchronized fun disarm(){mutable.value=LiveEntrySelection(generation=mutable.value.generation+1)}
     @Synchronized fun auto(account:String){require(account.matches(Regex("[a-f0-9]{64}")));mutable.value=LiveEntrySelection(System.currentTimeMillis(),account,generation=mutable.value.generation+1,detail="Ожидание нового прогноза")}
@@ -66,19 +66,38 @@ internal class LiveEntryCoordinator(private val runtime:TradingRuntime){
                 try{
                     // Existing cycles are always serviced, regardless of entry mode or arming.
                     val active=executor.follow()
-                    LiveEntryControl.report(if(active)"Сверка цикла выполнена" else "Нет активного цикла",active)
-                    if(!active&&runtime.wantsMonitoring()&&(selection.armedAt>0||selection.manual!=null)){
+                    // The executor reports whether protection, not just the REST call, was verified.
+                    val external=if(active)false else reviewExternalPosition()
+                    if(!active&&!external&&runtime.wantsMonitoring()&&(selection.armedAt>0||selection.manual!=null)){
                         LiveEntryControl.setBusy(true)
                         try{tick(selection)}finally{LiveEntryControl.setBusy(false)}
                     }
                 }catch(e:CancellationException){throw e}catch(e:Exception){
                     val detail=e.message?.take(180)?:"LIVE: требуется сверка"
-                    LiveEntryControl.report(detail,false)
+                    LiveEntryControl.report(detail,false,requiresReview=true)
                     LiveEntryControl.note(selection.generation,detail)
                 }
                 delay(1500)
             }
         }finally{LiveEntryControl.setBusy(false);LiveEntryControl.disarm();LiveEntryControl.report("Исполнитель остановлен",false)}
+    }
+    private fun reviewExternalPosition():Boolean{
+        val observed=runtime.liveObserver.state.value
+        val snapshot=observed.snapshot
+        val fresh=vault.exists()&&observed.account.isNotBlank()&&observed.error==null&&snapshot!=null&&System.currentTimeMillis()-snapshot.received in 0..30_000L
+        val previous=LiveEntryControl.health.value
+        if(fresh&&snapshot!!.positions.isNotEmpty()){
+            val selection=LiveEntryControl.state.value
+            if(selection.armedAt>0||selection.manual!=null)LiveEntryControl.disarm()
+            LiveEntryControl.report("Позиция без сохранённого управляемого цикла: "+snapshot.positions.joinToString{it.symbol}+". Перехват не выполнен.",false,requiresReview=true,external=true,reset=true)
+            return true
+        }
+        if(!fresh&&vault.exists()&&previous.external){
+            LiveEntryControl.report("Последняя сторонняя позиция: нет свежего снимка счёта",false,requiresReview=true,external=true,reset=true)
+            return true
+        }
+        LiveEntryControl.report("Нет активного сохранённого цикла",false,reset=true)
+        return false
     }
     private suspend fun tick(selection:LiveEntrySelection){
         if(!runtime.status.value.running||!runtime.wantsMonitoring()||FullBackup.blocked(context)||!vault.exists()){LiveEntryControl.disarm();return}
@@ -143,8 +162,8 @@ private suspend fun selectedAccount(context:Context):String=withContext(Dispatch
     }
     Text("LIVE · реальное исполнение",style=MaterialTheme.typography.titleSmall)
     Text(control.detail,style=MaterialTheme.typography.bodySmall)
-    Text("Сопровождение: "+health.detail,style=MaterialTheme.typography.bodySmall)
-    if(health.lastChecked>0)Text("Последняя сверка: "+java.util.Date(health.lastChecked),style=MaterialTheme.typography.labelSmall)
+    Text("Сопровождение: "+health.detail,style=MaterialTheme.typography.bodySmall,color=if(health.requiresReview)Amber else MaterialTheme.colorScheme.onSurfaceVariant)
+    if(health.lastChecked>0)Text("Последняя подтверждённая сверка: "+java.util.Date(health.lastChecked),style=MaterialTheme.typography.labelSmall)
     if(auto)Button(onClick={if(control.armedAt>0)LiveEntryControl.disarm()else confirm=true},enabled=monitor.running&&runtime.wantsMonitoring()&&DemoVault(context,AccountEnvironment.LIVE).exists()){Text(if(control.armedAt>0)"Остановить новые входы" else "Включить автоторговлю LIVE")}
     if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("Включить реальные сделки LIVE?")},text={Text("Приложение будет открывать реальные позиции Binance по новым рабочим прогнозам с текущим профилем риска. Плечо актива может быть изменено на выбранное в приложении до входа. Одна управляемая позиция за раз. Остановка новых входов не прекращает сопровождение.")},confirmButton={TextButton(onClick={confirm=false;scope.launch{try{val a=selectedAccount(context);check(runtime.status.value.running&&runtime.wantsMonitoring()&&LivePreparationStore(context).mode()=="AUTO");LiveEntryControl.auto(a);error=null}catch(e:CancellationException){throw e}catch(e:Exception){error=e.message}}}){Text("Включить LIVE")}},dismissButton={TextButton(onClick={confirm=false}){Text("Отмена")}})
     error?.let{Text(it,color=Amber)}
