@@ -90,8 +90,12 @@ fun main(){
     check(runCatching{driver.step(original,empty,true)}.isFailure)
     check(record.state.phase==LiveCyclePhase.ENTRY_PENDING&&record.revision==1L)
     check(driver.step(original,empty,true)==LiveDriverResult.CONFLICT)
-    check(LiveCycleDriver(storage,transport).step(record,empty,true)==LiveDriverResult.DISPATCHED)
-    check(calls==listOf(LiveCommandKind.ENTER,LiveCommandKind.LOOKUP_ENTRY))
+    val pendingRecord=record
+    repeat(100){
+        check(LiveCycleDriver(storage,transport).step(record,empty,true)==LiveDriverResult.IDLE)
+    }
+    check(record==pendingRecord)
+    check(calls==listOf(LiveCommandKind.ENTER))
     val disabled=object:LiveCycleTransport{
         override fun supports(command:LiveCommand)=false
         override fun dispatch(record:LiveCycleRecord,command:LiveCommand)=error("unsupported")
