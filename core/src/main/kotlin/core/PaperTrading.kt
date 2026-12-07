@@ -54,7 +54,7 @@ class PaperEngine(private val notional: Double = 100.0, private val feeRate: Dou
             val leverage=policy?.leverage?:1
             val quantity=if(policy?.sizing==PositionSizing.FIXED_MARGIN){
                 val q=policy.maxNotional*leverage/entry
-                if(q*unitRisk>a.balance*policy.riskPercent/100||q*unitRisk>policy.dailyLoss+minOf(0.0,rt.closedNetSince(time/86_400_000*86_400_000)))return
+                if(q*unitRisk>a.balance*policy.riskPercent/100||q*unitRisk>policy.dailyLoss+minOf(0.0,rt?.closedNetSince(time/86_400_000*86_400_000)?:0.0))return
                 q
             }else if(policy==null) notional/entry else minOf(policy.maxNotional*leverage/entry, a.balance*policy.riskPercent/100/unitRisk, a.available/(entry*(1.0/leverage+feeRate)))
             if(!quantity.isFinite() || quantity<=0 || a.available+1e-9<quantity*entry*(1.0/leverage+feeRate)) return
