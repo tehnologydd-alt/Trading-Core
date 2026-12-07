@@ -37,11 +37,17 @@ class LedgerIntegrationTest {
             assertEquals("PENDING",done.state)
             ledger.trackingTransaction{saveExecutionPair(done)}
             assertEquals(0,ledger.executionPairStats(0)[Setup.BREAKOUT.name]!!.single().verified)
+            assertEquals(0,ledger.pairReviews(600_001)[Setup.BREAKOUT.name]!!.single().review.n)
             ledger.close();ledger=SqlLedger(context,name)
             val job=checkNotNull(ledger.pendingPair(600_000))
             ledger.settlePair(job,emptyList(),emptyList(),600_000)
             val stats=ledger.executionPairStats(0)[Setup.BREAKOUT.name]!!.single()
             assertEquals(1,stats.verified)
+            val review=ledger.pairReviews(600_001)[Setup.BREAKOUT.name]!!.single().review
+            assertEquals(1,review.n)
+            assertEquals(PairReviewStage.COLLECTING,review.stage)
+            assertEquals(stats.altR!!-stats.baseR!!,checkNotNull(review.secondDelta),0.000001)
+            assertEquals(0,ledger.pairReviews(600_000)[Setup.BREAKOUT.name]!!.single().review.n)
             assertEquals(done.left.realized/pair.budget,stats.baseR!!,0.000001)
             assertEquals(done.right.realized/pair.budget,stats.altR!!,0.000001)
             assertEquals(before,ledger.trackingTransaction{(this as RiskTransaction).paperAccount()})
@@ -193,6 +199,11 @@ class LedgerIntegrationTest {
             ledger.close();ledger=SqlLedger(context,name)
             assertEquals(snapshot,ledger.adaptiveQuality(c.id))
             assertEquals(snapshot,ledger.adaptiveOverview()[Setup.BREAKOUT.name])
+            val progress=ledger.analyticsProgress(1000)[Setup.BREAKOUT.name]!!.single()
+            assertEquals(1,progress.measured)
+            assertEquals(1,progress.complete)
+            assertEquals(0,progress.verified)
+            assertEquals(AdaptiveReason.NOT_ENOUGH,progress.fit.reason)
             assertTrue(ledger.adaptiveForward(0).isEmpty())
         }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
     }
