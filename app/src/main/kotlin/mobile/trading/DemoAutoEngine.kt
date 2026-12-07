@@ -20,7 +20,10 @@ internal class DemoAutoStore(private val context:Context){
     private val p=context.getSharedPreferences("demo_auto_v1",Context.MODE_PRIVATE)
     fun enabled()=p.getBoolean("enabled",false)
     fun handoffEnabled()=p.getBoolean("handoff",false)
-    fun enableHandoff(v:Boolean){synchronized(DemoExecutionLock){check(p.edit().putBoolean("handoff",v).commit())}}
+    fun enableHandoff(v:Boolean){
+        if(!v){check(p.edit().putBoolean("handoff",false).commit());return}
+        synchronized(DemoExecutionLock){check(p.edit().putBoolean("handoff",true).commit())}
+    }
     fun armedAt()=p.getLong("armed",0)
     fun lastAttempt()=p.getLong("attempt",0)
     // Legacy single cycle remains readable until first successful atomic write of v2 state.
@@ -346,6 +349,7 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
             .put("plan",JSONArray(levels.allocation.map{JSONObject().put("p",plain(it.price)).put("q",plain(it.qty))}))
             .put("account",account).put("marketSource","DEMO").put("index",0).put("actualLeverage",lev.toString()).put("marginType",config.optString("marginType"))
             .put("tick",plain(rules.tick)).put("feeRate",plain(fee)).put("breakEven",true).put("beState","WAITING")
+        if(!store.handoffEnabled()||!runtime.wantsMonitoring())return true
         store.begin(s,now)
         store.message("DEMO: существующий вход "+symbol+" принят; выставляется защита")
         follow(api,s)
