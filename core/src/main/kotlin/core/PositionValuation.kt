@@ -14,3 +14,9 @@ fun PaperPosition.valuation(quote:Double?):PositionValuation? {
     val exitFee=market*feeRate
     return PositionValuation(market,floating,exitFee,realized+floating-exitFee)
 }
+
+
+/** UI-only retained value. A cached observation never becomes fresh again by being displayed. */
+data class DisplayObservation<T:Any>(val value:T?,val fresh:Boolean)
+fun <T:Any> displayObservation(previous:T?,current:T?):DisplayObservation<T> =
+    DisplayObservation(current?:previous,current!=null)
