@@ -266,10 +266,16 @@ class LedgerIntegrationTest {
                 val pending=LiveCycle.decide(state,LiveCycleEvidence(1000,d("0"),true,openOwned=emptySet()),true).next
                 assertTrue(db.commit(original,pending))
                 assertFalse(db.commit(original,pending))
+                assertEquals(listOf(0L,1L),db.revisions(account,p.signal).map{it.revision})
             }
             LiveCycleDb(context,name).use{db->
                 val current=checkNotNull(db.get(account,p.signal))
                 assertEquals(1L,current.revision)
+                val journal=db.revisions(account,p.signal)
+                assertEquals(listOf(0L,1L),journal.map{it.revision})
+                assertEquals(original.state,journal.first().state)
+                assertEquals(current.state,journal.last().state)
+                assertTrue(db.revisions("b".repeat(64),p.signal).isEmpty())
                 assertEquals(LiveCyclePhase.ENTRY_PENDING,current.state.phase)
                 assertEquals(LiveCommandKind.LOOKUP_ENTRY,LiveCycle.decide(current.state,LiveCycleEvidence(2000,d("0"),true),true).command?.kind)
                 assertNull(db.get("b".repeat(64),p.signal))

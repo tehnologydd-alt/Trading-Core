@@ -44,7 +44,11 @@ internal class TradingRuntime private constructor(val context:Context) {
     fun requestStop(){
         LiveEntryControl.disarm()
         setWanted(false)
-        setStatus(status.value.copy(detail="Новые входы LIVE выключены · ожидание завершения управляемых циклов"))
+        // Stop new DEMO entries as well; existing DEMO cycles continue their own reconciliation.
+        val disabled=runCatching{DemoAutoStore(context).enable(false)}.isSuccess
+        val detail=if(disabled)"Новые входы LIVE и DEMO выключены · ожидание завершения управляемых циклов" else "Наблюдение выключено · не удалось сохранить отключение автовхода DEMO"
+        setStatus(status.value.copy(detail=detail))
+        if(!disabled)rememberStop(detail)
     }
     fun setStatus(status:MonitorStatus){mutable.value=status}
     fun lastStopReason()=prefs.getString("last_stop_reason",null)

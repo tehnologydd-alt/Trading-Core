@@ -77,10 +77,10 @@ internal object FullBackup {
         j.optJSONObject("liveRisk")?.let{policy(it)};require(j.optString("liveMode","MANUAL") in setOf("MANUAL","AUTO"))
         j.optJSONObject("manual")?.let{val i=intent(it);require(DemoOrderProtocol.terminal(i.status)&&i.symbol.matches(Regex("[A-Z0-9]{1,20}USDT"))&&i.account.matches(Regex("[a-f0-9]{64}")))}
     }
-    private fun checkDb(f:File,version:Int){
+    private fun checkDb(f:File,version:Int,legacyLiveCycle:Boolean=false){
         require(f.length() in 1..MAX)
         SQLiteDatabase.openDatabase(f.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{db->
-            check(db.version==version||(version==19&&db.version in 10..18)){"Версия "+f.name+" несовместима"}
+            check(db.version==version||(version==19&&db.version in 10..18)||(legacyLiveCycle&&version==3&&db.version==2)){"Версия "+f.name+" несовместима"}
             db.rawQuery("PRAGMA integrity_check",null).use{check(it.moveToFirst()&&it.getString(0)=="ok"&&!it.moveToNext()){"Повреждена "+f.name}}
             db.rawQuery("PRAGMA foreign_key_check",null).use{check(!it.moveToFirst()){"Нарушены связи "+f.name}}
         }
@@ -103,14 +103,14 @@ internal object FullBackup {
         LiveOrderJournal(r.context).use{snapshot(it,File(dir,liveNames[1]),2)}
         LiveValidationJournal(r.context).use{snapshot(it,File(dir,liveNames[2]),1)}
         LiveEntryQueueDb(r.context).use{snapshot(it,File(dir,liveNames[3]),1)}
-        LiveCycleDb(r.context).use{snapshot(it,File(dir,liveNames[4]),2)}
+        LiveCycleDb(r.context).use{snapshot(it,File(dir,liveNames[4]),3)}
         val j=settings(r);verifySettings(j);File(dir,"settings.json").writeText(j.toString())
         names.forEach{f->java.io.RandomAccessFile(File(dir,f),"rw").use{it.fd.sync()}}
     }
     private fun validate(dir:File):JSONObject{
         dbNames.zip(listOf(19,19,2,1)).forEach{(n,v)->checkDb(File(dir,n),v)}
         if(archiveNames(dir)==names){
-            liveNames.zip(listOf(1,2,1,1,2)).forEach{(n,v)->checkDb(File(dir,n),v)}
+            liveNames.zip(listOf(1,2,1,1,3)).forEach{(n,v)->checkDb(File(dir,n),v,n==liveNames[4])}
             SQLiteDatabase.openDatabase(File(dir,liveNames[4]).absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{db->
                 db.rawQuery("SELECT account,signal,mode,revision,state,phase FROM cycles",null).use{c->while(c.moveToNext()){
                     val state=LiveCycleCodec.decode(c.getString(4))
@@ -122,16 +122,19 @@ internal object FullBackup {
         val j=JSONObject(File(dir,"settings.json").readText());verifySettings(j)
         return j
     }
-    private fun replaceRows(helper:SQLiteOpenHelper,file:File,tables:List<String>){
+    private fun replaceRows(helper:SQLiteOpenHelper,file:File,tables:List<String>,legacyLiveCycle:Boolean=false){
         val db=helper.writableDatabase
         db.execSQL("ATTACH DATABASE ? AS restored",arrayOf(file.absolutePath))
         try{
             db.beginTransaction()
             try{
                 fun schema(prefix:String)=db.rawQuery("SELECT type,name,sql FROM "+prefix+".sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY type,name",null).use{c->buildList{while(c.moveToNext())add(Triple(c.getString(0),c.getString(1),c.getString(2).trim()))}}
-                check(schema("main")==schema("restored")){"Схема "+file.name+" не совпадает"}
+                val mainSchema=schema("main");val sourceSchema=schema("restored")
+                val legacy=legacyLiveCycle&&sourceSchema.none{it.second=="cycle_revisions"}
+                check(if(legacy)mainSchema.filter{it.second!="cycle_revisions"}==sourceSchema else mainSchema==sourceSchema){"Схема "+file.name+" не совпадает"}
                 tables.asReversed().forEach{db.execSQL("DELETE FROM main."+it)}
-                tables.forEach{db.execSQL("INSERT INTO main."+it+" SELECT * FROM restored."+it)}
+                tables.filterNot{legacy&&it=="cycle_revisions"}.forEach{db.execSQL("INSERT INTO main."+it+" SELECT * FROM restored."+it)}
+                if(legacy)db.execSQL("INSERT INTO main.cycle_revisions(account,signal,revision,recorded,state) SELECT account,signal,revision,updated,state FROM main.cycles")
                 db.setTransactionSuccessful()
             }finally{db.endTransaction()}
         }finally{db.execSQL("DETACH DATABASE restored")}
@@ -149,7 +152,7 @@ internal object FullBackup {
             LiveOrderJournal(c).use{replaceRows(it,File(dir,liveNames[1]),listOf("orders","algo_orders"))}
             LiveValidationJournal(c).use{replaceRows(it,File(dir,liveNames[2]),listOf("validation"))}
             LiveEntryQueueDb(c).use{replaceRows(it,File(dir,liveNames[3]),listOf("queue"))}
-            LiveCycleDb(c).use{replaceRows(it,File(dir,liveNames[4]),listOf("cycles","settlements"))}
+            LiveCycleDb(c).use{replaceRows(it,File(dir,liveNames[4]),listOf("cycles","settlements","cycle_revisions"),true)}
         }
         DemoRiskStore(c,{PaperManager(r.ledger).risk()}).save(policy(j.getJSONObject("risk")))
         j.optJSONObject("liveRisk")?.let{LivePreparationStore(c).risk.save(policy(it))}
