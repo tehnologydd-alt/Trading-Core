@@ -47,7 +47,8 @@ internal fun loadForecastExecutions(context:Context,ledger:SqlLedger,ids:Set<Str
     if(ids.isEmpty())return emptyMap()
     val (paper,audit,budget)=ledger.trackingTransaction{
         val tx=this as RiskTransaction
-        Triple(ids.associateWith{tx.paperPosition(it)},ids.associateWith{virtualEntry(it)},VirtualChartBudget(tx.paperAccount(),tx.riskPolicy()))
+        val now=System.currentTimeMillis()
+        Triple(ids.associateWith{tx.paperPosition(it)},ids.associateWith{virtualEntry(it)},VirtualChartBudget(tx.paperAccount(),tx.riskPolicy(),tx.closedNetSince(now/86_400_000L*86_400_000L),now))
     }
     val live=runCatching{
         val (api,key)=DemoVault(context,AccountEnvironment.LIVE).read()
