@@ -19,6 +19,13 @@ object VirtualEntryWindow{
         VirtualEntryResult.IOC_PRICE,VirtualEntryResult.EXCHANGE_MINIMUM)
     fun active(f:TrackedForecast,now:Long)=f.status==ForecastStatus.ACTIVE&&f.hits==0&&
         f.enteredAt?.let{now-it in 0..DURATION}==true
+    /** Interpret stale saved retry state without inventing an execution. */
+    fun visibleResult(f:TrackedForecast,recorded:VirtualEntryResult?,now:Long):VirtualEntryResult?{
+        if(recorded!=VirtualEntryResult.WAITING_RETRY)return recorded
+        if(f.status!=ForecastStatus.ACTIVE||f.hits>0||f.enteredAt==null)return VirtualEntryResult.RETRY_CANCELLED
+        if(now-f.enteredAt>DURATION)return VirtualEntryResult.RETRY_EXPIRED
+        return recorded
+    }
     fun inside(f:TrackedForecast,p:Double):Boolean{
         val c=f.candidate
         return p.isFinite()&&if(c.key.side==Side.LONG)p>c.invalidation&&p<c.targets.first()

@@ -10,7 +10,10 @@ import core.*
 import java.math.BigDecimal
 import org.json.JSONObject
 
-@Composable internal fun ForecastExecutionPanel(info:ForecastExecution?,now:Long,candidate:Candidate){
+@Composable internal fun ForecastExecutionPanel(info:ForecastExecution?,now:Long,f:TrackedForecast){
+    val candidate=f.candidate
+    val entryAudit=VirtualEntryWindow.visibleResult(f,info?.virtualEntry,now)
+    val asset=candidate.key.asset.removeSuffix("USDT")
     var expanded by remember{mutableStateOf(false)}
     val p=info?.paper
     val s=info?.demo
@@ -38,8 +41,10 @@ import org.json.JSONObject
     }
     val virtualText=when{
         info==null->"Загрузка"
-        p==null&&info.virtualEntry==VirtualEntryResult.WAITING_RETRY->"Ожидает входа · до 30 с"
-        p==null&&info.virtualEntry==VirtualEntryResult.SHADOW_OPENED->"Теневой контроль"
+        p==null&&entryAudit==VirtualEntryResult.WAITING_RETRY->"Ожидает входа · до 30 с"
+        p==null&&entryAudit==VirtualEntryResult.RETRY_EXPIRED->"Вход пропущен · время истекло"
+        p==null&&entryAudit==VirtualEntryResult.RETRY_CANCELLED->"Вход не состоялся · отменён"
+        p==null&&entryAudit==VirtualEntryResult.SHADOW_OPENED->"Теневой контроль"
         p==null->"Не открывалась"
         p.status==PaperStatus.OPEN->"Открыта · симуляция"
         p.status==PaperStatus.UNVERIFIED->"Разрыв данных"
@@ -50,11 +55,23 @@ import org.json.JSONObject
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
         Text("VIRTUAL");Text(virtualText,color=if(p?.status==PaperStatus.OPEN)Positive else if(p?.status==PaperStatus.UNVERIFIED)Amber else MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.labelMedium)
     }
+    if(p!=null){
+        ExecutionVolume(asset,BigDecimal.valueOf(p.quantity),BigDecimal.valueOf(p.entry),p.leverage,BigDecimal.valueOf(p.remaining),if(p.status==PaperStatus.UNVERIFIED)"Последний известный остаток" else "Остаток")
+    }else if(info!=null)Text("Объём исполнения: — · позиции нет",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
         Text("DEMO");Text(demoText,color=if(open&&phase!="DONE")Positive else if(s!=null&&phase!="DONE")Amber else MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.labelMedium)
     }
+    if(s!=null){
+        val avg=s.optString("avgPrice").toBigDecimalOrNull()?.takeIf{it.signum()>0}
+        val leverage=s.optString("actualLeverage").toIntOrNull()?.takeIf{it>0}
+        if(filled?.signum()==1)ExecutionVolume(asset,filled,avg,leverage,if(phase=="DONE"&&verifiedFlat)BigDecimal.ZERO else remaining?.takeIf{fresh&&phase!="DONE"},"Остаток по сверке")
+        else {
+            val planned=s.optString("qty").toBigDecimalOrNull()
+            Text("Объём исполнения: "+(filled?.stripTrailingZeros()?.toPlainString()?: "—")+" "+asset+(planned?.let{" · заявка "+it.stripTrailingZeros().toPlainString()+" "+asset}?: ""),style=MaterialTheme.typography.labelSmall)
+        }
+    }else if(info!=null)Text("Объём исполнения: — · нет связанного ордера",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
     if(p==null&&info!=null&&AccountEnvironment.forForecast(candidate.id)==AccountEnvironment.LIVE){
-        val reason=when(info.virtualEntry){
+        val reason=when(entryAudit){
             VirtualEntryResult.OPENED,VirtualEntryResult.ALREADY_OPEN->"Вход зарегистрирован · позиция недоступна"
             VirtualEntryResult.SHADOW_OPENED->"Фильтр: отдельная контрольная симуляция без влияния на баланс"
             VirtualEntryResult.DISABLED->"Виртуальный автовход выключен"
@@ -73,7 +90,7 @@ import org.json.JSONObject
             VirtualEntryResult.EXCHANGE_MINIMUM->"Объём не проходит фильтры Binance или недостаточна видимая ликвидность"
             VirtualEntryResult.INVALID_QUANTITY->"Недопустимый объём"
             VirtualEntryResult.SHADOW_LIMIT->"Достигнут лимит контрольных позиций"
-            VirtualEntryResult.WAITING_RETRY->"Ожидание свежего стакана и допустимой цены · повторная проверка до 30 с"
+            VirtualEntryResult.WAITING_RETRY->"Ожидание свежего стакана и допустимой цены · осталось "+(((VirtualEntryWindow.DURATION-(now-(f.enteredAt?:now))).coerceIn(0,VirtualEntryWindow.DURATION)+999)/1000)+" с"
             VirtualEntryResult.RETRY_EXPIRED->"Окно виртуального входа истекло · за 30 с подходящие условия не получены"
             VirtualEntryResult.RETRY_CANCELLED->"Ожидание входа отменено · цель/стоп, разрыв данных или отключение счёта"
             null->"Причина не записана (старый прогноз или попытки входа ещё не было)"
@@ -104,7 +121,8 @@ import org.json.JSONObject
         else->live.phase.name
     },style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}
     if(live!=null){
-        Text("LIVE · объём входа "+live.filled.toPlainString()+" · средняя цена "+(live.average?.toPlainString()?:"—"),style=MaterialTheme.typography.bodySmall)
+        if(live.filled.signum()>0)ExecutionVolume(asset,live.filled,live.average,live.plan.leverage,if(live.phase==LiveCyclePhase.DONE)BigDecimal.ZERO else null,"Остаток по сверке",plannedLeverage=true)
+        else Text("Исполнено: "+live.filled.stripTrailingZeros().toPlainString()+" "+asset+" · план "+live.plan.quantity.stripTrailingZeros().toPlainString()+" "+asset,style=MaterialTheme.typography.labelSmall)
         if(live.phase!=LiveCyclePhase.DONE){
             Text("LIVE · плечо плана "+live.plan.leverage+"× · цели "+live.allocation.size+" из "+live.plan.targets.size,style=MaterialTheme.typography.bodySmall)
             if(live.filled.signum()>0&&live.allocation.isEmpty())Text("Фактический план TP ещё не подтверждён",color=Amber)
@@ -120,6 +138,7 @@ import org.json.JSONObject
             Text("P&L "+liveResult.getString("pnl")+" · комиссия "+liveResult.getString("fees")+" · funding "+liveResult.getString("funding")+" USDT",style=MaterialTheme.typography.labelSmall)
         }else if(live.phase==LiveCyclePhase.DONE&&live.filled.signum()>0)Text("LIVE · "+(liveResult?.optString("reason")?.ifBlank{"Ожидается сверка"}?:"Ожидается сверка"),color=Amber,style=MaterialTheme.typography.bodySmall)
     }
+    if(live==null&&info!=null)Text("Объём исполнения: — · нет связанного цикла",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
     if(s!=null&&phase!="DONE"){
         val slAt=s.optLong("slCheckedAt",0)
         val slFresh=slAt>0&&now-slAt in 0..30_000
@@ -182,6 +201,15 @@ import org.json.JSONObject
             }
         }
     }
+}
+@Composable private fun ExecutionVolume(asset:String,quantity:BigDecimal,entry:BigDecimal?,leverage:Int?,remaining:BigDecimal?,remainingLabel:String,plannedLeverage:Boolean=false){
+    fun qty(v:BigDecimal)=v.stripTrailingZeros().toPlainString()
+    fun money(v:BigDecimal)=v.setScale(4,java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+    val nominal=entry?.takeIf{it.signum()>0}?.multiply(quantity)
+    val margin=nominal?.let{n->leverage?.takeIf{it>0}?.let{n.divide(BigDecimal(it),8,java.math.RoundingMode.HALF_UP)}}
+    Text("Объём входа: "+qty(quantity)+" "+asset+(leverage?.let{" · "+it+"×"+(if(plannedLeverage)" (план)" else "")}?: ""),style=MaterialTheme.typography.bodySmall)
+    if(nominal!=null)Text("Номинал входа: "+money(nominal)+" USDT"+(margin?.let{" · маржа ≈ "+money(it)+" USDT"}?: ""),style=MaterialTheme.typography.labelSmall)
+    if(remaining!=null)Text(remainingLabel+": "+qty(remaining)+" "+asset,style=MaterialTheme.typography.labelSmall)
 }
 @Composable private fun TextPlaceholder(label:String,value:String){Text(label+": "+value,style=MaterialTheme.typography.bodySmall)}
 

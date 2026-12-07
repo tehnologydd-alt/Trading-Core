@@ -48,7 +48,7 @@ private object CandleHistory {
     var selected by rememberSaveable(c.id){mutableStateOf(sources.first())}
     val source=selected.takeIf{it in sources}?:sources.first()
     if(sources.size>1)CoreSegments(sources,source){selected=it}
-    val levels=remember(f,execution,source){forecastChartPlan(f,execution,source)}
+    val levels=forecastChartPlan(f,execution,source)
     if(source=="DEMO"&&demo!=null){
         LaunchedEffect(c.id){onAudit(null)}
         key(c.id,"demo"){DemoCandleView(f,demo,demoActive,initiallyExpanded,levels)}
