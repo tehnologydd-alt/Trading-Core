@@ -73,3 +73,26 @@ object AdaptiveDeployment {
         return DeploymentDecision(if(ok)DeploymentStage.ACTIVE else DeploymentStage.REJECTED,n)
     }
 }
+
+
+/** Read-only evidence for an existing paired variant; neither creates nor changes orders. */
+data class PairEvidence(val id:String,val opened:Long,val verified:Long,val baseline:Double,val alternative:Double){
+    val valid get()=id.isNotBlank()&&opened>0&&verified>=opened&&baseline.isFinite()&&alternative.isFinite()&&(alternative-baseline).isFinite()
+}
+enum class PairReviewStage{COLLECTING,NOT_IMPROVED,CONSISTENT}
+data class PairReview(val n:Int,val firstCount:Int,val secondCount:Int,val firstDelta:Double?,val secondDelta:Double?,val stage:PairReviewStage)
+object PairEvidenceReview{
+    const val WINDOW=30
+    fun evaluate(input:List<PairEvidence>,now:Long):PairReview{
+        val rows=input.filter{it.valid&&it.verified<now}.sortedWith(compareBy<PairEvidence>{it.opened}.thenBy{it.id}).distinctBy{it.id}.takeLast(240)
+        val second=rows.takeLast(WINDOW)
+        val split=second.firstOrNull()?.opened?:now
+        // No outcome confirmed in the second observation window may enter the first.
+        val first=rows.dropLast(second.size).filter{it.verified<split}.takeLast(WINDOW)
+        fun delta(v:List<PairEvidence>)=v.takeIf{it.isNotEmpty()}?.map{it.alternative-it.baseline}?.average()?.takeIf{it.isFinite()}
+        val a=delta(first);val b=delta(second)
+        val stage=if(first.size<WINDOW||second.size<WINDOW)PairReviewStage.COLLECTING
+            else if(a!=null&&b!=null&&a>0&&b>0)PairReviewStage.CONSISTENT else PairReviewStage.NOT_IMPROVED
+        return PairReview(rows.size,first.size,second.size,a,b,stage)
+    }
+}
