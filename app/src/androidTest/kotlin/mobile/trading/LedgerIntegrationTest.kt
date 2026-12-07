@@ -248,6 +248,39 @@ class LedgerIntegrationTest {
             assertEquals(quality,ledger.quality(c.id))
         }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
     }
+    @Test fun liveCycleLegacyMigrationKeepsOnlyKnownRevision(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val name="integration-live-cycle-migration.db";val file=context.getDatabasePath(name)
+        SQLiteDatabase.deleteDatabase(file)
+        fun d(v:String)=v.toBigDecimal()
+        val rules=VirtualSymbolRules(d("0.1"),d("0.1"),d("100000"),d("0.1"),d("0.1"),d("100"),d("0.1"),d("0.1"),d("100"),d("5"))
+        val p=LiveOrderPlan("book:migration","BTCUSDT","BUY",d("100"),d("90"),listOf(d("1"),d("1"),d("1")),listOf(d("110"),d("120"),d("130")),1,d("0.0005"))
+        val account="a".repeat(64)
+        val state=LiveCycleState(p,LiveIntentIdentity.forSignal(account,p.signal),rules)
+        val original=LiveCycleRecord(account,"MANUAL",0,state)
+        try{
+            LiveCycleDb(context,name).use{db->
+                assertTrue(db.prepare(original,1000))
+                val pending=LiveCycle.decide(state,LiveCycleEvidence(1000,d("0"),true,openOwned=emptySet()),true).next
+                assertTrue(db.commit(original,pending))
+            }
+            SQLiteDatabase.openDatabase(file.absolutePath,null,SQLiteDatabase.OPEN_READWRITE).use{db->
+                db.execSQL("DROP TABLE cycle_revisions")
+                db.version=2
+            }
+            LiveCycleDb(context,name).use{db->
+                val migrated=checkNotNull(db.get(account,p.signal))
+                assertEquals(1L,migrated.revision)
+                assertEquals(LiveCyclePhase.ENTRY_PENDING,migrated.state.phase)
+                val row=db.revisions(account,p.signal).single()
+                assertEquals(1L,row.revision)
+                assertEquals(migrated.state,row.state)
+                assertEquals(3,db.readableDatabase.version)
+                assertFalse(db.prepare(original,2000))
+                assertEquals(1,db.revisions(account,p.signal).size)
+            }
+        }finally{SQLiteDatabase.deleteDatabase(file)}
+    }
     @Test fun liveCycleCompareAndSetSurvivesReopen(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val name="integration-live-cycle.db";val file=context.getDatabasePath(name)
