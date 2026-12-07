@@ -17,7 +17,8 @@ data class LiveCycleEvidence(
     val targets:Map<String,LiveOrderObservation> = emptyMap(),val exit:LiveOrderObservation?=null,
     val quote:BigDecimal?=null,val quoteTime:Long?=null,val reachedStage:Int=0,
     val openOwned:Set<String>?=null,val overlappingStopsSupported:Boolean=false,
-    val missingStops:Set<String> = emptySet(),val missingTargets:Set<String> = emptySet()
+    val missingStops:Set<String> = emptySet(),val missingTargets:Set<String> = emptySet(),
+    val positionAverage:BigDecimal?=null
 )
 data class LiveCycleState(
     val plan:LiveOrderPlan,val identity:String,val rules:VirtualSymbolRules,
@@ -104,6 +105,8 @@ object LiveCycle{
             return change(s.copy(filled=o.executed,average=avg,allocation=allocation(s,o.executed,avg).orEmpty()),LiveCyclePhase.NEED_STOP,"Вход подтверждён; требуется SL")
         }
         val qty=amount(s,e)?:return hold(s,"Нет подтверждённого остатка или изменён объём позиции")
+        if(qty.signum()>0&&e.positionAverage!=null&&s.average?.compareTo(e.positionAverage)!=0)
+            return hold(s,"Фактическая средняя цена позиции отличается от сохранённого входа; требуется сверка")
         // A terminal IOC fill with an initially empty position snapshot must not become a false close.
         if(qty.signum()==0){
             if(s.phase==LiveCyclePhase.NEED_STOP&&s.flatSince==null)return hold(s,"Ожидается подтверждение позиции после IOC")
@@ -195,6 +198,53 @@ object LiveCycle{
             }
             else->hold(s,"Состояние требует проверки")
         }
+    }
+}
+
+/** A successful API response does not necessarily mean verified protection. */
+enum class LiveReconciliationStatus { VERIFIED, PENDING, REVIEW }
+data class LiveReconciliation(val status:LiveReconciliationStatus,val detail:String)
+object LiveReconciliationCheck {
+    fun assess(s:LiveCycleState,e:LiveCycleEvidence):LiveReconciliation{
+        fun review(detail:String)=LiveReconciliation(LiveReconciliationStatus.REVIEW,detail)
+        fun pending(detail:String)=LiveReconciliation(LiveReconciliationStatus.PENDING,detail)
+        if(!e.ownedOnly||e.position==null)return review("Принадлежность позиции или ордеров не подтверждена")
+        val qty=e.position.abs()
+        if(s.phase==LiveCyclePhase.REVIEW)return review("Торговый цикл требует ручной сверки")
+        if(qty.signum()==0)return if(s.phase==LiveCyclePhase.DONE&&e.openOwned?.isEmpty()==true)
+            LiveReconciliation(LiveReconciliationStatus.VERIFIED,"Закрытие и отсутствие собственных ордеров подтверждены")
+            else pending("Ожидается сверка нулевого остатка")
+        if(s.phase==LiveCyclePhase.ENTRY_PENDING)return pending("Ожидается подтверждение фактического входа")
+        if(e.position.signum()!=(if(s.plan.side=="BUY")1 else -1)||qty>s.filled)
+            return review("Направление или объём позиции не совпадают с сохранённым циклом")
+        if(e.positionAverage!=null&&s.average?.compareTo(e.positionAverage)!=0)
+            return review("Средняя цена позиции изменилась извне")
+        fun verifiedStop(id:String?,price:BigDecimal?):Boolean{
+            if(id==null||price==null)return false
+            val o=e.stops[id]?:return false
+            return o.clientId==id&&o.symbol==s.plan.symbol&&o.positionSide=="BOTH"&&o.side==s.opposite&&o.closePosition&&o.status=="NEW"&&o.price.compareTo(price)==0&&e.openOwned?.contains(id)==true
+        }
+        if(!verifiedStop(s.activeStop,s.activePrice)){
+            return if(s.phase in setOf(LiveCyclePhase.NEED_STOP,LiveCyclePhase.STOP_PENDING)&&s.activeStop==null)
+                pending("Первичный SL ещё не подтверждён")
+                else if(s.phase in setOf(LiveCyclePhase.REPLACE_PENDING,LiveCyclePhase.RETIRE_PENDING)&&verifiedStop(s.pendingStop,s.pendingPrice))
+                    pending("Новый SL подтверждён; замена ещё не завершена")
+                else review("Действующий SL не подтверждён")
+        }
+        if(s.phase!=LiveCyclePhase.MONITOR)return pending("SL подтверждён; ожидается завершение "+s.phase.name)
+        if(s.targetIndex!=s.allocation.size||s.allocation.isEmpty())return review("Распределение целей не подтверждено")
+        var closed=BigDecimal.ZERO
+        for(i in s.allocation.indices){
+            val id=s.child("t"+i)
+            val o=e.targets[id]?:return review("Нет подтверждения TP"+(i+1))
+            if(o.clientId!=id||o.symbol!=s.plan.symbol||o.positionSide!="BOTH"||o.side!=s.opposite||!o.reduceOnly||
+                o.quantity.compareTo(s.allocation[i].qty)!=0||o.status !in setOf("NEW","PARTIALLY_FILLED","FILLED")||
+                (o.status!="FILLED"&&e.openOwned?.contains(id)!=true))
+                return review("Параметры или статус TP"+(i+1)+" не подтверждены")
+            closed+=o.executed
+        }
+        if((s.filled-closed).compareTo(qty)!=0)return review("Остаток не совпадает с подтверждёнными исполнениями целей")
+        return LiveReconciliation(LiveReconciliationStatus.VERIFIED,"Позиция, SL, TP и остаток подтверждены")
     }
 }
 
