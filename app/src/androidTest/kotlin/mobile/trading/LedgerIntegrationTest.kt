@@ -509,6 +509,50 @@ class LedgerIntegrationTest {
             assertEquals(6,manager.rows().single().total)
         }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
     }
+    @Test fun virtualRetryAuditTransitionsAndRepairsLegacyRows(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val name="integration-entry-audit-"+java.util.UUID.randomUUID()+".db"
+        val file=context.getDatabasePath(name)
+        var ledger=SqlLedger(context,name)
+        val now=System.currentTimeMillis()
+        fun candidate(id:String)=Candidate("book:"+id,SignalKey("BTCUSDT",60_000,Setup.BREAKOUT,Phase.RANGE,Side.LONG),now-90_000L,100.0,90.0,listOf(110.0,120.0,130.0))
+        try{
+            fun seed(id:String,hits:Int=0,entered:Long=now-60_000L):TrackedForecast{
+                val c=candidate(id)
+                val stored=ForecastCoordinator(ledger).register(c)
+                val f=ForecastLifecycle().start(stored,now-80_000L).copy(status=ForecastStatus.ACTIVE,enteredAt=entered,entry=100.0,hits=hits)
+                ledger.trackingTransaction{saveTracked(f);saveVirtualEntry(c.id,VirtualEntryResult.WAITING_RETRY)}
+                return f
+            }
+            val expired=seed("expiry")
+            ledger.trackingTransaction{
+                saveVirtualEntry(expired.candidate.id,VirtualEntryResult.RETRY_EXPIRED)
+                assertEquals(VirtualEntryResult.RETRY_EXPIRED,virtualEntry(expired.candidate.id))
+                saveVirtualEntry(expired.candidate.id,VirtualEntryResult.WAITING_RETRY)
+                saveVirtualEntry(expired.candidate.id,VirtualEntryResult.OPENED)
+                assertEquals(VirtualEntryResult.RETRY_EXPIRED,virtualEntry(expired.candidate.id))
+            }
+            val missed=seed("legacy-hit",2)
+            val old=seed("legacy-timeout")
+            val opened=seed("legacy-filled",1)
+            val pending=seed("valid-wait",entered=now)
+            ledger.trackingTransaction{
+                (this as PaperTransaction).savePaperPosition(PaperPosition(opened.candidate.id,"BTCUSDT",Side.LONG,now-59_000L,100.0,0.3,.0005,targetPlan=listOf(0.1,0.1,0.1)))
+                assertEquals(VirtualEntryResult.WAITING_RETRY,virtualEntry(opened.candidate.id))
+            }
+            ledger.close()
+            ledger=SqlLedger(context,name)
+            ledger.trackingTransaction{
+                assertEquals(VirtualEntryResult.RETRY_CANCELLED,virtualEntry(missed.candidate.id))
+                assertEquals(VirtualEntryResult.RETRY_EXPIRED,virtualEntry(old.candidate.id))
+                assertEquals(VirtualEntryResult.OPENED,virtualEntry(opened.candidate.id))
+                assertEquals(VirtualEntryResult.WAITING_RETRY,virtualEntry(pending.candidate.id))
+                assertNotNull((this as PaperTransaction).paperPosition(opened.candidate.id))
+                assertNull(paperPosition(missed.candidate.id))
+                assertNull(paperPosition(old.candidate.id))
+            }
+        }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
+    }
     @Test fun adoptedDemoCycleSurvivesRestartAndDisarming(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val name="integration-demo-handoff-"+java.util.UUID.randomUUID().toString()
