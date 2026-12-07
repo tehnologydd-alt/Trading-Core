@@ -48,6 +48,53 @@ class LedgerIntegrationTest {
             assertNull(ledger.pendingPair(700_000))
         }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
     }
+    @Test fun verifiedTradeBreakdownUsesActualTranchesAndSeparateNeutralOutcomes(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val name="integration-outcome-breakdown.db";val file=context.getDatabasePath(name)
+        SQLiteDatabase.deleteDatabase(file)
+        var ledger=SqlLedger(context,name)
+        try{
+            val key=SignalKey("DOGEUSDT",60_000,Setup.BREAKOUT,Phase.RANGE,Side.LONG)
+            fun forecast(suffix:String):Candidate{
+                val c=Candidate("book:breakdown:"+suffix,key,100,100.0,90.0,listOf(110.0,120.0,130.0))
+                assertNotNull(ForecastTracker(ledger).publish(c,200))
+                return c
+            }
+            fun closed(suffix:String,hits:Int,net:Double,plan:List<Double>,reason:String){
+                val c=forecast(suffix)
+                ledger.trackingTransaction{
+                    (this as PaperTransaction).savePaperPosition(PaperPosition(c.id,key.asset,key.side,210,100.0,3.0,.0005,hits=hits,remaining=0.0,realized=net,status=PaperStatus.CLOSED,endedAt=300,exit=100.0,closeReason=reason,targetPlan=plan))
+                }
+            }
+            closed("partial-profit",1,2.0,listOf(1.0,1.0,1.0),"BREAK_EVEN")
+            closed("zero",0,0.0,listOf(1.0,1.0,1.0),"STOP")
+            closed("loss",0,-2.0,listOf(1.0,1.0,1.0),"STOP")
+            closed("one-target",1,3.0,listOf(3.0),"TARGETS")
+            closed("all-targets",3,6.0,listOf(1.0,1.0,1.0),"TARGETS")
+            val archived=forecast("no-position")
+            ledger.writableDatabase.execSQL("INSERT INTO virtual_filter_result(id,closed,net_r,mode) VALUES(?,?,?,?)",arrayOf<Any>(archived.id,300L,-.1,"WORKING"))
+            val pending=forecast("pending-funding")
+            ledger.trackingTransaction{
+                val tx=this as PaperTransaction
+                val p=PaperPosition(pending.id,key.asset,key.side,210,100.0,3.0,.0005,targetPlan=listOf(1.0,1.0,1.0))
+                tx.savePaperPosition(p)
+                tx.savePaperPosition(p.copy(status=PaperStatus.CLOSED,remaining=0.0,hits=3,realized=8.0,endedAt=300,exit=130.0,closeReason="TARGETS"))
+            }
+            forecast("no-execution")
+            ledger.close();ledger=SqlLedger(context,name)
+            for(model in listOf(null,1,2)){
+                val row=ledger.qualityStats(0,model=model).single()
+                assertEquals(8,row.forecasts)
+                assertEquals(6,row.results)
+                assertEquals(3,row.wins)
+                assertEquals(2,row.losses)
+                assertEquals(1,row.neutral)
+                assertEquals(5,row.knownTargets)
+                assertEquals(listOf(3,1,1),row.targetHits)
+                assertEquals(listOf(5,4,4),row.targetEligible)
+            }
+        }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
+    }
     @Test fun strategyQualityHistoryIncludesV1AndV2AndPartialScores(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val name="integration-strategy-quality-archive.db";val file=context.getDatabasePath(name)
