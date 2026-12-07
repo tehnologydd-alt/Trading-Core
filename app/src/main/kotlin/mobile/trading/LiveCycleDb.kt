@@ -46,16 +46,35 @@ internal object LiveCycleCodec{
             j.getInt("targetIndex"),j.os("activeStop"),j.od("activePrice"),j.os("pendingStop"),j.od("pendingPrice"),j.getInt("pendingStage"),j.getInt("stage"),j.ol("flatSince"),j.getString("message"))
     }
 }
-internal class LiveCycleDb(context:Context,databaseName:String="live_cycles.db"):SQLiteOpenHelper(context.applicationContext,databaseName,null,2),LiveCyclePersistence{
+internal data class LiveRevision(val revision:Long,val time:Long,val state:LiveCycleState)
+internal class LiveCycleDb(context:Context,databaseName:String="live_cycles.db"):SQLiteOpenHelper(context.applicationContext,databaseName,null,3),LiveCyclePersistence{
     override fun onCreate(db:SQLiteDatabase){
         db.execSQL("CREATE TABLE cycles (account TEXT NOT NULL,signal TEXT NOT NULL,mode TEXT NOT NULL,revision INTEGER NOT NULL,state TEXT NOT NULL,phase TEXT NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(account,signal))")
         createSettlements(db)
+        createRevisions(db)
     }
     private fun createSettlements(db:SQLiteDatabase){
         db.execSQL("CREATE TABLE settlements (account TEXT NOT NULL,signal TEXT NOT NULL,checked INTEGER NOT NULL,status TEXT NOT NULL,result TEXT NOT NULL,PRIMARY KEY(account,signal))")
     }
+    private fun createRevisions(db:SQLiteDatabase){
+        db.execSQL("CREATE TABLE cycle_revisions (account TEXT NOT NULL,signal TEXT NOT NULL,revision INTEGER NOT NULL,recorded INTEGER NOT NULL,state TEXT NOT NULL,PRIMARY KEY(account,signal,revision))")
+    }
     override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int){
-        require(oldVersion==1&&newVersion==2);createSettlements(db)
+        require(oldVersion in 1..2&&newVersion==3)
+        if(oldVersion==1)createSettlements(db)
+        createRevisions(db)
+        // Only the last known state is recoverable from the legacy schema.
+        db.execSQL("INSERT INTO cycle_revisions(account,signal,revision,recorded,state) SELECT account,signal,revision,updated,state FROM cycles")
+    }
+    private fun appendRevision(db:SQLiteDatabase,account:String,signal:String,revision:Long,now:Long,state:LiveCycleState){
+        db.insertOrThrow("cycle_revisions",null,ContentValues().apply{
+            put("account",account);put("signal",signal);put("revision",revision);put("recorded",now);put("state",LiveCycleCodec.encode(state))
+        })
+    }
+    fun revisions(account:String,signal:String,limit:Int=100):List<LiveRevision>{
+        return readableDatabase.rawQuery("SELECT revision,recorded,state FROM cycle_revisions WHERE account=? AND signal=? ORDER BY revision DESC LIMIT ?",arrayOf(account,signal,limit.coerceIn(1,500).toString())).use{c->
+            buildList{while(c.moveToNext())add(LiveRevision(c.getLong(0),c.getLong(1),LiveCycleCodec.decode(c.getString(2))))}
+        }.asReversed()
     }
     fun settlements(account:String):Map<String,JSONObject> = readableDatabase.rawQuery("SELECT signal,result FROM settlements WHERE account=?",arrayOf(account)).use{c->buildMap{
         while(c.moveToNext())put(c.getString(0),JSONObject(c.getString(1)))
@@ -76,10 +95,15 @@ internal class LiveCycleDb(context:Context,databaseName:String="live_cycles.db")
     }
     fun prepare(record:LiveCycleRecord,now:Long):Boolean{
         require(record.revision==0L&&record.state.phase==LiveCyclePhase.READY&&now>0)
-        return writableDatabase.insertWithOnConflict("cycles",null,ContentValues().apply{
-            put("account",record.account);put("signal",record.state.plan.signal);put("mode",record.mode);put("revision",record.revision)
-            put("state",LiveCycleCodec.encode(record.state));put("phase",record.state.phase.name);put("updated",now)
-        },SQLiteDatabase.CONFLICT_IGNORE)!=-1L
+        val db=writableDatabase;db.beginTransaction()
+        try{
+            val ok=db.insertWithOnConflict("cycles",null,ContentValues().apply{
+                put("account",record.account);put("signal",record.state.plan.signal);put("mode",record.mode);put("revision",record.revision)
+                put("state",LiveCycleCodec.encode(record.state));put("phase",record.state.phase.name);put("updated",now)
+            },SQLiteDatabase.CONFLICT_IGNORE)!=-1L
+            if(ok){appendRevision(db,record.account,record.state.plan.signal,0,now,record.state);db.setTransactionSuccessful()}
+            return ok
+        }finally{db.endTransaction()}
     }
     private fun rows(where:String,args:Array<String>,suffix:String=""):List<LiveCycleRecord> =
         readableDatabase.rawQuery("SELECT account,mode,revision,state,signal,phase FROM cycles WHERE "+where+suffix,args).use{c->buildList{
@@ -105,10 +129,11 @@ internal class LiveCycleDb(context:Context,databaseName:String="live_cycles.db")
         db.beginTransaction()
         try{
             if(previous.state.phase==LiveCyclePhase.READY&&next.phase==LiveCyclePhase.ENTRY_PENDING&&hasActive())return false
+            val now=System.currentTimeMillis()
             val ok=db.update("cycles",ContentValues().apply{
-                put("revision",previous.revision+1);put("state",LiveCycleCodec.encode(next));put("phase",next.phase.name);put("updated",System.currentTimeMillis())
+                put("revision",previous.revision+1);put("state",LiveCycleCodec.encode(next));put("phase",next.phase.name);put("updated",now)
             },"account=? AND signal=? AND mode=? AND revision=? AND state=?",arrayOf(previous.account,previous.state.plan.signal,previous.mode,previous.revision.toString(),LiveCycleCodec.encode(previous.state)))==1
-            if(ok)db.setTransactionSuccessful()
+            if(ok){appendRevision(db,previous.account,previous.state.plan.signal,previous.revision+1,now,next);db.setTransactionSuccessful()}
             return ok
         }finally{db.endTransaction()}
     }
@@ -117,15 +142,20 @@ internal class LiveCycleDb(context:Context,databaseName:String="live_cycles.db")
     var expanded by remember{mutableStateOf(false)}
     var rows by remember{mutableStateOf<List<LiveCycleRecord>>(emptyList())}
     var error by remember{mutableStateOf(false)}
-    LaunchedEffect(expanded){
+    var audit by remember{mutableStateOf<Map<String,List<LiveRevision>>>(emptyMap())}
+    var selected by remember{mutableStateOf<String?>(null)}
+    LaunchedEffect(expanded,selected){
         if(!expanded)return@LaunchedEffect
         while(true){
             try{
-                rows=withContext(Dispatchers.IO){
+                val result=withContext(Dispatchers.IO){
                     val (api,key)=DemoVault(context,AccountEnvironment.LIVE).read()
-                    try{LiveCycleDb(context).use{it.latest(demoFingerprint(api))}}finally{key.fill(0)}
-                };error=false
-            }catch(e:CancellationException){throw e}catch(_:Exception){rows=emptyList();error=true}
+                    try{LiveCycleDb(context).use{db->
+                        val account=demoFingerprint(api)
+                        db.latest(account) to (selected?.let{mapOf(it to db.revisions(account,it))}?:emptyMap())
+                    }}finally{key.fill(0)}
+                };rows=result.first;audit=result.second;error=false
+            }catch(e:CancellationException){throw e}catch(_:Exception){rows=emptyList();audit=emptyMap();error=true}
             delay(3000)
         }
     }
@@ -142,6 +172,18 @@ internal class LiveCycleDb(context:Context,databaseName:String="live_cycles.db")
             Text("Исполнено "+r.state.filled.toPlainString()+" · ступень SL "+r.state.stage,style=MaterialTheme.typography.bodySmall)
             Text(r.state.message,style=MaterialTheme.typography.bodySmall)
             Text("Client ID "+r.state.identity+" · revision "+r.revision,style=MaterialTheme.typography.labelSmall)
+            OutlinedButton(onClick={selected=if(selected==p.signal)null else p.signal}){Text(if(selected==p.signal)"Скрыть журнал" else "Журнал состояния и SL")}
+            if(selected==p.signal){
+                val history=audit[p.signal].orEmpty()
+                if(history.firstOrNull()?.revision?.let{it>0}==true)Text("Ранние ревизии не сохранены или вне последних 100 записей.",color=Amber,style=MaterialTheme.typography.labelSmall)
+                history.forEach{h->
+                    val x=h.state
+                    Text("#"+h.revision+" · "+java.text.DateFormat.getDateTimeInstance().format(java.util.Date(h.time))+" · "+x.phase.name,style=MaterialTheme.typography.labelSmall)
+                    Text("SL: "+(x.activePrice?.toPlainString()?:"—")+" · ступень "+x.stage+" · ожидается "+(x.pendingPrice?.toPlainString()?:"—"),style=MaterialTheme.typography.bodySmall)
+                    Text(x.message,style=MaterialTheme.typography.labelSmall)
+                }
+                Text("Сохранённые состояния цикла, не отдельные подтверждения биржи. Последние 100 ревизий.",style=MaterialTheme.typography.labelSmall)
+            }
         }
     }
 }
