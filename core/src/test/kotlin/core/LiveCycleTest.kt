@@ -35,6 +35,16 @@ fun main(){
     }
     state=LiveCycle.decide(state,evidence).next
     check(state.phase==LiveCyclePhase.MONITOR)
+    val verified=evidence.copy(openOwned=evidence.stops.keys+evidence.targets.keys,positionAverage=d("99.5"))
+    check(LiveReconciliationCheck.assess(state,verified).status==LiveReconciliationStatus.VERIFIED)
+    check(LiveReconciliationCheck.assess(state,verified.copy(ownedOnly=false)).status==LiveReconciliationStatus.REVIEW)
+    check(LiveReconciliationCheck.assess(state,verified.copy(stops=emptyMap())).status==LiveReconciliationStatus.REVIEW)
+    check(LiveReconciliationCheck.assess(state,verified.copy(targets=emptyMap())).status==LiveReconciliationStatus.REVIEW)
+    check(LiveReconciliationCheck.assess(state,verified.copy(position=d("1"))).status==LiveReconciliationStatus.REVIEW)
+    check(LiveReconciliationCheck.assess(state,verified.copy(positionAverage=d("101"))).status==LiveReconciliationStatus.REVIEW)
+    check(LiveReconciliationCheck.assess(initial.next,position).status==LiveReconciliationStatus.PENDING)
+    val changed=LiveCycle.decide(state,verified.copy(positionAverage=d("101")))
+    check(changed.command==null&&changed.next.phase==state.phase)
     check(LiveCycle.decide(state,evidence.copy(ownedOnly=false)).command==null)
     val touched=evidence.copy(now=2000,quote=d("111"),quoteTime=2000,reachedStage=1)
     check(LiveCycle.decide(state,touched).command==null)
@@ -80,8 +90,12 @@ fun main(){
     check(runCatching{driver.step(original,empty,true)}.isFailure)
     check(record.state.phase==LiveCyclePhase.ENTRY_PENDING&&record.revision==1L)
     check(driver.step(original,empty,true)==LiveDriverResult.CONFLICT)
-    check(LiveCycleDriver(storage,transport).step(record,empty,true)==LiveDriverResult.DISPATCHED)
-    check(calls==listOf(LiveCommandKind.ENTER,LiveCommandKind.LOOKUP_ENTRY))
+    val pendingRecord=record
+    repeat(100){
+        check(LiveCycleDriver(storage,transport).step(record,empty,true)==LiveDriverResult.IDLE)
+    }
+    check(record==pendingRecord)
+    check(calls==listOf(LiveCommandKind.ENTER))
     val disabled=object:LiveCycleTransport{
         override fun supports(command:LiveCommand)=false
         override fun dispatch(record:LiveCycleRecord,command:LiveCommand)=error("unsupported")
