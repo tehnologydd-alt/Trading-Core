@@ -37,8 +37,17 @@ object LiveOrderCheck{
         val lev=BigDecimal(actualLeverage)
         val cap=minOf(BigDecimal("1000"),BigDecimal.valueOf(policy.maxNotional)*lev,exchangeCap)
         val unitRisk=(entry-stop).abs()+(entry+stop)*fee
-        val wanted=minOf(cap.divide(entry,18,RoundingMode.DOWN),budget.divide(unitRisk,18,RoundingMode.DOWN),
-            available.multiply(BigDecimal("0.95")).divide(entry*(BigDecimal.ONE.divide(lev,24,RoundingMode.CEILING)+fee),18,RoundingMode.DOWN),depth)
+        val availableQty=available.multiply(BigDecimal("0.95")).divide(entry*(BigDecimal.ONE.divide(lev,24,RoundingMode.CEILING)+fee),18,RoundingMode.DOWN)
+        val wanted=if(policy.sizing==PositionSizing.FIXED_MARGIN){
+            val nominal=BigDecimal.valueOf(policy.maxNotional)*lev
+            val requested=nominal.divide(entry,18,RoundingMode.DOWN)
+            require(nominal<=cap){"Фиксированная маржа: превышен лимит номинала (до 1000 USDT)"}
+            require(requested*unitRisk<=budget){"Фиксированная маржа: превышен риск на вход или дневной лимит"}
+            require(requested<=availableQty){"Фиксированная маржа: недостаточно свободной маржи с комиссиями"}
+            require(requested<=depth){"Фиксированная маржа: недостаточно видимой ликвидности"}
+            require(requested<=minOf(rules.maxQty,rules.marketMax)){"Фиксированная маржа: превышен лимит объёма"}
+            requested
+        }else minOf(cap.divide(entry,18,RoundingMode.DOWN),budget.divide(unitRisk,18,RoundingMode.DOWN),availableQty,depth)
         val q=checkNotNull(rules.allocation(wanted.toDouble(),entry.toDouble(),normalized.targets,policy.targetCount)){"Недостаточный объём для "+(if(policy.targetCount==0)"допустимого TP" else policy.targetCount.toString()+" выбранных TP")+" · фильтры Binance или лимит риска"}
             .map{BigDecimal.valueOf(it).stripTrailingZeros()}
         val result=LiveOrderPlan(c.id,c.key.asset,if(long)"BUY" else "SELL",entry,stop,q,targets.take(q.size),actualLeverage,fee)
