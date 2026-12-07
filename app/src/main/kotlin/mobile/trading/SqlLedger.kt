@@ -7,6 +7,11 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import core.*
 
+private fun readPreEntryProfile(db:SQLiteDatabase,setup:String,tf:Long,version:String):PreEntryProfile?=
+    db.rawQuery("SELECT created,reviewed,weights,stage,samples FROM preentry_profile WHERE setup=? AND tf=? AND version=? ORDER BY created DESC LIMIT 1",arrayOf(setup,tf.toString(),version)).use{c->
+        if(!c.moveToFirst())null else PreEntryProfile(c.getLong(0),c.getLong(1),c.getString(2).split(",").map{it.toDouble()},DeploymentStage.valueOf(c.getString(3)),c.getInt(4))
+    }
+
 class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpenHelper(context.applicationContext, databaseName, null, 21), TrackingLedger {
     override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
     override fun onCreate(db: SQLiteDatabase) {
@@ -311,10 +316,6 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
             PreEntryStudy(setup,tf,version,counts,if(evaluate)rows.size else checkpoint?.sample?:0,fit,issues,checkpoint?.evaluated?:0L,checkpoint?.sourceSeq?:0L,profile,forward,renewal)
         }.groupBy{it.setup}
     }
-    private fun readPreEntryProfile(db:SQLiteDatabase,setup:String,tf:Long,version:String):PreEntryProfile?=
-        db.rawQuery("SELECT created,reviewed,weights,stage,samples FROM preentry_profile WHERE setup=? AND tf=? AND version=? ORDER BY created DESC LIMIT 1",arrayOf(setup,tf.toString(),version)).use{c->
-            if(!c.moveToFirst())null else PreEntryProfile(c.getLong(0),c.getLong(1),c.getString(2).split(",").map{it.toDouble()},DeploymentStage.valueOf(c.getString(3)),c.getInt(4))
-        }
     @Synchronized internal fun preEntryScore(id:String):PreEntryScore?=
         readableDatabase.rawQuery("SELECT measured,profile_created,stage,baseline,trial,effective FROM preentry_score WHERE id=?",arrayOf(id)).use{c->
             if(!c.moveToFirst())null else PreEntryScore(c.getLong(0),c.getLong(1),DeploymentStage.valueOf(c.getString(2)),c.getDouble(3),c.getDouble(4),c.getDouble(5))
