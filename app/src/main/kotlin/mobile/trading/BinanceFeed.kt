@@ -106,6 +106,7 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
             var higherJob:Deferred<Map<Long,List<Candle>>>?=null
             var nextHigher=0L
             var lastUi=0L
+            var lastQualityRefresh=0L
             var recovered=false
             var lastBookId=0L
             val initializedAt=now()
@@ -190,10 +191,17 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
                                 }}
                             }
                         }
-                        if(flow==null)qualityFlow.clear() else if(qualityFlow.lastOrNull()?.time?.let{flow.time>it}!=false)qualityFlow.addLast(flow)
-                        while(qualityFlow.firstOrNull()?.let{now-it.time>60_000}==true)qualityFlow.removeFirst()
+                        if(flow!=null&&qualityFlow.lastOrNull()?.time?.let{flow.time>it}!=false)qualityFlow.addLast(flow)
+                        while(qualityFlow.firstOrNull()?.let{now-it.time>300_000L}==true)qualityFlow.removeFirst()
                     }
                     val analysis=core.analyze(symbol,60_000,bars.values.toList(),flow,now)
+                    if(environment==AccountEnvironment.LIVE&&now-lastQualityRefresh>=10_000L){
+                        tracker.refreshQuality(symbol,now){c->
+                            val q=ForecastQuality.measure(c,analysis.state,bars.values.toList(),flow,qualityFlow.toList(),higher,snapshot,now)
+                            if(candleGap||analysis.reason=="STALE_OR_GAPPED_CANDLES"||analysis.reason=="INSUFFICIENT_HISTORY")q.copy(parts=q.parts.mapIndexed{i,v->if(i==0||i==3)null else v})else q
+                        }
+                        lastQualityRefresh=now
+                    }
                     analysis.candidates.forEach { c ->
                         if(environment==AccountEnvironment.LIVE){rules?.normalize(c)?.let{normalized->
                             val q=ForecastQuality.measure(normalized,analysis.state,bars.values.toList(),flow,qualityFlow.toList(),higher,snapshot,now)
