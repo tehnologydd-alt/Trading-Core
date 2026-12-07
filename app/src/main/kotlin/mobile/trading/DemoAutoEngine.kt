@@ -280,7 +280,7 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
             val stop=DemoAutoMath.round(BigDecimal.valueOf(c.invalidation),rules.tick,long)
             val targets=c.targets.map{DemoAutoMath.round(BigDecimal.valueOf(it),rules.tick,!long)}
             check(if(long)stop<entry&&targets.first()>entry else stop>entry&&targets.first()<entry){"Уровни невалидны после округления"}
-            val qty=DemoAutoMath.riskQuantity(entry,stop,fee,balance,available,BigDecimal.valueOf(policy.maxNotional),BigDecimal.valueOf(policy.riskPercent),remainingRisk,policy.leverage,config.getString("maxNotionalValue").toBigDecimal(),rules)
+            val qty=DemoAutoMath.riskQuantity(entry,stop,fee,balance,available,BigDecimal.valueOf(policy.maxNotional),BigDecimal.valueOf(policy.riskPercent),remainingRisk,policy.leverage,config.getString("maxNotionalValue").toBigDecimal(),rules,policy.sizing)
             val draft=DemoLimitDraft(c.key.asset,if(long)"BUY" else "SELL",qty,entry)
             rules.validate(draft)
             // Verify a feasible exit before recording the entry.
