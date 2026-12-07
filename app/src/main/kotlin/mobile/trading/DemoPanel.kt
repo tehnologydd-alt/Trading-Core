@@ -131,7 +131,7 @@ import core.LiveCycleRecord
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     Button(onClick={refreshRequest++},enabled=!busy){Text("Обновить")}
                     OutlinedButton(onClick={busy=true;scope.launch{
-                        try{withContext(Dispatchers.IO){synchronized(DemoExecutionLock){if(!live){val a=DemoAutoStore(context);check(!a.enabled()&&!a.active()){"Сначала завершите авто DEMO"}}else {LiveEntryControl.disarm();check(!LiveEntryControl.inFlight.value&&!LiveCycleDb(context).use{it.hasActive()}){"Сначала завершите управляемый цикл LIVE"}};vault.clear()}};configured=false;snapshot=null;error=null;stale=false}
+                        try{withContext(Dispatchers.IO){synchronized(DemoExecutionLock){if(!live){val a=DemoAutoStore(context);check(!a.enabled()&&!a.handoffEnabled()&&!a.active()){"Сначала завершите авто DEMO"}}else {LiveEntryControl.disarm();check(!LiveEntryControl.inFlight.value&&!LiveCycleDb(context).use{it.hasActive()}){"Сначала завершите управляемый цикл LIVE"}};vault.clear()}};configured=false;snapshot=null;error=null;stale=false}
                         catch(e:CancellationException){throw e}
                         catch(e:Exception){error=e.message?:"Не удалось удалить ключ"}
                         finally{busy=false}
