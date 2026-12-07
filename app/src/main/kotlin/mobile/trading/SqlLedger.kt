@@ -14,6 +14,21 @@ private fun readPreEntryProfile(db:SQLiteDatabase,setup:String,tf:Long,version:S
 
 class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpenHelper(context.applicationContext, databaseName, null, 21), TrackingLedger {
     override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
+    override fun onOpen(db:SQLiteDatabase){
+        super.onOpen(db)
+        if(!db.isReadOnly){
+            // Repair legacy WAITING_RETRY rows left behind by INSERT OR IGNORE.
+            // Existing execution evidence takes precedence; never create a retroactive fill.
+            db.beginTransaction()
+            try{
+                db.execSQL("UPDATE virtual_entry_audit SET result='OPENED' WHERE result='WAITING_RETRY' AND EXISTS(SELECT 1 FROM paper_position p WHERE p.id=virtual_entry_audit.id)")
+                db.execSQL("UPDATE virtual_entry_audit SET result='SHADOW_OPENED' WHERE result='WAITING_RETRY' AND EXISTS(SELECT 1 FROM shadow_position p WHERE p.id=virtual_entry_audit.id)")
+                db.execSQL("UPDATE virtual_entry_audit SET result='RETRY_CANCELLED' WHERE result='WAITING_RETRY' AND EXISTS(SELECT 1 FROM tracking t WHERE t.id=virtual_entry_audit.id AND (t.status!='ACTIVE' OR t.hits>0 OR t.entered IS NULL))")
+                db.execSQL("UPDATE virtual_entry_audit SET result='RETRY_EXPIRED' WHERE result='WAITING_RETRY' AND EXISTS(SELECT 1 FROM tracking t WHERE t.id=virtual_entry_audit.id AND t.status='ACTIVE' AND t.hits=0 AND t.entered<?)",arrayOf<Any>(System.currentTimeMillis()-VirtualEntryWindow.DURATION))
+                db.setTransactionSuccessful()
+            }finally{db.endTransaction()}
+        }
+    }
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE forecast (id TEXT PRIMARY KEY NOT NULL, asset TEXT NOT NULL, tf INTEGER NOT NULL, setup TEXT NOT NULL, phase TEXT NOT NULL, side TEXT NOT NULL, version TEXT NOT NULL, created INTEGER NOT NULL, entry REAL NOT NULL, stop REAL NOT NULL, tp1 REAL NOT NULL, tp2 REAL NOT NULL, tp3 REAL NOT NULL, route TEXT NOT NULL)")
         db.execSQL("CREATE TABLE outcome (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL REFERENCES forecast(id), closed INTEGER NOT NULL, net_r REAL NOT NULL, mode TEXT NOT NULL)")
@@ -644,7 +659,11 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         override fun openTracked(): List<TrackedForecast> = db.rawQuery("$selectTracked WHERE t.status IN ('WAITING','ACTIVE')",null).use { c -> buildList { while(c.moveToNext()) add(c.readTracked()) } }
         override fun listTracked(workingOnly: Boolean,limit: Int): List<TrackedForecast> = db.rawQuery(selectTracked+(if(workingOnly) " WHERE f.route='WORKING'" else "")+" ORDER BY t.published DESC LIMIT ?",arrayOf(limit.toString())).use { c -> buildList { while(c.moveToNext()) add(c.readTracked()) } }
         override fun saveVirtualEntry(id:String,result:VirtualEntryResult){
-            db.insertWithOnConflict("virtual_entry_audit",null,ContentValues().apply{put("id",id);put("result",result.name)},SQLiteDatabase.CONFLICT_IGNORE)
+            val values=ContentValues().apply{put("id",id);put("result",result.name)}
+            db.insertWithOnConflict("virtual_entry_audit",null,values,SQLiteDatabase.CONFLICT_IGNORE)
+            // Only pending retries are mutable. Preserve every terminal audit.
+            if(result!=VirtualEntryResult.WAITING_RETRY)
+                db.update("virtual_entry_audit",ContentValues().apply{put("result",result.name)},"id=? AND result=?",arrayOf(id,VirtualEntryResult.WAITING_RETRY.name))
         }
         override fun virtualEntry(id:String):VirtualEntryResult?=db.rawQuery("SELECT result FROM virtual_entry_audit WHERE id=?",arrayOf(id)).use{c->if(c.moveToFirst())VirtualEntryResult.valueOf(c.getString(0))else null}
         override fun saveTracked(f: TrackedForecast) {
