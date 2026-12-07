@@ -70,3 +70,24 @@ object DemoAutoMath {
         return listOf(DemoTarget(prices.last(),qty))
     }
 }
+
+
+/** DEMO-only handoff: existing position quantity and average, never a new entry. */
+data class DemoHandoffPlan(val stop:BigDecimal,val targets:List<BigDecimal>,val allocation:List<DemoTarget>)
+object DemoHandoff {
+    fun plan(symbol:String,long:Boolean,qty:BigDecimal,average:BigDecimal,quote:BigDecimal,stop:BigDecimal,targets:List<BigDecimal>,rules:DemoSymbolRules,requested:Int):DemoHandoffPlan{
+        require(qty.signum()>0&&average.signum()>0&&quote.signum()>0&&targets.size==3)
+        require(qty>=rules.minQty&&qty<=rules.maxQty&&qty.remainder(rules.step).signum()==0&&qty*average<=BigDecimal("1000"))
+        val sl=DemoAutoMath.round(stop,rules.tick,long)
+        val tp=targets.map{DemoAutoMath.round(it,rules.tick,!long)}
+        require(sl.signum()>0&&tp.all{it.signum()>0})
+        require((listOf(sl)+tp).all{(rules.minPrice.signum()==0||it>=rules.minPrice)&&(rules.maxPrice.signum()==0||it<=rules.maxPrice)})
+        require(if(long)sl<minOf(average,quote)&&tp.first()>maxOf(average,quote)&&tp.zipWithNext().all{it.first<it.second}
+            else sl>maxOf(average,quote)&&tp.first()<minOf(average,quote)&&tp.zipWithNext().all{it.first>it.second}){"Уровни прогноза уже пройдены или не подходят к фактическому входу"}
+        val allocation=DemoAutoMath.targets(qty,tp,rules.step,rules.minQty,rules.minNotional,requested)
+        // Exit orders must satisfy the exchange lot/price filters; no rounding of the existing position.
+        allocation.forEach{rules.validate(DemoLimitDraft(symbol,if(long)"SELL" else "BUY",it.qty,it.price))}
+        require(allocation.sumOf{it.qty}.compareTo(qty)==0)
+        return DemoHandoffPlan(sl,tp,allocation)
+    }
+}
