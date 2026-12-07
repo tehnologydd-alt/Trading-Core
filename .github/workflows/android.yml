@@ -44,57 +44,11 @@ jobs:
       - name: Build non-debuggable unsigned release
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: gradle :app:assembleRelease --no-daemon
-      - name: Sign release with the permanent private key
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        id: signing
-        shell: bash
-        env:
-          SIGNING_BUNDLE: ${{ secrets.TRADING_SIGNING_BUNDLE }}
-          EXPECTED_CERT: '4173318a4c1f7f8df22942a0aa0ddc7c8244a4ed23b26d75c767cb40fcb2ea74'
-        run: |
-          set -euo pipefail
-          if [[ -z "$SIGNING_BUNDLE" ]]; then
-            echo "::warning::TRADING_SIGNING_BUNDLE not configured. Only temporary debug APKs will be uploaded."
-            echo 'signed=false' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          umask 077
-          tmp=$(mktemp -d)
-          trap 'rm -rf "$tmp"' EXIT
-          export SIGNING_TMP="$tmp"
-          python3 - <<'PY'
-          import os, json, base64, pathlib
-          try:
-              bundle = json.loads(os.environ["SIGNING_BUNDLE"].strip().lstrip("\ufeff"))
-              assert isinstance(bundle, dict) and "keystore" in bundle and "password" in bundle
-          except (ValueError, AssertionError):
-              raise SystemExit("TRADING_SIGNING_BUNDLE must contain the entire JSON file, not only the password or filename.")
-          p = pathlib.Path(os.environ["SIGNING_TMP"])
-          (p / "key.p12").write_bytes(base64.b64decode(bundle["keystore"], validate=True))
-          (p / "password").write_text(bundle["password"])
-          PY
-          unset SIGNING_BUNDLE
-          KS_PASS=$(cat "$tmp/password")
-          echo "::add-mask::$KS_PASS"
-          export KS_PASS
-          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          signer="$sdk/build-tools/35.0.0/apksigner"
-          align="$sdk/build-tools/35.0.0/zipalign"
-          unsigned=$(find app/build/outputs/apk/release -name '*-unsigned.apk' -print -quit)
-          test -n "$unsigned"
-          mkdir -p signed-release
-          "$align" -f -P 16 4 "$unsigned" "$tmp/aligned.apk"
-          "$signer" sign --ks "$tmp/key.p12" --ks-type PKCS12 --ks-key-alias trading-core --ks-pass env:KS_PASS --key-pass env:KS_PASS --out signed-release/Trading-Core.apk "$tmp/aligned.apk"
-          "$signer" verify --verbose --print-certs signed-release/Trading-Core.apk | tee signed-release/signature.txt
-          actual=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' signed-release/signature.txt | tr -d ':\r' | tr '[:upper:]' '[:lower:]')
-          test "$actual" = "$EXPECTED_CERT"
-          sha256sum signed-release/Trading-Core.apk > signed-release/SHA256SUMS.txt
-          echo 'signed=true' >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
-        if: steps.signing.outputs.signed == 'true'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:
-          name: trading-core-signed
-          path: signed-release/
+          name: trading-core-unsigned-release
+          path: app/build/outputs/apk/release/*-unsigned.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
@@ -215,3 +169,76 @@ jobs:
             avd-list.log
             instrumentation.log
           if-no-files-found: warn
+
+  signed-release:
+    needs: [build, android-integration]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install required Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then manager=$(find "$sdk/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1); fi
+          test -x "$manager"
+          "$manager" --sdk_root="$sdk" 'platforms;android-35' 'build-tools;35.0.0' 
+      - uses: actions/download-artifact@v4
+        with:
+          name: trading-core-unsigned-release
+          path: unsigned-release
+      - name: Sign release with the permanent private key
+        id: signing
+        shell: bash
+        env:
+          SIGNING_BUNDLE: ${{ secrets.TRADING_SIGNING_BUNDLE }}
+          EXPECTED_CERT: '4173318a4c1f7f8df22942a0aa0ddc7c8244a4ed23b26d75c767cb40fcb2ea74'
+        run: |
+          set -euo pipefail
+          if [[ -z "$SIGNING_BUNDLE" ]]; then
+            echo "::error::TRADING_SIGNING_BUNDLE not configured. Release cannot be signed."
+            exit 1
+          fi
+          umask 077
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          export SIGNING_TMP="$tmp"
+          python3 - <<'PY'
+          import os, json, base64, pathlib
+          try:
+              bundle = json.loads(os.environ["SIGNING_BUNDLE"].strip().lstrip("\ufeff"))
+              assert isinstance(bundle, dict) and "keystore" in bundle and "password" in bundle
+          except (ValueError, AssertionError):
+              raise SystemExit("TRADING_SIGNING_BUNDLE must contain the entire JSON file, not only the password or filename.")
+          p = pathlib.Path(os.environ["SIGNING_TMP"])
+          (p / "key.p12").write_bytes(base64.b64decode(bundle["keystore"], validate=True))
+          (p / "password").write_text(bundle["password"])
+          PY
+          unset SIGNING_BUNDLE
+          KS_PASS=$(cat "$tmp/password")
+          echo "::add-mask::$KS_PASS"
+          export KS_PASS
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          signer="$sdk/build-tools/35.0.0/apksigner"
+          align="$sdk/build-tools/35.0.0/zipalign"
+          unsigned=$(find unsigned-release -name '*-unsigned.apk' -print -quit)
+          test -n "$unsigned"
+          mkdir -p signed-release
+          "$align" -f -P 16 4 "$unsigned" "$tmp/aligned.apk"
+          "$signer" sign --ks "$tmp/key.p12" --ks-type PKCS12 --ks-key-alias trading-core --ks-pass env:KS_PASS --key-pass env:KS_PASS --out signed-release/Trading-Core.apk "$tmp/aligned.apk"
+          "$signer" verify --verbose --print-certs signed-release/Trading-Core.apk | tee signed-release/signature.txt
+          actual=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' signed-release/signature.txt | tr -d ':\r' | tr '[:upper:]' '[:lower:]')
+          test "$actual" = "$EXPECTED_CERT"
+          sha256sum signed-release/Trading-Core.apk > signed-release/SHA256SUMS.txt
+          echo 'signed=true' >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.signing.outputs.signed == 'true'
+        with:
+          name: trading-core-signed
+          path: signed-release/
+          if-no-files-found: error

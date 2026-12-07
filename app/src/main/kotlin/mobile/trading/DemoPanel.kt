@@ -187,6 +187,9 @@ import core.LiveCycleRecord
                     p.amount.toBigDecimalOrNull()?.abs()?.let{it<=c.filled}==true&&
                     (s.orders+s.conditionalOrders.orEmpty()).any{o->o.symbol==p.symbol&&o.clientId in (listOfNotNull(c.activeStop,c.pendingStop)+(0..2).map{c.child("t"+it)})}
             }?.state else null
+            if(live&&linked==null){
+                Text(if(visualStale)"LIVE · принадлежность позиции не проверена: снимок устарел" else "LIVE · связь с управляемым циклом не подтверждена. Автоматическое сопровождение этой позиции не подтверждено.",color=Amber,style=MaterialTheme.typography.labelSmall)
+            }
             ExchangePositionCard(p,s,mode,if(live)null else observedOwner(p,s,cycles,accountFingerprint),stale||System.currentTimeMillis()-s.received>30_000,bookState.quotes[p.symbol],linked)
         }}
         CoreListSection("Обычные ордера","Binance $mode",s.orders.size,"layers",
