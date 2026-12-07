@@ -45,7 +45,7 @@ internal class TradingRuntime private constructor(val context:Context) {
         LiveEntryControl.disarm()
         setWanted(false)
         // Stop new DEMO entries as well; existing DEMO cycles continue their own reconciliation.
-        val disabled=runCatching{DemoAutoStore(context).enable(false)}.isSuccess
+        val disabled=runCatching{DemoAutoStore(context).let{it.enable(false);it.enableHandoff(false)}}.isSuccess
         val detail=if(disabled)"Новые входы LIVE и DEMO выключены · ожидание завершения управляемых циклов" else "Наблюдение выключено · не удалось сохранить отключение автовхода DEMO"
         setStatus(status.value.copy(detail=detail))
         if(!disabled)rememberStop(detail)
