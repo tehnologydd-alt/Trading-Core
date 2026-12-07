@@ -165,6 +165,8 @@ class LedgerIntegrationTest {
             add(43,key.copy(version="other"))
             add(44,key,3000)
             add(45,key,1000,OutcomeMode.SHADOW)
+            ledger.writableDatabase.execSQL("DROP TABLE preentry_score")
+            ledger.writableDatabase.execSQL("DROP TABLE preentry_profile")
             ledger.writableDatabase.execSQL("DROP TABLE preentry_fit")
             ledger.writableDatabase.execSQL("DROP TABLE quality_context")
             ledger.writableDatabase.version=18
@@ -177,7 +179,44 @@ class LedgerIntegrationTest {
             val q=ForecastQuality(2000,List(5){80.0}+null).withWeightedExperience(rows)
             assertNotNull(q.score)
             assertEquals(43,q.sample)
-            assertEquals(20,ledger.writableDatabase.version)
+            assertEquals(21,ledger.writableDatabase.version)
+        }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
+    }
+    @Test fun prospectivePreEntryScoreUsesFrozenProfileAndRollsBack(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val name="integration-preentry-profile.db";val file=context.getDatabasePath(name)
+        SQLiteDatabase.deleteDatabase(file)
+        var ledger=SqlLedger(context,name)
+        val key=SignalKey("BTCUSDT",60_000,Setup.BREAKOUT,Phase.RANGE,Side.LONG)
+        val weights=listOf(.8,.04,.04,.04,.04,.04)
+        try{
+            val db=ledger.writableDatabase
+            db.execSQL("INSERT INTO preentry_profile(setup,tf,version,created,reviewed,weights,stage,samples) VALUES(?,?,?,?,?,?,?,?)",arrayOf<Any>(key.setup.name,key.timeframeMs,key.version,100L,100L,weights.joinToString(","),"PENDING",0))
+            fun add(id:String,at:Long):String{
+                val c=Candidate(id,key,at,100.0,90.0,listOf(110.0,120.0,130.0))
+                val f=ForecastLifecycle().start(StoredForecast(c,OutcomeMode.WORKING),at)
+                ledger.trackingTransaction{
+                    insertForecast(f.stored);saveTracked(f)
+                    saveQuality(c.id,ForecastQuality(at,List(5){50.0}+null))
+                    saveCurrentQuality(c.id,ForecastQuality(at+1,listOf(90.0,10.0,10.0,10.0,10.0,10.0),20))
+                }
+                return c.id
+            }
+            val pending=add("book:pending-profile",200)
+            val first=checkNotNull(ledger.preEntryScore(pending))
+            assertEquals(first.baseline,first.effective,0.000001)
+            db.execSQL("UPDATE preentry_profile SET stage='ACTIVE',reviewed=300,samples=60")
+            val active=add("book:active-profile",400)
+            val second=checkNotNull(ledger.preEntryScore(active))
+            assertEquals(second.trial,second.effective,0.000001)
+            assertTrue(second.trial>second.baseline)
+            db.execSQL("UPDATE preentry_profile SET stage='REJECTED',reviewed=500")
+            val rejected=add("book:rejected-profile",600)
+            assertNull(ledger.preEntryScore(rejected))
+            ledger.close();ledger=SqlLedger(context,name)
+            assertEquals(first,ledger.preEntryScore(pending))
+            assertEquals(second,ledger.preEntryScore(active))
+            assertEquals(DeploymentStage.REJECTED,ledger.preEntryStudies(700,evaluate=false)[Setup.BREAKOUT.name]!!.single().profile?.stage)
         }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
     }
     @Test fun preEntryLearningUsesOnlyFrozenCompletePreEntryEvidence(){
@@ -513,7 +552,7 @@ class LedgerIntegrationTest {
             assertFalse(ledger.pendingEvents().any{it.seq==first.seq})
             ledger.snapshotTo(copy)
             SQLiteDatabase.openDatabase(copy.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{db->
-                assertEquals(20,db.version)
+                assertEquals(21,db.version)
                 db.rawQuery("SELECT COUNT(*) FROM virtual_deposit",null).use{c->assertTrue(c.moveToFirst());assertEquals(1,c.getInt(0))}
             }
             ledger.close();ledger=SqlLedger(context,dbName)
@@ -561,6 +600,8 @@ class LedgerIntegrationTest {
             SQLiteDatabase.openDatabase(file.absolutePath,null,SQLiteDatabase.OPEN_READWRITE).use{db->
                 val names=db.rawQuery("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'event_%'",null).use{c->buildList{while(c.moveToNext())add(c.getString(0))}}
                 names.forEach{db.execSQL("DROP TRIGGER "+it)}
+                db.execSQL("DROP TABLE preentry_score")
+                db.execSQL("DROP TABLE preentry_profile")
                 db.execSQL("DROP TABLE preentry_fit")
                 db.execSQL("DROP TABLE monitor_event")
                 db.execSQL("DROP TABLE virtual_entry_audit")
