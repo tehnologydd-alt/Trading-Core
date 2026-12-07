@@ -271,7 +271,12 @@ class LiveCycleDriver(private val store:LiveCyclePersistence,private val transpo
         val command=decision.command
         if(command!=null&&!transport.supports(command))return LiveDriverResult.BLOCKED
         if(command==null&&decision.next==record.state)return LiveDriverResult.IDLE
-        // Even read-only commands acquire the next revision, to serialize concurrent callers.
+        // LOOKUP commands never mutate exchange state. In the LIVE adapter their transport
+        // is a no-op; the next iteration obtains fresh evidence. Do not grow the durable
+        // journal on every poll of an unchanged pending state.
+        if(command!=null&&command.kind in setOf(LiveCommandKind.LOOKUP_ENTRY,LiveCommandKind.LOOKUP_STOP,LiveCommandKind.LOOKUP_TARGET,LiveCommandKind.LOOKUP_EXIT,LiveCommandKind.LOOKUP_CANCELLATION)&&decision.next==record.state){
+            return if(store.get(record.account,record.state.plan.signal)==record)LiveDriverResult.IDLE else LiveDriverResult.CONFLICT
+        }
         if(!store.commit(record,decision.next))return LiveDriverResult.CONFLICT
         if(command==null)return LiveDriverResult.SAVED
         // Never catch and revert a committed pending state. On failure the next step reconciles.
