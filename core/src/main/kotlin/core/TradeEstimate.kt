@@ -41,8 +41,10 @@ object AmountCalculator{
         val wanted=requested.divide(entry,18,java.math.RoundingMode.DOWN)
         if(wanted.signum()<=0)return null
         if(rules!=null&&wanted>minOf(rules.maxQty,rules.marketMax))return null
-        val quantities=if(rules!=null)rules.allocation(wanted.toDouble(),entry.toDouble(),normalized.targets,p.targetCount)?.map{BigDecimal.valueOf(it)}?:return null
-        else {
+        val quantities=if(rules!=null)rules.allocation(wanted.toDouble(),entry.toDouble(),normalized.targets,p.targetCount,if(p.sizing==PositionSizing.AMOUNT)fee else null)?.map{BigDecimal.valueOf(it)}?:return null
+        else if(p.sizing==PositionSizing.AMOUNT){
+            PriorityTargets.allocate(wanted,entry,normalized.targets.map{BigDecimal.valueOf(it)},fee,c.key.side==Side.LONG,BigDecimal("0.000000000000000001"),BigDecimal.ZERO,BigDecimal.ZERO,p.targetCount)?.map{it.qty}?:return null
+        }else {
             val n=if(p.targetCount==0)3 else p.targetCount
             val part=wanted.divide(BigDecimal(n),18,java.math.RoundingMode.DOWN)
             List(n){i->if(i==n-1)wanted-part*BigDecimal(n-1)else part}
