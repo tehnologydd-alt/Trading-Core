@@ -1,4 +1,6 @@
 package core
+
+import java.math.BigDecimal
 import kotlin.math.abs
 fun main(){
     val c=Candidate("book:x",SignalKey("BTCUSDT",60000,Setup.BREAKOUT,Phase.RANGE,Side.LONG),100,100.0,90.0,listOf(110.0,120.0,130.0))
