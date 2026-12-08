@@ -28,7 +28,7 @@ private fun displayNet(n:BigDecimal?):String{
     val rounded=n.setScale(6,RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
     return (if(n.signum()>0&&rounded!="0")"+" else "")+rounded+" $"
 }
-internal fun forecastChartPlan(f:TrackedForecast,info:ForecastExecution?,source:String,now:Long=System.currentTimeMillis()):ForecastChartPlan{
+internal fun forecastChartPlan(f:TrackedForecast,info:ForecastExecution?,source:String,now:Long=System.currentTimeMillis(),rules:VirtualSymbolRules?=null):ForecastChartPlan{
     val c=f.candidate
     val long=c.key.side==Side.LONG
     fun plan(entry:Double,stop:Double,prices:List<Double>,q:List<Double>?,fee:Double?,caption:String,model:Boolean,labels:List<String> = prices.indices.map{"TP"+(it+1)}):ForecastChartPlan{
@@ -47,8 +47,8 @@ internal fun forecastChartPlan(f:TrackedForecast,info:ForecastExecution?,source:
         val retry=VirtualEntryWindow.visibleResult(f,info?.virtualEntry,now)
         if(b!=null&&(f.status==ForecastStatus.WAITING||retry==VirtualEntryResult.WAITING_RETRY&&VirtualEntryWindow.active(f,now))){
             if(b.policy.sizing==PositionSizing.AMOUNT){
-                val preview=AmountCalculator.preview(c,b.policy,null,BigDecimal("0.0005"))
-                if(preview!=null)return plan(preview.entry.toDouble(),preview.stop.toDouble(),preview.prices.map{it.toDouble()},preview.quantities.map{it.toDouble()},.0005,"VIRTUAL · приоритет прибыли TP1 · предварительно, без фильтров"+note,true)
+                val preview=AmountCalculator.preview(c,b.policy,rules,BigDecimal("0.0005"))
+                if(preview!=null)return plan(preview.entry.toDouble(),preview.stop.toDouble(),preview.prices.map{it.toDouble()},preview.quantities.map{it.toDouble()},.0005,"VIRTUAL · предварительный план"+(if(preview.filtersChecked)"" else " · без фильтров")+note,true)
                 return plan(c.referencePrice,c.invalidation,c.targets,null,null,"VIRTUAL · нет прибыльного плана TP",true)
             }
             val ep=c.referencePrice;val stop=c.invalidation;val fee=.0005
@@ -90,6 +90,11 @@ internal fun forecastChartPlan(f:TrackedForecast,info:ForecastExecution?,source:
                 return plan(e,stop,pair.map{it.first},pair.map{it.second},fee,"DEMO · исходный план"+note,false,labels)
             }
         }
+    }
+    val profile=when(source){"VIRTUAL"->info?.virtualPreview?.policy;"DEMO"->info?.demoPolicy;else->info?.livePolicy}
+    if(f.open&&profile?.sizing?.exact==true){
+        val preview=AmountCalculator.preview(c,profile,rules,BigDecimal("0.0005"))
+        if(preview!=null)return plan(preview.entry.toDouble(),preview.stop.toDouble(),preview.prices.map{it.toDouble()},preview.quantities.map{it.toDouble()},.0005,source+" · предварительный план"+(if(preview.filtersChecked)"" else " · без фильтров")+note,true)
     }
     return plan(c.referencePrice,c.invalidation,c.targets,null,null,source+" · уровни прогноза, нет рассчитанного объёма / комиссии",true)
 }
