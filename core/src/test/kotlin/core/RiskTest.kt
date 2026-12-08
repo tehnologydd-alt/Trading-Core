@@ -1,10 +1,11 @@
 package core
 import kotlin.math.abs
 private class RiskMemory: RiskTransaction {
-    val pos=linkedMapOf<String,PaperPosition>(); var cfg=RiskPolicy(); var net=0.0
+    val pos=linkedMapOf<String,PaperPosition>(); var cfg=RiskPolicy(); var net=0.0; var reserve=0.0
     override fun riskPolicy()=cfg
     override fun saveRiskPolicy(value:RiskPolicy){cfg=value}
     override fun closedNetSince(time:Long)=net
+    override fun reservedOpenRisk()=reserve
     override fun uncertainPositions(asset:String)=pos.values.filter{it.asset==asset&&it.status==PaperStatus.UNVERIFIED}
     override fun paperPosition(id:String)=pos[id]
     override fun savePaperPosition(p:PaperPosition){pos[p.id]=p}
@@ -63,10 +64,10 @@ fun main(){
     check(e.openFromBook(fixed,b,snapshot(5.0),201,rules)==VirtualEntryResult.OPENED)
     check(abs(fixed.pos.getValue(b.candidate.id).margin-50.0)<1e-8)
     val amount=RiskMemory()
-    amount.cfg=RiskPolicy(maxNotional=2.0,leverage=20,riskPercent=0.1,dailyLoss=30.0,sizing=PositionSizing.AMOUNT)
+    amount.cfg=RiskPolicy(maxNotional=20.0,leverage=2,riskPercent=0.1,dailyLoss=30.0,sizing=PositionSizing.AMOUNT)
     val amountSignal=start("book:amount")
     check(e.openFromBook(amount,amountSignal,snapshot(5.0),201,rules)==VirtualEntryResult.OPENED)
-    check(abs(amount.pos.getValue(amountSignal.candidate.id).margin-2.0)<1e-8)
+    check(abs(amount.pos.getValue(amountSignal.candidate.id).margin-20.0)<1e-8)
     val blocked=RiskMemory();blocked.cfg=amount.cfg.copy(dailyLoss=1.0)
     check(e.openFromBook(blocked,amountSignal,snapshot(5.0),201,rules)==VirtualEntryResult.FIXED_DAILY_LIMIT)
     val low=RiskMemory()
@@ -75,6 +76,21 @@ fun main(){
     check(low.pos.isEmpty())
     val good=amountSignal.copy(stored=amountSignal.stored.copy(candidate=amountSignal.candidate.copy(targets=listOf(130.0,140.0,150.0))))
     check(e.openFromBook(low,good,snapshot(5.0),201,rules)==VirtualEntryResult.OPENED)
-    check(abs(low.pos.getValue(good.candidate.id).margin-2.0)<1e-8)
-    println("PASS: fixed margin, daily/depth/risk checks and net R:R rejection before entry")
+    check(abs(low.pos.getValue(good.candidate.id).margin-20.0)<1e-8)
+    val portfolio=RiskMemory();portfolio.cfg=amount.cfg.copy(dailyLoss=6.0)
+    check(e.openFromBook(portfolio,amountSignal,snapshot(5.0),201,rules)==VirtualEntryResult.OPENED)
+    val first=portfolio.pos.getValue(amountSignal.candidate.id)
+    portfolio.reserve=VirtualRiskBudget.initialLoss(first,amountSignal.candidate)
+    val other=start("book:other",asset="ETHUSDT")
+    check(e.openFromBook(portfolio,other,snapshot(5.0),201,rules)==VirtualEntryResult.PORTFOLIO_RISK)
+    portfolio.reserve=0.0
+    portfolio.pos[first.id]=first.copy(status=PaperStatus.CLOSED,remaining=0.0)
+    check(e.openFromBook(portfolio,other,snapshot(5.0),201,rules)==VirtualEntryResult.OPENED)
+    val liquid=RiskMemory();liquid.cfg=amount.cfg.copy(maxNotional=2.0,leverage=20)
+    check(e.openFromBook(liquid,amountSignal,snapshot(5.0),201,rules)==VirtualEntryResult.LIQUIDATION_BEFORE_STOP)
+    check(liquid.pos.isEmpty())
+    check(VirtualRiskBudget.remaining(10.0,3.0,4.0)==6.0)
+    check(VirtualRiskBudget.remaining(10.0,-3.0,4.0)==3.0)
+    check(VirtualRiskBudget.remaining(10.0,0.0,Double.POSITIVE_INFINITY)==0.0)
+    println("PASS: fixed margin, daily/depth/risk checks, portfolio reserve and liquidation rejection")
 }

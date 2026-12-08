@@ -36,6 +36,8 @@ interface RiskTransaction : PaperTransaction {
     fun riskPolicy(): RiskPolicy
     fun saveRiskPolicy(value: RiskPolicy)
     fun closedNetSince(time: Long): Double
+    /** Conservative full initial loss reserve until the position is closed. Missing evidence blocks new entries. */
+    fun reservedOpenRisk():Double=if(paperAccount().open==0&&paperAccount().uncertain==0)0.0 else Double.POSITIVE_INFINITY
     fun uncertainPositions(asset: String): List<PaperPosition>
 }
 class PaperEngine(private val notional: Double = 100.0, private val feeRate: Double = 0.0005) {
@@ -54,11 +56,13 @@ class PaperEngine(private val notional: Double = 100.0, private val feeRate: Dou
             if(policy!=null && (a.open>=policy.maxPositions || rt.closedNetSince(time/86_400_000*86_400_000)<=-policy.dailyLoss)) return
             val unitRisk=kotlin.math.abs(entry-c.invalidation)+feeRate*(entry+c.invalidation)
             val leverage=policy?.leverage?:1
+            if(leverage>1&&liquidationReached(entry,leverage,c.key.side,feeRate,c.invalidation))return
+            val remainingRisk=if(policy!=null)VirtualRiskBudget.remaining(policy.dailyLoss,rt!!.closedNetSince(time/86_400_000*86_400_000),rt.reservedOpenRisk())else Double.POSITIVE_INFINITY
             val quantity=if(policy!=null&&policy.sizing.exact){
                 val q=policy.maxNotional*leverage/entry
-                if((policy.sizing==PositionSizing.FIXED_MARGIN&&q*unitRisk>a.balance*policy.riskPercent/100)||q*unitRisk>policy.dailyLoss+minOf(0.0,rt?.closedNetSince(time/86_400_000*86_400_000)?:0.0))return
+                if((policy.sizing==PositionSizing.FIXED_MARGIN&&q*unitRisk>a.balance*policy.riskPercent/100)||q*unitRisk>remainingRisk)return
                 q
-            }else if(policy==null) notional/entry else minOf(policy.maxNotional*leverage/entry, a.balance*policy.riskPercent/100/unitRisk, a.available/(entry*(1.0/leverage+feeRate)))
+            }else if(policy==null) notional/entry else minOf(policy.maxNotional*leverage/entry, a.balance*policy.riskPercent/100/unitRisk, a.available/(entry*(1.0/leverage+feeRate)),remainingRisk/unitRisk)
             if(!quantity.isFinite() || quantity<=0 || a.available+1e-9<quantity*entry*(1.0/leverage+feeRate)) return
             if(policy!=null&&!NetRewardRisk.passes(c.key.side==Side.LONG,java.math.BigDecimal.valueOf(entry),java.math.BigDecimal.valueOf(c.invalidation),List(3){java.math.BigDecimal.valueOf(quantity/3)},c.targets.map{java.math.BigDecimal.valueOf(it)},java.math.BigDecimal.valueOf(feeRate),policy.minNetRR))return
             if(policy!=null&&TradeBudget.refusal(c.key.side==Side.LONG,java.math.BigDecimal.valueOf(entry),java.math.BigDecimal.valueOf(c.invalidation),List(3){java.math.BigDecimal.valueOf(quantity/3)},c.targets.map{java.math.BigDecimal.valueOf(it)},java.math.BigDecimal.valueOf(feeRate),policy)!=null)return
@@ -127,4 +131,17 @@ class PaperManager(private val ledger: TrackingLedger) {
     fun risk() = ledger.trackingTransaction { (this as RiskTransaction).riskPolicy().copy(breakEven=true) }
     fun configureRisk(value: RiskPolicy) = ledger.trackingTransaction { (this as RiskTransaction).saveRiskPolicy(value.copy(breakEven=true)) }
     fun setEnabled(enabled:Boolean) = ledger.trackingTransaction { (this as PaperTransaction).setPaperEnabled(enabled) }
+}
+
+
+object VirtualRiskBudget{
+    fun initialLoss(p:PaperPosition,c:Candidate):Double{
+        if(p.id!=c.id||p.asset!=c.key.asset||p.side!=c.key.side||!p.entry.isFinite()||p.entry<=0||!p.quantity.isFinite()||p.quantity<=0||!p.feeRate.isFinite()||p.feeRate<0||!c.invalidation.isFinite()||c.invalidation<=0)return Double.POSITIVE_INFINITY
+        val loss=p.quantity*(kotlin.math.abs(p.entry-c.invalidation)+p.feeRate*(p.entry+c.invalidation))
+        return if(loss.isFinite())loss else Double.POSITIVE_INFINITY
+    }
+    fun remaining(limit:Double,closedNet:Double,reserved:Double):Double{
+        if(!limit.isFinite()||!closedNet.isFinite()||!reserved.isFinite()||reserved<0)return 0.0
+        return (limit+minOf(0.0,closedNet)-reserved).coerceAtLeast(0.0)
+    }
 }
