@@ -74,7 +74,7 @@ object PriorityTargets {
             requested !in 0..prices.size||prices.any{it.signum()<=0}||qty.remainder(step).signum()!=0)return null
         val units=qty.divide(step,0,down)
         val gains=prices.map{p->((if(long)p-entry else entry-p)-(entry+p)*fee)*step}
-        if(coverInitialRisk&&(stop==null||stop.signum()<=0||fee>=one||if(long)stop>=entry else stop<=entry))return null
+        if(coverInitialRisk&&(stop==null||stop.signum()<=0||fee>=one||(if(long)stop>=entry else stop<=entry)))return null
         val requiredFirst=if(coverInitialRisk&&stop!=null)qty*((entry-stop).abs()+(entry+stop)*fee)else zero
         var best:List<DemoTarget>?=null
         var bestNet:BigDecimal?=null
