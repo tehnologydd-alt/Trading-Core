@@ -100,6 +100,10 @@ import org.json.JSONObject
             null->"Причина не записана (старый прогноз или попытки входа ещё не было)"
         }
         Text("VIRTUAL · "+reason,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        val budget=info.virtualPreview
+        if(budget!=null&&budget.policy.sizing==PositionSizing.FIXED_MARGIN&&entryAudit!=null&&entryAudit !in setOf(VirtualEntryResult.OPENED,VirtualEntryResult.ALREADY_OPEN,VirtualEntryResult.SHADOW_OPENED,VirtualEntryResult.FILTER_SHADOW)){
+            FixedMarginDiagnosticPanel(candidate,budget,entryAudit,now)
+        }
     }
     if(p?.status==PaperStatus.OPEN)Text("VIRTUAL · SL "+price(virtualProtectiveStop(p,candidate))+" · "+when{p.stopStage>=2->"TP1";p.stopStage>=1->"безубыток";else->"исходный"},style=MaterialTheme.typography.bodySmall)
     if(p!=null){
@@ -259,4 +263,60 @@ import org.json.JSONObject
     }
     if(plan!=null)Text("Целей в плане: "+plan.length(),style=MaterialTheme.typography.labelSmall)
     Text("Касание цены и перенос SL не являются исполнением ордера.",style=MaterialTheme.typography.labelSmall)
+}
+
+
+@Composable private fun FixedMarginDiagnosticPanel(c:Candidate,b:VirtualChartBudget,reason:VirtualEntryResult,now:Long){
+    val p=b.policy
+    val d=FixedMarginDiagnostics.calculate(c.referencePrice,c.invalidation,0.0005,p,b.account,b.dailyNet)?:return
+    fun value(v:Double,scale:Int=2,round:java.math.RoundingMode=java.math.RoundingMode.HALF_UP)=BigDecimal.valueOf(v).setScale(scale,round).toPlainString()
+    fun usd(v:Double)=value(v)+" USDT"
+    fun upper(v:Double)=value(v,2,java.math.RoundingMode.CEILING)
+    fun lower(v:Double)=value(v,2,java.math.RoundingMode.FLOOR)
+    val stale=b.checkedAt<=0||now-b.checkedAt !in 0..10_000L
+    var details by remember(c.id){mutableStateOf(false)}
+    CoreFrame(Modifier.fillMaxWidth()){
+        Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+            Text("VIRTUAL · расчёт условий входа",style=MaterialTheme.typography.titleMedium)
+            Text(if(stale)"Последний снимок настроек · устарел" else "Оценка по текущим настройкам и балансу",color=if(stale)Amber else MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.labelSmall)
+            Text("Цена прогноза "+price(c.referencePrice)+" · SL "+price(c.invalidation)+" · "+p.leverage+"×",style=MaterialTheme.typography.labelSmall)
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                MetricTile("Маржа",usd(p.maxNotional),Modifier.weight(1f))
+                MetricTile("Номинал",usd(d.nominal),Modifier.weight(1f))
+            }
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                MetricTile("Убыток при SL",usd(d.lossAtStop),Modifier.weight(1f))
+                MetricTile("Лимит риска",usd(d.riskBudget),Modifier.weight(1f))
+            }
+            Text("Дневной остаток: "+usd(d.dailyRemaining)+" · свободно: "+usd(b.account.available),style=MaterialTheme.typography.bodySmall)
+            Text("Свободных средств требуется ≥ "+upper(d.freeRequired)+" USDT",style=MaterialTheme.typography.bodySmall)
+            Text(if(d.blockers.isEmpty())"Расчётные бюджетные лимиты соблюдены" else "Сейчас не проходят: "+d.blockers.joinToString(),color=if(d.blockers.isEmpty())Positive else Amber,style=MaterialTheme.typography.bodySmall)
+            HorizontalDivider()
+            Text("Границы при сохранении лимитов",style=MaterialTheme.typography.titleSmall)
+            Text(if(d.maximumMargin>=1.0)"Маржа не выше "+lower(d.maximumMargin)+" USDT при "+p.leverage+"×" else "При этом плече нет допустимой маржи от 1 USDT",color=Amber,style=MaterialTheme.typography.bodyMedium)
+            Text(if(d.maximumLeverage>0)"Плечо по бюджетным ограничениям: не выше "+d.maximumLeverage+"× при марже "+usd(p.maxNotional) else "При этой марже нет допустимого плеча от 1×",style=MaterialTheme.typography.bodySmall)
+            TextButton(onClick={details=!details}){Text(if(details)"Скрыть подробности" else "Все расчётные пороги")}
+            if(details){
+                Text("Предельная маржа по риску: "+lower(d.marginByRisk)+" USDT",style=MaterialTheme.typography.bodySmall)
+                Text("По дневному остатку: "+lower(d.marginByDaily)+" USDT",style=MaterialTheme.typography.bodySmall)
+                Text("По свободным средствам: "+lower(d.marginByFunds)+" USDT",style=MaterialTheme.typography.bodySmall)
+                Text("Для запрошенного размера: риск ≥ "+(d.requiredRiskPercent?.let{upper(it)+"%"}?:"—")+"; баланс ≥ "+upper(d.requiredBalance)+" USDT при текущем проценте риска.",style=MaterialTheme.typography.bodySmall)
+                Text("Дневной лимит для этого размера ≥ "+upper(d.requiredDailyLimit)+" USDT с учётом закрытого P&L за UTC.",style=MaterialTheme.typography.bodySmall)
+                Text("Расчётный объём "+value(d.quantity,8)+" "+c.key.asset.removeSuffix("USDT")+"; комиссия входа ≈ "+usd(d.entryFee),style=MaterialTheme.typography.bodySmall)
+                Text("Открытые позиции: "+b.account.open+" / "+p.maxPositions+"; неподтверждённые: "+b.account.uncertain,style=MaterialTheme.typography.bodySmall)
+            }
+            val extra=when(reason){
+                VirtualEntryResult.FIXED_LIQUIDITY->"Первоначальный отказ: недостаточная глубина. Нужен свежий стакан."
+                VirtualEntryResult.FIXED_SYMBOL_LIMIT,VirtualEntryResult.EXCHANGE_MINIMUM->"Первоначальный отказ: фильтры контракта или объём. Нужна новая сверка фильтров и TP."
+                VirtualEntryResult.ASSET_BUSY->"Первоначальный отказ: уже есть позиция по активу."
+                VirtualEntryResult.DISABLED->"Первоначальный отказ: автовход выключен."
+                VirtualEntryResult.POSITION_LIMIT->"Первоначальный отказ: лимит позиций."
+                VirtualEntryResult.UNCERTAIN_POSITION->"Первоначальный отказ: неподтверждённая позиция."
+                VirtualEntryResult.NO_FRESH_BOOK,VirtualEntryResult.NO_RULES_OR_BOOK,VirtualEntryResult.BOOK_AFTER_TRADE_OR_OLD,VirtualEntryResult.NO_LEVEL,VirtualEntryResult.IOC_PRICE,VirtualEntryResult.RETRY_EXPIRED,VirtualEntryResult.RETRY_CANCELLED->"Изменение суммы не восстанавливает пропущенный вход или свежесть рынка."
+                else->null
+            }
+            extra?.let{Text(it,color=Amber,style=MaterialTheme.typography.labelSmall)}
+            Text("Это новые предварительные расчёты, не параметры прошлой попытки. Шаг объёма, стакан, ликвидация, комиссии, funding и проскальзывание могут изменить результат. Настройки не изменяются; повторный вход не отправляется.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }
