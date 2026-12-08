@@ -51,8 +51,8 @@ import org.json.JSONObject
         else->"Закрыта · симуляция"
     }
     HorizontalDivider()
-    Text("Исполнение прогноза",style=MaterialTheme.typography.titleMedium)
     if(info!=null&&f.open)AmountCalculatorPanel(f,info,liveRules,demoRules)
+    Text("Фактическое исполнение · отдельно от расчёта",style=MaterialTheme.typography.titleMedium)
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
         Text("VIRTUAL");Text(virtualText,color=if(p?.status==PaperStatus.OPEN)Positive else if(p?.status==PaperStatus.UNVERIFIED)Amber else MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.labelMedium)
     }
@@ -116,6 +116,7 @@ import org.json.JSONObject
     }
     if(p?.status==PaperStatus.OPEN)Text("VIRTUAL · SL "+price(virtualProtectiveStop(p,candidate))+" · "+when{p.stopStage>=2->"TP1";p.stopStage>=1->"безубыток";else->"исходный"},style=MaterialTheme.typography.bodySmall)
     if(p!=null){
+        VirtualExecutionProgress(p,asset)
         Text("VIRTUAL · исполнено целей "+p.hits+" / "+p.targetCount,style=MaterialTheme.typography.labelSmall)
         if(p.status==PaperStatus.OPEN){
             val currentStop=virtualProtectiveStop(p,candidate)
@@ -347,7 +348,8 @@ import org.json.JSONObject
         if(modes.size>1)CoreSegments(modes,source){source=it}
         if(policy==null){Text("Нет сохранённых параметров "+source,style=MaterialTheme.typography.bodySmall);return@TradeVisualCard}
         if(!policy.sizing.exact){Text("В настройках "+source+" выбран расчёт по риску. Для заданной суммы выберите «По сумме».",style=MaterialTheme.typography.bodySmall);return@TradeVisualCard}
-        Text(source+" · предварительный план по текущим настройкам, не исполнение",style=MaterialTheme.typography.labelSmall)
+        Text(source+" · предварительный план по сохранённым текущим настройкам, не исполнение",style=MaterialTheme.typography.labelSmall)
+        if((source=="VIRTUAL"&&info.paper!=null)||(source=="DEMO"&&info.demo!=null)||(source=="LIVE"&&info.live!=null))Text("У этой сделки уже есть запись исполнения. Фактический объём и исходный план показаны отдельно ниже.",color=Amber,style=MaterialTheme.typography.labelSmall)
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
             MetricTile("Заданная маржа",fmt(d(policy.maxNotional))+" USDT",Modifier.weight(1f))
             MetricTile("Плечо",policy.leverage.toString()+"×",Modifier.weight(1f))
@@ -393,5 +395,38 @@ import org.json.JSONObject
         TradeTotals(fmt(plan.estimate.totalNet),fmt(plan.estimate.stopNet),if(plan.estimate.totalNet.signum()>=0)Positive else Negative,Negative)
         Text("Объёмы в "+asset+" · P&L в USDT. "+if(plan.filtersChecked)"План округлён по доступным публичным фильтрам. " else "Условное распределение без фильтров; число TP ещё не подтверждено. ",style=MaterialTheme.typography.labelSmall)
         Text("Комиссия модели 0,05% на каждую сторону; без funding и проскальзывания. Баланс, текущий стакан, ограничения биржи и фактическая комиссия сверяются при исполнении; результат может отличаться.",style=MaterialTheme.typography.labelSmall)
+    }
+}
+
+
+@Composable private fun VirtualExecutionProgress(p:PaperPosition,asset:String){
+    fun fmt(n:Double)=BigDecimal.valueOf(n).setScale(8,java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+    TradeVisualCard("Ход сделки VIRTUAL"){
+        Text("Вход исполнен: "+fmt(p.quantity)+" "+asset,style=MaterialTheme.typography.bodySmall,color=Positive)
+        val book=BookExecution.usesBook(p.id)
+        for(i in 0 until p.targetCount){
+            val planned=p.targetQuantity(i)
+            if(planned<=0)continue
+            val complete=i<p.hits
+            val partial=if(book&&p.status==PaperStatus.OPEN&&!complete)BookExecution.trancheFilled(p,i)else 0.0
+            val label=when{
+                complete->"Исполнен"
+                p.status==PaperStatus.UNVERIFIED->"Требуется сверка"
+                p.status==PaperStatus.CLOSED->"Не подтверждён полный TP"
+                partial>0->"Частично исполнен"
+                else->"Ожидает"
+            }
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                Text("TP"+(i+1)+" · "+fmt(planned)+" "+asset,modifier=Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
+                Text(label,color=if(complete)Positive else if(partial>0||p.status==PaperStatus.UNVERIFIED)Amber else MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.labelSmall)
+            }
+            LinearProgressIndicator(progress={if(complete)1f else (partial/planned).coerceIn(0.0,1.0).toFloat()},modifier=Modifier.fillMaxWidth())
+            if(partial>0)Text("Исполнено "+fmt(partial)+" "+asset,style=MaterialTheme.typography.labelSmall)
+        }
+        Text("Остаток: "+fmt(p.remaining)+" "+asset,style=MaterialTheme.typography.bodySmall)
+        Text("Реализованный P&L: "+fmt(p.realized)+" USDT",color=if(p.realized>=0)Positive else Negative,style=MaterialTheme.typography.bodyMedium)
+        Text("Комиссии: "+fmt(p.fees)+" USDT",style=MaterialTheme.typography.bodySmall)
+        if(p.status==PaperStatus.CLOSED)Text("Закрыта · "+(p.closeReason?:"причина не записана"),style=MaterialTheme.typography.labelSmall)
+        if(p.status==PaperStatus.UNVERIFIED)Text("Последнее известное состояние, не окончательный результат.",color=Amber,style=MaterialTheme.typography.labelSmall)
     }
 }
