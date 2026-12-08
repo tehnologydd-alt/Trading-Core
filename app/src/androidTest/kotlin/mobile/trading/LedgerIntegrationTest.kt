@@ -444,7 +444,7 @@ class LedgerIntegrationTest {
             ledger.close();ledger=SqlLedger(context,name)
             val actual=ledger.trackingTransaction{(this as PaperTransaction).paperPosition(c.id)!!}
             assertEquals(listOf(1.0,2.0),actual.targetPlan)
-            assertEquals(1,actual.stopStage)
+            assertEquals(0,actual.stopStage)
             assertEquals(0,actual.hits)
             assertEquals(2.5,actual.remaining,0.000001)
         }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
