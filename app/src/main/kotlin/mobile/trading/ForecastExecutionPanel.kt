@@ -383,6 +383,7 @@ import org.json.JSONObject
             if(liquidationReached(plan.entry.toDouble(),policy.leverage,c.key.side,fee.toDouble(),plan.stop.toDouble()))Text("По модели ликвидация может наступить раньше SL.",color=Amber,style=MaterialTheme.typography.bodySmall)
         }
         HorizontalDivider()
+        if(policy.sizing==PositionSizing.AMOUNT)Text("Приоритет прибыли: TP1 > TP2 > TP3 · после комиссий; авто выбирает допустимое число целей.",style=MaterialTheme.typography.labelSmall,color=Positive)
         TradeTableHeader()
         plan.estimate.targets.forEachIndexed{i,t->
             TradeTableLine("TP"+(i+1),fmt(t.price,8),fmt(t.qty,12),fmt(t.net),Positive,if(t.net.signum()>=0)Positive else Negative)
