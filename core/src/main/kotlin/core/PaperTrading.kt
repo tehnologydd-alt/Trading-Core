@@ -26,7 +26,9 @@ interface PaperTransaction {
     fun paperEnabled(): Boolean
     fun setPaperEnabled(enabled: Boolean)
 }
-enum class PositionSizing { RISK, FIXED_MARGIN }
+enum class PositionSizing { RISK, FIXED_MARGIN, AMOUNT;
+    val exact get()=this!=RISK
+}
 data class RiskPolicy(val maxNotional: Double = 100.0, val riskPercent: Double = 1.0, val dailyLoss: Double = 30.0, val maxPositions: Int = 3, val breakEven: Boolean = true, val leverage: Int = 1, val targetCount:Int=0,val sizing:PositionSizing=PositionSizing.RISK) {
     init { require(targetCount in 0..3); require(maxNotional.isFinite() && maxNotional in 1.0..1000000.0 && riskPercent.isFinite() && riskPercent in 0.1..10.0 && dailyLoss.isFinite() && dailyLoss in 1.0..1000000.0 && maxPositions in 1..20 && leverage in 1..MAX_TRADING_LEVERAGE) }
 }
@@ -52,9 +54,9 @@ class PaperEngine(private val notional: Double = 100.0, private val feeRate: Dou
             if(policy!=null && (a.open>=policy.maxPositions || rt.closedNetSince(time/86_400_000*86_400_000)<=-policy.dailyLoss)) return
             val unitRisk=kotlin.math.abs(entry-c.invalidation)+feeRate*(entry+c.invalidation)
             val leverage=policy?.leverage?:1
-            val quantity=if(policy?.sizing==PositionSizing.FIXED_MARGIN){
+            val quantity=if(policy!=null&&policy.sizing.exact){
                 val q=policy.maxNotional*leverage/entry
-                if(q*unitRisk>a.balance*policy.riskPercent/100||q*unitRisk>policy.dailyLoss+minOf(0.0,rt?.closedNetSince(time/86_400_000*86_400_000)?:0.0))return
+                if((policy.sizing==PositionSizing.FIXED_MARGIN&&q*unitRisk>a.balance*policy.riskPercent/100)||q*unitRisk>policy.dailyLoss+minOf(0.0,rt?.closedNetSince(time/86_400_000*86_400_000)?:0.0))return
                 q
             }else if(policy==null) notional/entry else minOf(policy.maxNotional*leverage/entry, a.balance*policy.riskPercent/100/unitRisk, a.available/(entry*(1.0/leverage+feeRate)))
             if(!quantity.isFinite() || quantity<=0 || a.available+1e-9<quantity*entry*(1.0/leverage+feeRate)) return
