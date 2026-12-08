@@ -61,3 +61,20 @@ object MarketRecovery {
         return added
     }
 }
+
+/** Bounded retry backoff; reset only after sustained healthy public market data. */
+object FeedReconnect {
+    fun baseDelay(previous:Long,healthyFor:Long):Long=if(healthyFor>=60_000L)1000L else previous.coerceIn(1000L,30_000L)
+    fun nextDelay(base:Long):Long=(base.coerceIn(1000L,30_000L)*2).coerceAtMost(30_000L)
+    fun withJitter(base:Long,jitter:Long):Long=(base.coerceIn(1000L,30_000L)+jitter.coerceIn(0L,1000L)).coerceAtMost(30_000L)
+    fun describe(raw:String):String {
+        val lower=raw.lowercase(java.util.Locale.ROOT)
+        val label=when{
+            "software caused connection abort" in lower||"connection reset" in lower||"broken pipe" in lower->"Сетевое соединение прервано"
+            "timed out" in lower||"timeout" in lower||"pong" in lower->"Тайм-аут соединения"
+            "unable to resolve host" in lower||"unknown host" in lower->"Ошибка DNS"
+            else->return raw
+        }
+        return "$label ($raw)"
+    }
+}
