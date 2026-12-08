@@ -39,10 +39,10 @@ object DemoAutoMath {
         require(balance.signum()>0&&available.signum()>0&&maxMargin.signum()>0&&dailyRemaining.signum()>0&&exchangeCap.signum()>0)
         val lev=BigDecimal(leverage)
         val unitRisk=(entry-stop).abs()+(entry+stop)*fee
-        val budget=minOf(balance*riskPercent.divide(BigDecimal(100)),dailyRemaining)
+        val budget=if(sizing==PositionSizing.AMOUNT)dailyRemaining else minOf(balance*riskPercent.divide(BigDecimal(100)),dailyRemaining)
         val notional=minOf(BigDecimal("1000"),maxMargin*lev,exchangeCap)
         val availableQty=available.multiply(BigDecimal("0.95")).divide(entry.multiply(BigDecimal.ONE.divide(lev,24,RoundingMode.CEILING)+fee),18,RoundingMode.DOWN)
-        if(sizing==PositionSizing.FIXED_MARGIN){
+        if(sizing.exact){
             val requested=maxMargin*lev
             val q=requested.divide(entry,18,RoundingMode.DOWN)
             require(requested<=BigDecimal("1000")&&requested<=exchangeCap){"Фиксированная маржа: превышен лимит номинала (до 1000 USDT)"}
