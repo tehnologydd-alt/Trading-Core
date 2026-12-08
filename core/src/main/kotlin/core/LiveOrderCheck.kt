@@ -5,12 +5,12 @@ import java.math.RoundingMode
 
 /** A checked proposal, not an execution. Prices and quantities are production exchange units. */
 data class LiveOrderPlan(val signal:String,val symbol:String,val side:String,val entry:BigDecimal,val stop:BigDecimal,
-    val quantities:List<BigDecimal>,val targets:List<BigDecimal>,val leverage:Int,val fee:BigDecimal,val priorityTargets:Boolean=false){
+    val quantities:List<BigDecimal>,val targets:List<BigDecimal>,val leverage:Int,val fee:BigDecimal,val priorityTargets:Boolean=false,val minNetRR:Double=0.0){
     val quantity get()=quantities.fold(BigDecimal.ZERO){a,b->a+b}
     val notional get()=entry*quantity
     val margin get()=notional.divide(BigDecimal(leverage),12,RoundingMode.CEILING)
     val risk get()=DemoAutoMath.reservedRisk(entry,stop,quantity,fee)
-    fun numericEquals(other:LiveOrderPlan)=signal==other.signal&&symbol==other.symbol&&side==other.side&&leverage==other.leverage&&priorityTargets==other.priorityTargets&&entry.compareTo(other.entry)==0&&stop.compareTo(other.stop)==0&&fee.compareTo(other.fee)==0&&quantities.size==other.quantities.size&&targets.size==other.targets.size&&quantities.zip(other.quantities).all{(a,b)->a.compareTo(b)==0}&&targets.zip(other.targets).all{(a,b)->a.compareTo(b)==0}
+    fun numericEquals(other:LiveOrderPlan)=signal==other.signal&&symbol==other.symbol&&side==other.side&&leverage==other.leverage&&priorityTargets==other.priorityTargets&&minNetRR==other.minNetRR&&entry.compareTo(other.entry)==0&&stop.compareTo(other.stop)==0&&fee.compareTo(other.fee)==0&&quantities.size==other.quantities.size&&targets.size==other.targets.size&&quantities.zip(other.quantities).all{(a,b)->a.compareTo(b)==0}&&targets.zip(other.targets).all{(a,b)->a.compareTo(b)==0}
 }
 object LiveOrderCheck{
     // Explicitly only a validation endpoint, not an order placement route.
@@ -48,10 +48,11 @@ object LiveOrderCheck{
             require(requested<=minOf(rules.maxQty,rules.marketMax)){"Фиксированная маржа: превышен лимит объёма"}
             requested
         }else minOf(cap.divide(entry,18,RoundingMode.DOWN),budget.divide(unitRisk,18,RoundingMode.DOWN),availableQty,depth)
-        val q=checkNotNull(rules.allocation(wanted.toDouble(),entry.toDouble(),normalized.targets,policy.targetCount,if(policy.sizing==PositionSizing.AMOUNT)fee else null)){"Недостаточный объём для "+(if(policy.targetCount==0)"допустимого TP" else policy.targetCount.toString()+" выбранных TP")+" · фильтры Binance или лимит риска"}
+        val q=checkNotNull(rules.allocation(wanted.toDouble(),entry.toDouble(),normalized.targets,policy.targetCount,if(policy.sizing==PositionSizing.AMOUNT)fee else null,stop,policy.minNetRR)){"Недостаточный объём для "+(if(policy.targetCount==0)"допустимого TP" else policy.targetCount.toString()+" выбранных TP")+" · фильтры Binance или лимит риска"}
             .map{BigDecimal.valueOf(it).stripTrailingZeros()}
-        val result=LiveOrderPlan(c.id,c.key.asset,if(long)"BUY" else "SELL",entry,stop,q,targets.take(q.size),actualLeverage,fee,policy.sizing==PositionSizing.AMOUNT)
+        val result=LiveOrderPlan(c.id,c.key.asset,if(long)"BUY" else "SELL",entry,stop,q,targets.take(q.size),actualLeverage,fee,policy.sizing==PositionSizing.AMOUNT,policy.minNetRR)
         require(result.quantity<=wanted&&result.notional<=cap&&result.risk<=budget){"Округление превысило лимит"}
+        require(NetRewardRisk.passes(long,entry,stop,result.quantities,result.targets,fee,policy.minNetRR)){"Чистое R:R ниже "+policy.minNetRR+" после комиссий и распределения TP"}
         return result
     }
     fun testQuery(p:LiveOrderPlan,time:Long,secret:ByteArray,clientId:String?=null,signer:(ByteArray,String)->String=DemoProtocol::hmac):String{

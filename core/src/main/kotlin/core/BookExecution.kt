@@ -8,7 +8,7 @@ enum class VirtualEntryResult {
     OPENED, SHADOW_OPENED, DISABLED, FILTER_SHADOW, NO_FRESH_BOOK, NO_RULES_OR_BOOK, INVALID_FORECAST,
     ALREADY_OPEN, BOOK_AFTER_TRADE_OR_OLD, NO_LEVEL, IOC_PRICE, UNCERTAIN_POSITION, ASSET_BUSY,
     POSITION_LIMIT, DAILY_LOSS, INSUFFICIENT_BALANCE, EXCHANGE_MINIMUM, INVALID_QUANTITY, SHADOW_LIMIT,
-    WAITING_RETRY, RETRY_EXPIRED, RETRY_CANCELLED, FIXED_RISK_LIMIT, FIXED_DAILY_LIMIT, FIXED_LIQUIDITY, FIXED_SYMBOL_LIMIT
+    WAITING_RETRY, RETRY_EXPIRED, RETRY_CANCELLED, FIXED_RISK_LIMIT, FIXED_DAILY_LIMIT, FIXED_LIQUIDITY, FIXED_SYMBOL_LIMIT, NET_RR_TOO_LOW
 }
 /** A bounded retry window after the observed model entry, never after TP1 or a stop. */
 object VirtualEntryWindow{
@@ -105,10 +105,14 @@ object BookExecution {
         }else if(policy==null)defaultNotional/entry else minOf(policy.maxNotional*leverage/entry,account.balance*policy.riskPercent/100/risk,account.available/(entry*(1.0/leverage+fee)))
         // Conservative partial IOC at the best level only; unfilled remainder is canceled.
         val capped=minOf(wanted,level.quantity)
-        val plan=if(rules!=null)rules.allocation(capped,entry,c.targets,policy?.targetCount?:0,if(policy?.sizing==PositionSizing.AMOUNT)java.math.BigDecimal.valueOf(fee) else null)?:return if(account.available<=0||account.balance<=0)VirtualEntryResult.INSUFFICIENT_BALANCE else VirtualEntryResult.EXCHANGE_MINIMUM else null
+        val plan=if(rules!=null)rules.allocation(capped,entry,c.targets,policy?.targetCount?:0,if(policy?.sizing==PositionSizing.AMOUNT)java.math.BigDecimal.valueOf(fee) else null,java.math.BigDecimal.valueOf(c.invalidation),policy?.minNetRR?:0.0)?:return if(account.available<=0||account.balance<=0)VirtualEntryResult.INSUFFICIENT_BALANCE else VirtualEntryResult.EXCHANGE_MINIMUM else null
         val qty=plan?.sum()?:capped
         if(!qty.isFinite()||qty<=0)return VirtualEntryResult.INVALID_QUANTITY
         if(account.available+1e-9<qty*entry*(1.0/leverage+fee))return VirtualEntryResult.INSUFFICIENT_BALANCE
+        if(policy!=null&&policy.minNetRR>0){
+            val quantities=(plan?:List(3){qty/3}).map{java.math.BigDecimal.valueOf(it)}
+            if(!NetRewardRisk.passes(long,java.math.BigDecimal.valueOf(entry),java.math.BigDecimal.valueOf(c.invalidation),quantities,c.targets.take(quantities.size).map{java.math.BigDecimal.valueOf(it)},java.math.BigDecimal.valueOf(fee),policy.minNetRR))return VirtualEntryResult.NET_RR_TOO_LOW
+        }
         tx.savePaperPosition(PaperPosition(c.id,c.key.asset,c.key.side,time,entry,qty,fee,breakEven=true,leverage=leverage,targetPlan=plan))
         return VirtualEntryResult.OPENED
     }

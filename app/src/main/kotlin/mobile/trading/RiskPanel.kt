@@ -50,6 +50,8 @@ import kotlinx.coroutines.withContext
             OutlinedTextField(value=amountText,onValueChange={v->amountText=v;v.replace(',','.').toDoubleOrNull()?.takeIf{it.isFinite()&&it in 1.0..1000000.0}?.let{draft=p.copy(maxNotional=it)}},label={Text("Точная сумма, USDT")},isError=!amountValid,singleLine=true,keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Decimal),enabled=!busy,modifier=Modifier.fillMaxWidth())
             if(amountValid)CapitalSettingsPreview(p,account?.balance?.let{java.math.BigDecimal.valueOf(it)},account?.available?.let{java.math.BigDecimal.valueOf(it)},false,saved=p==saved)
             OutlinedButton(onClick={protections=!protections},modifier=Modifier.fillMaxWidth()){Text(if(protections)"Скрыть защиту и дополнительные настройки" else "Дополнительная защита")}
+            Text("Минимальная чистая прибыль / риск: 1 : "+exact(p.minNetRR),style=MaterialTheme.typography.bodyMedium)
+            CoreSegments(listOf("1.5","2","3","5"),exact(p.minNetRR),enabled=!busy){draft=p.copy(minNetRR=it.toDouble())}
             if(protections){
             if(p.sizing!=PositionSizing.AMOUNT){
             Text("Риск на вход: ${String.format(java.util.Locale.US,"%.1f",p.riskPercent)}%")

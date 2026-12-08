@@ -69,5 +69,12 @@ fun main(){
     check(abs(amount.pos.getValue(amountSignal.candidate.id).margin-2.0)<1e-8)
     val blocked=RiskMemory();blocked.cfg=amount.cfg.copy(dailyLoss=1.0)
     check(e.openFromBook(blocked,amountSignal,snapshot(5.0),201,rules)==VirtualEntryResult.FIXED_DAILY_LIMIT)
-    println("PASS: fixed margin, explicit depth/risk/daily refusal; amount mode keeps exact margin")
+    val low=RiskMemory()
+    low.cfg=amount.cfg.copy(targetCount=1,minNetRR=1.5)
+    check(e.openFromBook(low,amountSignal,snapshot(5.0),201,rules)==VirtualEntryResult.NET_RR_TOO_LOW)
+    check(low.pos.isEmpty())
+    val good=amountSignal.copy(stored=amountSignal.stored.copy(candidate=amountSignal.candidate.copy(targets=listOf(130.0,140.0,150.0))))
+    check(e.openFromBook(low,good,snapshot(5.0),201,rules)==VirtualEntryResult.OPENED)
+    check(abs(low.pos.getValue(good.candidate.id).margin-2.0)<1e-8)
+    println("PASS: fixed margin, daily/depth/risk checks and net R:R rejection before entry")
 }

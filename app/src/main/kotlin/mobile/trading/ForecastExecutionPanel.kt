@@ -96,6 +96,7 @@ import org.json.JSONObject
             VirtualEntryResult.FIXED_DAILY_LIMIT->"Фиксированная маржа: превышен остаток дневного лимита"
             VirtualEntryResult.FIXED_LIQUIDITY->"Фиксированная маржа: недостаточно объёма на лучшей цене"
             VirtualEntryResult.FIXED_SYMBOL_LIMIT->"Фиксированная маржа: превышен лимит объёма контракта"
+            VirtualEntryResult.NET_RR_TOO_LOW->"Вход отклонён: чистое R:R ниже установленного порога после комиссий"
             VirtualEntryResult.RETRY_EXPIRED->"Окно виртуального входа истекло · за 30 с подходящие условия не получены"
             VirtualEntryResult.RETRY_CANCELLED->"Ожидание входа отменено · цель/стоп, разрыв данных или отключение счёта"
             null->"Причина не записана (старый прогноз или попытки входа ещё не было)"
@@ -393,6 +394,10 @@ import org.json.JSONObject
         }
         TradeTableLine("SL",fmt(plan.stop,8),fmt(plan.quantity,12),fmt(plan.estimate.stopNet),Negative,Negative)
         TradeTotals(fmt(plan.estimate.totalNet),fmt(plan.estimate.stopNet),if(plan.estimate.totalNet.signum()>=0)Positive else Negative,Negative)
+        val rr=NetRewardRisk.ratio(plan.estimate)
+        val allowed=NetRewardRisk.passes(plan.estimate,policy.minNetRR)
+        Text("Чистое R:R 1 : "+(rr?.let{fmt(it,4)}?:"—")+" · минимум 1 : "+fmt(d(policy.minNetRR),2),style=MaterialTheme.typography.titleSmall,color=if(allowed)Positive else Negative)
+        Text(if(allowed)"Порог R:R пройден · остальные проверки отдельно" else "Порог R:R не пройден · новый вход по такому плану запрещён",color=if(allowed)Positive else Negative,style=MaterialTheme.typography.bodySmall)
         Text("Объёмы в "+asset+" · P&L в USDT. "+if(plan.filtersChecked)"План округлён по доступным публичным фильтрам. " else "Условное распределение без фильтров; число TP ещё не подтверждено. ",style=MaterialTheme.typography.labelSmall)
         Text("Комиссия модели 0,05% на каждую сторону; без funding и проскальзывания. Баланс, текущий стакан, ограничения биржи и фактическая комиссия сверяются при исполнении; результат может отличаться.",style=MaterialTheme.typography.labelSmall)
     }

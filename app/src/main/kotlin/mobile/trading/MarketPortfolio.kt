@@ -10,6 +10,7 @@ import java.util.concurrent.TimeUnit
 
 /** A single tracker and independent public feeds; a reconnect affects only its asset. */
 internal class MarketPortfolio(context:Context, private val tracker:ForecastTracker,private val environment:core.AccountEnvironment=core.AccountEnvironment.LIVE,initial:List<String> = listOf("BTCUSDT")){
+    private val appContext=context.applicationContext
     private val prefs=context.getSharedPreferences(if(environment==core.AccountEnvironment.DEMO)"demo_market_portfolio" else "market_portfolio",Context.MODE_PRIVATE)
     private val chosen=MutableStateFlow(prefs.getString("favorites",initial.joinToString(","))!!.split(",").filter{it.matches(Regex("[A-Z0-9]{1,20}USDT"))}.distinct().take(3).ifEmpty{listOf("BTCUSDT")})
     val favorites=chosen.asStateFlow()
@@ -47,7 +48,12 @@ internal class MarketPortfolio(context:Context, private val tracker:ForecastTrac
             chosen.collect { assets ->
                 for(asset in jobs.keys.toList().filter{it !in assets}){jobs.remove(asset)?.cancelAndJoin();statuses.update{it-asset}}
                 for(asset in assets.filter{it !in jobs}){
-                    val feed=BinanceFeed(tracker,environment)
+                    val feed=BinanceFeed(tracker,environment){
+                        val runtime=TradingRuntime.get(appContext)
+                        val virtual=core.PaperManager(runtime.ledger).risk()
+                        if(environment==core.AccountEnvironment.DEMO)listOf(DemoRiskStore(appContext,{virtual}).read())
+                        else listOf(virtual,LivePreparationStore(appContext).risk.read())
+                    }
                     jobs[asset]=launch {
                         coroutineScope {
                             val observer=launch { feed.status.collect{v->statuses.update{it+(asset to v.copy(symbol=asset))}} }
