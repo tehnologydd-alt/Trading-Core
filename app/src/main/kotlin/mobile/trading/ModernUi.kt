@@ -95,7 +95,12 @@ private fun reasonLabel(reason:String)=when(reason){
             Text("Рыночный WS: ${m.marketEventAge?.let{it.toString()+" мс"}?:"нет"}",style=MaterialTheme.typography.labelSmall)
             m.recoveryStatus?.let{Text(it,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
             Text("Переподключений: ${m.reconnects}",style=MaterialTheme.typography.labelSmall)
-            m.lastError?.let{Text("Причина последнего переподключения: $it",style=MaterialTheme.typography.labelSmall,color=Amber)}
+            m.lastError?.let{reason->
+                val time=m.lastErrorAt?.let{java.text.SimpleDateFormat("HH:mm:ss",java.util.Locale.getDefault()).format(java.util.Date(it))}
+                Text(if(online)"Соединение восстановлено"+(time?.let{" · сбой в "+it}?:"") else "Последний сбой"+(time?.let{" · "+it}?:""),style=MaterialTheme.typography.labelSmall,color=if(online)Positive else Amber)
+                Text(reason,style=MaterialTheme.typography.labelSmall,color=if(online)MaterialTheme.colorScheme.onSurfaceVariant else Amber)
+                if(!online&&m.retryDelayMs!=null)Text("Интервал повторной попытки: "+m.retryDelayMs/1000.0+" с",style=MaterialTheme.typography.labelSmall)
+            }
         }
     }
 }
