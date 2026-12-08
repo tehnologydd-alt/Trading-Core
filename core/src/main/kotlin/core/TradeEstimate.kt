@@ -126,3 +126,26 @@ object CapitalCalculator{
             nominal*(up-fee*(BigDecimal(2)+up)),nominal*(up.negate()-fee*(BigDecimal(2)-up)))
     }
 }
+
+
+/** Admission uses the same full-cycle, after-fee economics as the calculator. */
+const val DEFAULT_MIN_NET_RR=1.5
+object NetRewardRisk{
+    fun ratio(e:TradeEstimate):BigDecimal?=if(e.stopNet.signum()<0)e.totalNet.divide(e.stopNet.abs(),12,java.math.RoundingMode.DOWN)else null
+    fun passes(e:TradeEstimate,minimum:Double):Boolean=minimum==0.0||
+        (e.stopNet.signum()<0&&e.totalNet.signum()>0&&e.totalNet>=e.stopNet.abs()*BigDecimal.valueOf(minimum))
+    fun passes(long:Boolean,entry:BigDecimal,stop:BigDecimal,quantities:List<BigDecimal>,prices:List<BigDecimal>,fee:BigDecimal,minimum:Double):Boolean=
+        minimum==0.0||runCatching{passes(TradeEstimate.calculate(long,entry,stop,quantities,prices,fee),minimum)}.getOrDefault(false)
+    /** Exact modes have an indicative allocation at forecast entry. Risk sizing is not known
+     * until preflight: reject only if even allocating everything to the best permitted target
+     * cannot meet the threshold. Every actual entry is checked again with actual tranches. */
+    fun publicationPasses(c:Candidate,p:RiskPolicy,rules:VirtualSymbolRules?,fee:BigDecimal=BigDecimal("0.0005")):Boolean{
+        if(p.minNetRR==0.0)return true
+        if(p.sizing.exact)return AmountCalculator.preview(c,p,rules,fee)?.let{passes(it.estimate,p.minNetRR)}==true
+        val normalized=if(rules!=null)rules.normalize(c)?:return false else c
+        val ep=BigDecimal.valueOf(normalized.referencePrice)
+        val sl=BigDecimal.valueOf(normalized.invalidation)
+        val prices=normalized.targets.take(if(p.targetCount==0)3 else p.targetCount)
+        return prices.any{tp->passes(normalized.key.side==Side.LONG,ep,sl,listOf(BigDecimal.ONE),listOf(BigDecimal.valueOf(tp)),fee,p.minNetRR)}
+    }
+}
