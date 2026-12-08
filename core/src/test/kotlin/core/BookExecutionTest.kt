@@ -1,4 +1,6 @@
 package core
+
+import java.math.BigDecimal
 import kotlin.math.abs
 fun main(){
     val c=Candidate("book:x",SignalKey("BTCUSDT",60000,Setup.BREAKOUT,Phase.RANGE,Side.LONG),100,100.0,90.0,listOf(110.0,120.0,130.0))
@@ -151,6 +153,43 @@ fun main(){
     check(TradeBudget.refusal(sol,amountPolicy.copy(maxTradeLoss=3.0))?.contains("TP1")==true)
     check(TradeBudget.refusal(sol,amountPolicy.copy(maxTradeLoss=2.0))?.contains("лимит")==true)
     check(TradeBudget.refusal(sol,amountPolicy.copy(maxTradeLoss=0.0))==null)
+    // Exhaustive independent oracle on small integer allocations.
+    val rng=java.util.Random(252L)
+    repeat(600){
+        val n=1+rng.nextInt(3)
+        val units=1+rng.nextInt(35)
+        val gains=List(n){1+rng.nextInt(20)}.sorted().map{BigDecimal(it)}
+        val minimum=List(n){BigDecimal(1+rng.nextInt(4))}
+        val risk=BigDecimal(rng.nextInt(250))
+        var expected:BigDecimal?=null
+        fun checkAllocation(q:List<Int>){
+            val p=q.mapIndexed{i,v->BigDecimal(v)*gains[i]}
+            if(q.sum()!=units||q.indices.any{BigDecimal(q[it])<minimum[it]}||p.first()<risk||p.zipWithNext().any{(a,b)->a<=b})return
+            val value=p.sumOf{it}
+            if(expected==null||value>expected!!)expected=value
+        }
+        when(n){
+            1->checkAllocation(listOf(units))
+            2->for(a in 0..units)checkAllocation(listOf(a,units-a))
+            3->for(a in 0..units)for(b in 0..units-a)checkAllocation(listOf(a,b,units-a-b))
+        }
+        val actual=PriorityTargets.coveredMaximum(BigDecimal(units),gains,minimum,risk)
+        check((actual==null)==(expected==null))
+        if(actual!=null){
+            check(actual.sumOf{it}.compareTo(BigDecimal(units))==0)
+            check(actual.indices.all{actual[it]>=minimum[it]})
+            val profits=actual.mapIndexed{i,v->v*gains[i]}
+            check(profits.first()>=risk&&profits.zipWithNext().all{(a,b)->a>b})
+            check(profits.sumOf{it}.compareTo(expected!!)==0)
+        }
+    }
+    // The preferred split fails coverage, but an integer allocation can pass both constraints.
+    val pPrices=listOf(d("102"),d("104"),d("106"))
+    val optimized=checkNotNull(PriorityTargets.allocate(d("100"),d("100"),pPrices,d("0"),true,d("1"),d("1"),d("0"),3,d("98.6"),1.5,true))
+    val optimizedEstimate=TradeEstimate.calculate(true,d("100"),d("98.6"),optimized.map{it.qty},optimized.map{it.price},d("0"))
+    check(optimizedEstimate.targets.first().net>=optimizedEstimate.stopNet.abs())
+    check(NetRewardRisk.passes(optimizedEstimate,1.5))
+    check(optimizedEstimate.targets.zipWithNext().all{(a,b)->a.net>b.net})
     val account="a".repeat(64)
     val intent=LiveIntentIdentity.forSignal(account,lc.id)
     check(LiveIntentIdentity.valid(intent)&&intent.length==35)
