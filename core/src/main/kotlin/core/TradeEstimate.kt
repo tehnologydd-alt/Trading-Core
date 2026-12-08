@@ -55,3 +55,49 @@ object AmountCalculator{
         return AmountPreview(entry,stop,total,nominal.divide(lev,18,java.math.RoundingMode.DOWN),nominal,nominal*fee,prices,quantities,estimate,rules!=null)
     }
 }
+
+
+/** TP1 earns the most net P&L; TP2 > TP3 when feasible. Work in integer lot units.
+ * Prefer three nearest targets, then two, then one in Auto; never increase size.
+ * Profit weights 5:3:2 are soft preferences, not fixed quantity percentages.
+ */
+object PriorityTargets {
+    private val zero=BigDecimal.ZERO
+    private val one=BigDecimal.ONE
+    private val down=java.math.RoundingMode.DOWN
+    private val up=java.math.RoundingMode.CEILING
+    fun allocate(qty:BigDecimal,entry:BigDecimal,prices:List<BigDecimal>,fee:BigDecimal,long:Boolean,
+        step:BigDecimal,minQty:BigDecimal,minNotional:BigDecimal,requested:Int=0):List<DemoTarget>?{
+        if(qty.signum()<=0||entry.signum()<=0||step.signum()<=0||fee.signum()<0||prices.size !in 1..3||
+            requested !in 0..prices.size||prices.any{it.signum()<=0}||qty.remainder(step).signum()!=0)return null
+        val units=qty.divide(step,0,down)
+        val gains=prices.map{p->((if(long)p-entry else entry-p)-(entry+p)*fee)*step}
+        for(n in if(requested==0)prices.size downTo 1 else requested..requested){
+            if(gains.take(n).any{it.signum()<=0})continue
+            val minimum=prices.take(n).map{maxOf(one,minQty.divide(step,0,up),minNotional.divide(it*step,0,up))}
+            // For a given profit-scale, find the smallest feasible allocation, working backward.
+            fun required(scale:BigDecimal):List<BigDecimal>{
+                val result=MutableList(n){zero}
+                for(i in n-1 downTo 0){
+                    val weight=BigDecimal(listOf(5,3,2)[i])
+                    var need=maxOf(minimum[i],(scale*weight).divide(gains[i],0,down))
+                    if(i+1<n)need=maxOf(need,(result[i+1]*gains[i+1]).divide(gains[i],0,down)+one)
+                    result[i]=need
+                }
+                return result
+            }
+            var chosen=required(zero)
+            if(chosen.sumOf{it}>units)continue
+            var lo=zero;var hi=units*gains.maxOrNull()!!
+            repeat(64){
+                val mid=(lo+hi).divide(BigDecimal(2))
+                val trial=required(mid)
+                if(trial.sumOf{it}<=units){lo=mid;chosen=trial}else hi=mid
+            }
+            val remainder=units-chosen.sumOf{it}
+            val result=chosen.mapIndexed{i,v->DemoTarget(prices[i],(v+if(i==0)remainder else zero)*step)}
+            if(result.sumOf{it.qty}.compareTo(qty)==0)return result
+        }
+        return null
+    }
+}
