@@ -120,7 +120,7 @@ class MarketMonitorService:Service(){
                             launch{supervise("Funding VIRTUAL"){VirtualFundingWorker(runtime.ledger).run()}}
                             launch{supervise("Адаптация VIRTUAL"){trainPreEntry()}}
                             launch{supervise("Автоснятие VIRTUAL"){
-                                val manager=PaperManager(runtime.ledger)
+                                val manager=core.PaperManager(runtime.ledger)
                                 while(currentCoroutineContext().isActive){
                                     manager.tryAutoWithdrawal()
                                     delay(5_000L)
