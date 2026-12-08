@@ -46,6 +46,11 @@ internal fun forecastChartPlan(f:TrackedForecast,info:ForecastExecution?,source:
         val b=info?.virtualPreview
         val retry=VirtualEntryWindow.visibleResult(f,info?.virtualEntry,now)
         if(b!=null&&(f.status==ForecastStatus.WAITING||retry==VirtualEntryResult.WAITING_RETRY&&VirtualEntryWindow.active(f,now))){
+            if(b.policy.sizing==PositionSizing.AMOUNT){
+                val preview=AmountCalculator.preview(c,b.policy,null,BigDecimal("0.0005"))
+                if(preview!=null)return plan(preview.entry.toDouble(),preview.stop.toDouble(),preview.prices.map{it.toDouble()},preview.quantities.map{it.toDouble()},.0005,"VIRTUAL · приоритет прибыли TP1 · предварительно, без фильтров"+note,true)
+                return plan(c.referencePrice,c.invalidation,c.targets,null,null,"VIRTUAL · нет прибыльного плана TP",true)
+            }
             val ep=c.referencePrice;val stop=c.invalidation;val fee=.0005
             val risk=abs(ep-stop)+fee*(ep+stop)
             val requested=b.policy.maxNotional*b.policy.leverage/ep

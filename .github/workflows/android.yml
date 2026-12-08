@@ -42,7 +42,6 @@ jobs:
           gradle-version: '8.9'
       - run: gradle :core:verifyCore :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug --no-daemon
       - name: Build non-debuggable unsigned release
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: gradle :app:assembleRelease --no-daemon
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
