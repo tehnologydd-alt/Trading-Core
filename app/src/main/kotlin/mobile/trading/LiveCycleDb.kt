@@ -26,7 +26,7 @@ internal object LiveCycleCodec{
     fun encode(s:LiveCycleState):String{
         val p=s.plan;val r=s.rules
         val plan=JSONObject().put("signal",p.signal).put("symbol",p.symbol).put("side",p.side)
-            .dec("entry",p.entry).dec("stop",p.stop).put("quantities",decimals(p.quantities)).put("targets",decimals(p.targets)).put("leverage",p.leverage).dec("fee",p.fee).put("priorityTargets",p.priorityTargets)
+            .dec("entry",p.entry).dec("stop",p.stop).put("quantities",decimals(p.quantities)).put("targets",decimals(p.targets)).put("leverage",p.leverage).dec("fee",p.fee).put("priorityTargets",p.priorityTargets).put("minNetRR",p.minNetRR)
         val rules=JSONObject().dec("tick",r.tick).dec("minPrice",r.minPrice).dec("maxPrice",r.maxPrice)
             .dec("lotStep",r.lotStep).dec("minQty",r.minQty).dec("maxQty",r.maxQty)
             .dec("marketStep",r.marketStep).dec("marketMin",r.marketMin).dec("marketMax",r.marketMax).dec("minNotional",r.minNotional)
@@ -39,7 +39,7 @@ internal object LiveCycleCodec{
     fun decode(raw:String):LiveCycleState{
         val j=JSONObject(raw);require(j.getInt("v")==1)
         val p=j.getJSONObject("plan");val r=j.getJSONObject("rules")
-        val plan=LiveOrderPlan(p.getString("signal"),p.getString("symbol"),p.getString("side"),p.d("entry"),p.d("stop"),list(p.getJSONArray("quantities")),list(p.getJSONArray("targets")),p.getInt("leverage"),p.d("fee"),p.optBoolean("priorityTargets",false))
+        val plan=LiveOrderPlan(p.getString("signal"),p.getString("symbol"),p.getString("side"),p.d("entry"),p.d("stop"),list(p.getJSONArray("quantities")),list(p.getJSONArray("targets")),p.getInt("leverage"),p.d("fee"),p.optBoolean("priorityTargets",false),p.optDouble("minNetRR",0.0))
         val rules=VirtualSymbolRules(r.d("tick"),r.d("minPrice"),r.d("maxPrice"),r.d("lotStep"),r.d("minQty"),r.d("maxQty"),r.d("marketStep"),r.d("marketMin"),r.d("marketMax"),r.d("minNotional"))
         val a=j.getJSONArray("allocation")
         return LiveCycleState(plan,j.getString("identity"),rules,LiveCyclePhase.valueOf(j.getString("phase")),j.d("filled"),j.od("average"),List(a.length()){val t=a.getJSONObject(it);DemoTarget(t.d("price"),t.d("qty"))},
