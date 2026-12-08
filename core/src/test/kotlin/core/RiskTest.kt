@@ -62,5 +62,12 @@ fun main(){
     fixed.net=0.0
     check(e.openFromBook(fixed,b,snapshot(5.0),201,rules)==VirtualEntryResult.OPENED)
     check(abs(fixed.pos.getValue(b.candidate.id).margin-50.0)<1e-8)
-    println("PASS: fixed margin, explicit depth/risk/daily refusal")
+    val amount=RiskMemory()
+    amount.cfg=RiskPolicy(maxNotional=2.0,leverage=20,riskPercent=0.1,dailyLoss=30.0,sizing=PositionSizing.AMOUNT)
+    val amountSignal=start("book:amount")
+    check(e.openFromBook(amount,amountSignal,snapshot(5.0),201,rules)==VirtualEntryResult.OPENED)
+    check(abs(amount.pos.getValue(amountSignal.candidate.id).margin-2.0)<1e-8)
+    val blocked=RiskMemory();blocked.cfg=amount.cfg.copy(dailyLoss=1.0)
+    check(e.openFromBook(blocked,amountSignal,snapshot(5.0),201,rules)==VirtualEntryResult.FIXED_DAILY_LIMIT)
+    println("PASS: fixed margin, explicit depth/risk/daily refusal; amount mode keeps exact margin")
 }

@@ -31,7 +31,8 @@ object PairedExecution{
         val a=simulate(base)?:return null;val z=simulate(alt)?:return null
         if(a.entry!=z.entry||a.openedAt!=z.openedAt)return null
         fun initial(p:PaperPosition)=listOf(VirtualFill(p.openedAt,"ENTRY",p.quantity,p.entry,p.fees))
-        return ExecutionPair(base,alt,if(changedTp&&changedSl)"TP+SL" else if(changedTp)"TP" else "SL",budget,a,z,initial(a),initial(z))
+        val comparisonBudget=if(policy.sizing==PositionSizing.AMOUNT)a.quantity*(kotlin.math.abs(a.entry-base.invalidation)+a.feeRate*(a.entry+base.invalidation)) else budget
+        return ExecutionPair(base,alt,if(changedTp&&changedSl)"TP+SL" else if(changedTp)"TP" else "SL",comparisonBudget,a,z,initial(a),initial(z))
     }
     fun advance(p:ExecutionPair,book:BookSnapshot,now:Long):ExecutionPair{
         if(p.state!="OPEN")return p

@@ -10,7 +10,7 @@ import core.*
 import java.math.BigDecimal
 import org.json.JSONObject
 
-@Composable internal fun ForecastExecutionPanel(info:ForecastExecution?,now:Long,f:TrackedForecast){
+@Composable internal fun ForecastExecutionPanel(info:ForecastExecution?,now:Long,f:TrackedForecast,liveRules:VirtualSymbolRules?=null,demoRules:VirtualSymbolRules?=null){
     val candidate=f.candidate
     val entryAudit=VirtualEntryWindow.visibleResult(f,info?.virtualEntry,now)
     val asset=candidate.key.asset.removeSuffix("USDT")
@@ -52,6 +52,7 @@ import org.json.JSONObject
     }
     HorizontalDivider()
     Text("Исполнение прогноза",style=MaterialTheme.typography.titleMedium)
+    if(info!=null&&f.open)AmountCalculatorPanel(f,info,liveRules,demoRules)
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
         Text("VIRTUAL");Text(virtualText,color=if(p?.status==PaperStatus.OPEN)Positive else if(p?.status==PaperStatus.UNVERIFIED)Amber else MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.labelMedium)
     }
@@ -103,6 +104,14 @@ import org.json.JSONObject
         val budget=info.virtualPreview
         if(budget!=null&&budget.policy.sizing==PositionSizing.FIXED_MARGIN&&entryAudit!=null&&entryAudit !in setOf(VirtualEntryResult.OPENED,VirtualEntryResult.ALREADY_OPEN,VirtualEntryResult.SHADOW_OPENED,VirtualEntryResult.FILTER_SHADOW)){
             FixedMarginDiagnosticPanel(candidate,budget,entryAudit,now)
+        }
+    }
+    if(p!=null){
+        val levels=candidate.targets.take(p.targetCount)
+        val quantities=levels.indices.map{BigDecimal.valueOf(p.targetQuantity(it))}
+        if(quantities.isNotEmpty()&&quantities.all{it.signum()>0}){
+            Text("VIRTUAL · сохранённый план фактического входа",style=MaterialTheme.typography.titleSmall)
+            TradeEstimatePanel(p.side==Side.LONG,BigDecimal.valueOf(p.entry),BigDecimal.valueOf(candidate.invalidation),quantities,levels.map{BigDecimal.valueOf(it)},BigDecimal.valueOf(p.feeRate))
         }
     }
     if(p?.status==PaperStatus.OPEN)Text("VIRTUAL · SL "+price(virtualProtectiveStop(p,candidate))+" · "+when{p.stopStage>=2->"TP1";p.stopStage>=1->"безубыток";else->"исходный"},style=MaterialTheme.typography.bodySmall)
@@ -318,5 +327,70 @@ import org.json.JSONObject
             extra?.let{Text(it,color=Amber,style=MaterialTheme.typography.labelSmall)}
             Text("Это новые предварительные расчёты, не параметры прошлой попытки. Шаг объёма, стакан, ликвидация, комиссии, funding и проскальзывание могут изменить результат. Настройки не изменяются; повторный вход не отправляется.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+}
+
+
+@Composable private fun AmountCalculatorPanel(f:TrackedForecast,info:ForecastExecution,liveRules:VirtualSymbolRules?,demoRules:VirtualSymbolRules?){
+    val c=f.candidate
+    val isDemo=AccountEnvironment.forForecast(c.id)==AccountEnvironment.DEMO
+    val modes=if(isDemo)listOf("DEMO") else listOf("VIRTUAL","DEMO","LIVE")
+    var source by remember(c.id){mutableStateOf(modes.first())}
+    val policy=when(source){"DEMO"->info.demoPolicy;"LIVE"->info.livePolicy;else->info.virtualPreview?.policy}
+    val rules=if(source=="DEMO"&&isDemo)demoRules else if(source=="DEMO")demoRules else liveRules
+    val asset=c.key.asset.removeSuffix("USDT")
+    val fee=BigDecimal("0.0005")
+    fun fmt(v:BigDecimal,scale:Int=6)=v.setScale(scale,java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+    fun d(v:Double)=BigDecimal.valueOf(v)
+    val preview=remember(c,policy,rules){policy?.let{runCatching{AmountCalculator.preview(c,it,rules,fee)}.getOrNull()}}
+    TradeVisualCard("Калькулятор сделки"){
+        if(modes.size>1)CoreSegments(modes,source){source=it}
+        if(policy==null){Text("Нет сохранённых параметров "+source,style=MaterialTheme.typography.bodySmall);return@TradeVisualCard}
+        if(!policy.sizing.exact){Text("В настройках "+source+" выбран расчёт по риску. Для заданной суммы выберите «По сумме».",style=MaterialTheme.typography.bodySmall);return@TradeVisualCard}
+        Text(source+" · предварительный план по текущим настройкам, не исполнение",style=MaterialTheme.typography.labelSmall)
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            MetricTile("Заданная маржа",fmt(d(policy.maxNotional))+" USDT",Modifier.weight(1f))
+            MetricTile("Плечо",policy.leverage.toString()+"×",Modifier.weight(1f))
+        }
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            MetricTile("Номинал заявки",fmt(d(policy.maxNotional)*BigDecimal(policy.leverage))+" USDT",Modifier.weight(1f))
+            MetricTile("Объём плана",preview?.let{fmt(it.quantity,12)+" "+asset}?:"—",Modifier.weight(1f))
+        }
+        if(preview==null){
+            Text("Объём или уровни не проходят доступные фильтры контракта; размер не увеличивается и не уменьшается автоматически.",color=Amber,style=MaterialTheme.typography.bodySmall)
+            return@TradeVisualCard
+        }
+        val plan=preview
+        Text("Вход "+fmt(plan.entry,8)+" · SL "+fmt(plan.stop,8)+" USDT",style=MaterialTheme.typography.bodySmall)
+        Text("Маржа по объёму ≈ "+fmt(plan.margin)+" · комиссия входа ≈ "+fmt(plan.entryFee)+" USDT",style=MaterialTheme.typography.bodySmall)
+        Text("Средств для входа ≈ "+fmt(plan.margin+plan.entryFee)+" USDT",style=MaterialTheme.typography.bodySmall)
+        if(source=="VIRTUAL"){
+            val b=info.virtualPreview
+            if(b!=null){
+                val loss=plan.estimate.stopNet.abs()
+                val balance=b.account.balance
+                val risk=if(balance>0)loss.toDouble()/balance*100 else null
+                Text("Свободно "+fmt(d(b.account.available))+" USDT · риск от баланса "+(risk?.let{fmt(d(it),2)+"%"}?:"—"),style=MaterialTheme.typography.bodySmall)
+                val diag=FixedMarginDiagnostics.calculate(plan.entry.toDouble(),plan.stop.toDouble(),fee.toDouble(),policy,b.account,b.dailyNet)
+                val blockers=diag?.blockers.orEmpty().filter{it!="Риск на вход"||policy.sizing!=PositionSizing.AMOUNT}
+                if(blockers.isNotEmpty())Text("Проверки бюджета: "+blockers.joinToString(),color=Amber,style=MaterialTheme.typography.bodySmall)
+            }
+        }else if(d(policy.maxNotional)*BigDecimal(policy.leverage)>BigDecimal("1000"))
+            Text("Запрошенный номинал превышает действующий предел 1000 USDT.",color=Amber,style=MaterialTheme.typography.bodySmall)
+        if(policy.leverage>1){
+            val liquidation=modelLiquidationPrice(plan.entry.toDouble(),policy.leverage,c.key.side,fee.toDouble())
+            Text("Модельная ликвидация ≈ "+price(liquidation)+" USDT",style=MaterialTheme.typography.labelSmall)
+            if(liquidationReached(plan.entry.toDouble(),policy.leverage,c.key.side,fee.toDouble(),plan.stop.toDouble()))Text("По модели ликвидация может наступить раньше SL.",color=Amber,style=MaterialTheme.typography.bodySmall)
+        }
+        HorizontalDivider()
+        TradeTableHeader()
+        plan.estimate.targets.forEachIndexed{i,t->
+            TradeTableLine("TP"+(i+1),fmt(t.price,8),fmt(t.qty,12),fmt(t.net),Positive,if(t.net.signum()>=0)Positive else Negative)
+            Text(fmt(t.qty.divide(plan.quantity,8,java.math.RoundingMode.HALF_UP)*BigDecimal(100),2)+"% · комиссия "+fmt(t.fee)+" · накопленный P&L "+fmt(t.cumulative)+" USDT",style=MaterialTheme.typography.labelSmall)
+        }
+        TradeTableLine("SL",fmt(plan.stop,8),fmt(plan.quantity,12),fmt(plan.estimate.stopNet),Negative,Negative)
+        TradeTotals(fmt(plan.estimate.totalNet),fmt(plan.estimate.stopNet),if(plan.estimate.totalNet.signum()>=0)Positive else Negative,Negative)
+        Text("Объёмы в "+asset+" · P&L в USDT. "+if(plan.filtersChecked)"План округлён по доступным публичным фильтрам. " else "Условное распределение без фильтров; число TP ещё не подтверждено. ",style=MaterialTheme.typography.labelSmall)
+        Text("Комиссия модели 0,05% на каждую сторону; без funding и проскальзывания. Баланс, текущий стакан, ограничения биржи и фактическая комиссия сверяются при исполнении; результат может отличаться.",style=MaterialTheme.typography.labelSmall)
     }
 }

@@ -33,12 +33,12 @@ object LiveOrderCheck{
         require(if(long)last>stop&&last<targets.first() else last<stop&&last>targets.first()){"Рынок уже за SL или TP1"}
         val daily=DemoAutoMath.remainingDailyRisk(BigDecimal.valueOf(policy.dailyLoss),dailyNet)
         require(daily.signum()>0){"Дневной лимит исчерпан"}
-        val budget=minOf(daily,balance*BigDecimal.valueOf(policy.riskPercent).movePointLeft(2))
+        val budget=if(policy.sizing==PositionSizing.AMOUNT)daily else minOf(daily,balance*BigDecimal.valueOf(policy.riskPercent).movePointLeft(2))
         val lev=BigDecimal(actualLeverage)
         val cap=minOf(BigDecimal("1000"),BigDecimal.valueOf(policy.maxNotional)*lev,exchangeCap)
         val unitRisk=(entry-stop).abs()+(entry+stop)*fee
         val availableQty=available.multiply(BigDecimal("0.95")).divide(entry*(BigDecimal.ONE.divide(lev,24,RoundingMode.CEILING)+fee),18,RoundingMode.DOWN)
-        val wanted=if(policy.sizing==PositionSizing.FIXED_MARGIN){
+        val wanted=if(policy.sizing.exact){
             val nominal=BigDecimal.valueOf(policy.maxNotional)*lev
             val requested=nominal.divide(entry,18,RoundingMode.DOWN)
             require(nominal<=cap){"Фиксированная маржа: превышен лимит номинала (до 1000 USDT)"}

@@ -49,9 +49,9 @@ internal fun forecastChartPlan(f:TrackedForecast,info:ForecastExecution?,source:
             val ep=c.referencePrice;val stop=c.invalidation;val fee=.0005
             val risk=abs(ep-stop)+fee*(ep+stop)
             val requested=b.policy.maxNotional*b.policy.leverage/ep
-            val cap=minOf(requested,b.account.balance*b.policy.riskPercent/100/risk,b.account.available/(ep*(1.0/b.policy.leverage+fee)))
-            if(b.policy.sizing==PositionSizing.FIXED_MARGIN&&cap+1e-9<requested)return plan(ep,stop,c.targets,null,null,"VIRTUAL · фиксированная маржа не проходит предварительный риск или баланс",true)
-            val quantity=if(b.policy.sizing==PositionSizing.FIXED_MARGIN)requested else cap
+            val cap=minOf(requested,if(b.policy.sizing==PositionSizing.AMOUNT)Double.POSITIVE_INFINITY else b.account.balance*b.policy.riskPercent/100/risk,b.account.available/(ep*(1.0/b.policy.leverage+fee)))
+            if(b.policy.sizing.exact&&cap+1e-9<requested)return plan(ep,stop,c.targets,null,null,"VIRTUAL · фиксированная маржа не проходит предварительный риск или баланс",true)
+            val quantity=if(b.policy.sizing.exact)requested else cap
             val n=if(b.policy.targetCount==0)3 else b.policy.targetCount
             if(quantity.isFinite()&&quantity>0&&risk>0)return plan(ep,stop,c.targets.take(n),List(n){quantity/n},fee,"VIRTUAL · предварительно, без фильтров объёма и ликвидности"+(if(b.policy.targetCount==0)" · Авто: условно 3 TP" else "")+note,true)
         }

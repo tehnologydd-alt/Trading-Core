@@ -118,7 +118,7 @@ private enum class Screen(val title: String) {
         AlertDialog(onDismissRequest={target.value=null},title={Text("Прогноз из уведомления")},text={
             Column(Modifier.heightIn(max=480.dp).verticalScroll(ScrollState(0))){
                 val f=record
-                if(f!=null)ForecastCard(f,(if(AccountEnvironment.forForecast(f.candidate.id)==AccountEnvironment.DEMO)demoMarkets else markets)[f.candidate.key.asset]?.candles.orEmpty(),execution=execution[f.candidate.id],executionNow=executionNow) else Text(if(loaded)"Запись не найдена" else "Загрузка")
+                if(f!=null)ForecastCard(f,(if(AccountEnvironment.forForecast(f.candidate.id)==AccountEnvironment.DEMO)demoMarkets else markets)[f.candidate.key.asset]?.candles.orEmpty(),execution=execution[f.candidate.id],executionNow=executionNow,liveRules=markets[f.candidate.key.asset]?.displayRules,demoRules=demoMarkets[f.candidate.key.asset]?.displayRules) else Text(if(loaded)"Запись не найдена" else "Загрузка")
             }
         },confirmButton={TextButton(onClick={target.value=null}){Text("Закрыть")}})
     }
@@ -139,12 +139,12 @@ private enum class Screen(val title: String) {
                     CoreSettingsItem("timeline","Система и диагностика","Фоновая работа, резервное копирование"){settingsTab=2}
                     CoreSettingsItem("bell","Уведомления","События по режимам и типам"){settingsTab=3}
                     CoreSettingsItem("wallet","Подключения и торговые настройки","LIVE / DEMO"){settings=false;tab=Screen.TRADING.name}
-                    InfoCard("Trading Core","Версия 0.24.6 · Android 8+")
+                    InfoCard("Trading Core","Версия 0.24.7 · Android 8+")
                 }else when(settingsTab) {
                     0 -> FilterPanel(filters)
                     1 -> RiskPanel(paper)
                     3 -> NotificationSettingsPanel()
-                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — отдельное реальное исполнение с явным включением."); InfoCard("Trading Core","Версия 0.24.6 · Android 8+ · Локальное математическое ядро · адаптация оценок по проверенным VIRTUAL-результатам.") }
+                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — отдельное реальное исполнение с явным включением."); InfoCard("Trading Core","Версия 0.24.7 · Android 8+ · Локальное математическое ядро · адаптация оценок по проверенным VIRTUAL-результатам.") }
                 }
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
@@ -176,7 +176,7 @@ private enum class Screen(val title: String) {
                     CoreSegments(forecastLabels,forecastLabels[forecastTab]){forecastTab=forecastLabels.indexOf(it)}
                     val visible=open.filter { forecastTab==0 || (forecastTab==1 && it.status==ForecastStatus.WAITING) || (forecastTab==2 && (it.status==ForecastStatus.ACTIVE || execution[it.candidate.id]?.demo?.optString("phase")?.let{p->p!="DONE"}==true)) }
                     if(visible.isEmpty()) InfoCard("Нет прогнозов","Система ожидает подходящие рыночные условия.")
-                    visible.forEach { f -> key(f.candidate.id){ForecastCard(f,(if(AccountEnvironment.forForecast(f.candidate.id)==AccountEnvironment.DEMO)demoMarkets else markets)[f.candidate.key.asset]?.candles.orEmpty(),execution=execution[f.candidate.id],executionNow=executionNow)} }
+                    visible.forEach { f -> key(f.candidate.id){ForecastCard(f,(if(AccountEnvironment.forForecast(f.candidate.id)==AccountEnvironment.DEMO)demoMarkets else markets)[f.candidate.key.asset]?.candles.orEmpty(),execution=execution[f.candidate.id],executionNow=executionNow,liveRules=markets[f.candidate.key.asset]?.displayRules,demoRules=demoMarkets[f.candidate.key.asset]?.displayRules)} }
                     CoreDetails("Правила публикации","Заблокированные сигналы не публикуются.")
                 }
                 Screen.TRADING -> {
@@ -236,7 +236,7 @@ private enum class Screen(val title: String) {
                         ForecastStatisticsPanel(if(forecastSource=="DEMO")demoStats else stats)
                         val closed=records.filter{AccountEnvironment.forForecast(it.candidate.id).name==forecastSource}.filterNot { it.open || execution[it.candidate.id]?.demo?.optString("phase")?.let{p->p!="DONE"}==true }
                         if(closed.isEmpty()) InfoCard("История", "Нет завершённых рабочих прогнозов.")
-                        closed.forEach { f -> key(f.candidate.id){ForecastCard(f,emptyList(),initiallyExpanded=false,execution=execution[f.candidate.id],executionNow=executionNow)} }
+                        closed.forEach { f -> key(f.candidate.id){ForecastCard(f,emptyList(),initiallyExpanded=false,execution=execution[f.candidate.id],executionNow=executionNow,liveRules=markets[f.candidate.key.asset]?.displayRules,demoRules=demoMarkets[f.candidate.key.asset]?.displayRules)} }
                     }}}
                 }
             }
@@ -249,7 +249,7 @@ private enum class Screen(val title: String) {
 
 internal fun price(value: Double): String = java.text.DecimalFormat("0.#####",java.text.DecimalFormatSymbols(java.util.Locale.US)).format(value)
 private fun stamp(value: Long): String = java.text.SimpleDateFormat("dd.MM HH:mm:ss",java.util.Locale.getDefault()).format(java.util.Date(value))
-@Composable private fun ForecastCard(f: TrackedForecast,liveBars:List<Candle> = emptyList(),initiallyExpanded:Boolean=true,execution:ForecastExecution?=null,executionNow:Long=0) {
+@Composable private fun ForecastCard(f: TrackedForecast,liveBars:List<Candle> = emptyList(),initiallyExpanded:Boolean=true,execution:ForecastExecution?=null,executionNow:Long=0,liveRules:VirtualSymbolRules?=null,demoRules:VirtualSymbolRules?=null) {
     val c=f.candidate
     var candleAudit by remember(c.id){mutableStateOf<TargetObservation.CandleAudit?>(null)}
     val conflict=candleAudit?.conflict==true
@@ -282,7 +282,7 @@ private fun stamp(value: Long): String = java.text.SimpleDateFormat("dd.MM HH:mm
                 if(conflict)Text("По сохранённым данным: "+f.hits+" / 3. Свечи допускают: "+(candleAudit?.possible?.size?:0)+" / 3.",color=Amber,style=MaterialTheme.typography.bodySmall)
                 else TargetProgress(f.hits)
             }
-            ForecastExecutionPanel(execution,executionNow,f)
+            ForecastExecutionPanel(execution,executionNow,f,liveRules,demoRules)
             LiveForecastCheck(f)
             f.entry?.let { Text("Наблюдаемый вход: ${price(it)}",style=MaterialTheme.typography.bodySmall) }
             f.endedAt?.let { Text("Локальный прогноз завершён: ${stamp(it)}",style=MaterialTheme.typography.bodySmall) }
