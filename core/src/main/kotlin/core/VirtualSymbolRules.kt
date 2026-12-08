@@ -36,7 +36,7 @@ data class VirtualSymbolRules(
     /** Prefer the greatest feasible number of nearest targets. Use integral common-step
      * units, meet each minimum first, then distribute remaining units evenly.
      * Never increase the input quantity or borrow risk budget. */
-    fun allocation(wanted:Double,entry:Double,targets:List<Double>,requested:Int=0):List<Double>?{
+    fun allocation(wanted:Double,entry:Double,targets:List<Double>,requested:Int=0,priorityFee:BigDecimal?=null):List<Double>?{
         require(requested in 0..3)
         if(!wanted.isFinite()||wanted<=0||!entry.isFinite()||entry<=0||targets.size!=3||targets.any{!it.isFinite()||it<=0})return null
         val ep=BigDecimal.valueOf(entry);val tp=targets.map{BigDecimal.valueOf(it)}
@@ -46,6 +46,7 @@ data class VirtualSymbolRules(
         val units=cap.divide(step,0,RoundingMode.DOWN)
         val total=units*step
         if(total<maxOf(minQty,marketMin)||total*ep<minNotional)return null
+        if(priorityFee!=null)return PriorityTargets.allocate(total,ep,tp,priorityFee,tp.first()>ep,step,maxOf(minQty,marketMin),minNotional,requested)?.map{it.qty.toDouble()}
         val minimum=maxOf(minQty,marketMin).divide(step,0,RoundingMode.CEILING)
         for(n in if(requested==0) 3 downTo 1 else requested..requested){
             val need=tp.take(n).map{maxOf(minimum,minNotional.divide(it*step,0,RoundingMode.CEILING))}
