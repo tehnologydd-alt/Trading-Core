@@ -284,10 +284,11 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
             val draft=DemoLimitDraft(c.key.asset,if(long)"BUY" else "SELL",qty,entry)
             rules.validate(draft)
             // Verify a feasible exit before recording the entry.
-            DemoAutoMath.targets(qty,targets,rules.step,rules.minQty,rules.minNotional,policy.targetCount)
+            if(policy.sizing==PositionSizing.AMOUNT)checkNotNull(PriorityTargets.allocate(qty,entry,targets,fee,long,rules.step,rules.minQty,rules.minNotional,policy.targetCount)){"Недостаточный объём для прибыльного распределения TP"}
+            else DemoAutoMath.targets(qty,targets,rules.step,rules.minQty,rules.minNotional,policy.targetCount)
             val s=JSONObject().put("phase","ENTRY_PENDING").put("signal",c.id).put("base","ta-"+UUID.randomUUID().toString().replace("-","").take(26))
                 .put("symbol",c.key.asset).put("side",draft.side).put("entry",plain(entry)).put("stop",plain(stop)).put("qty",plain(qty))
-                .put("requestedTargets",policy.targetCount).put("targets",JSONArray(targets.map{plain(it)})).put("step",plain(rules.step)).put("minQty",plain(rules.minQty)).put("minNotional",plain(rules.minNotional))
+                .put("priorityTargets",policy.sizing==PositionSizing.AMOUNT).put("requestedTargets",policy.targetCount).put("targets",JSONArray(targets.map{plain(it)})).put("step",plain(rules.step)).put("minQty",plain(rules.minQty)).put("minNotional",plain(rules.minNotional))
                 .put("account",fingerprint(apiKey)).put("marketSource","DEMO").put("index",0)
                 .put("actualLeverage",config.getInt("leverage").toString()).put("marginType",config.optString("marginType"))
                 .put("tick",plain(rules.tick)).put("feeRate",plain(fee)).put("breakEven",true)
@@ -655,7 +656,15 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
                     if(!s.has("plan")){
                         val p=s.getJSONArray("targets")
                         val prices=List(p.length()){p.getString(it).toBigDecimal()}
-                        val plans=try{DemoAutoMath.targets(s.getString("filled").toBigDecimal(),prices,s.getString("step").toBigDecimal(),s.getString("minQty").toBigDecimal(),s.getString("minNotional").toBigDecimal(),s.optInt("requestedTargets",0))}catch(_:Exception){phase(s,"EMERGENCY");return@repeat}
+                        val plans=try{
+                            val filled=s.getString("filled").toBigDecimal()
+                            val step=s.getString("step").toBigDecimal()
+                            val minQty=s.getString("minQty").toBigDecimal()
+                            val minNotional=s.getString("minNotional").toBigDecimal()
+                            val requested=s.optInt("requestedTargets",0)
+                            if(s.optBoolean("priorityTargets",false))checkNotNull(PriorityTargets.allocate(filled,s.getString("avgPrice").toBigDecimal(),prices,s.getString("feeRate").toBigDecimal(),s.getString("side")=="BUY",step,minQty,minNotional,requested))
+                            else DemoAutoMath.targets(filled,prices,step,minQty,minNotional,requested)
+                        }catch(_:Exception){phase(s,"EMERGENCY");return@repeat}
                         s.put("plan",JSONArray(plans.map{JSONObject().put("p",plain(it.price)).put("q",plain(it.qty))}))
                         store.save(s)
                     }
