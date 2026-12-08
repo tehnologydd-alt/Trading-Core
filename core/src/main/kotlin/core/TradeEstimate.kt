@@ -154,7 +154,7 @@ object NetRewardRisk{
      * cannot meet the threshold. Every actual entry is checked again with actual tranches. */
     fun publicationPasses(c:Candidate,p:RiskPolicy,rules:VirtualSymbolRules?,fee:BigDecimal=BigDecimal("0.0005")):Boolean{
         if(p.minNetRR==0.0)return true
-        if(p.sizing.exact)return AmountCalculator.preview(c,p,rules,fee)?.let{passes(it.estimate,p.minNetRR)}==true
+        if(p.sizing.exact)return AmountCalculator.preview(c,p,rules,fee)?.let{passes(it.estimate,p.minNetRR)&&TradeBudget.refusal(it.estimate,p)==null}==true
         val normalized=if(rules!=null)rules.normalize(c)?:return false else c
         val ep=BigDecimal.valueOf(normalized.referencePrice)
         val sl=BigDecimal.valueOf(normalized.invalidation)
