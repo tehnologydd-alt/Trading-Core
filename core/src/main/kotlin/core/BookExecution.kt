@@ -8,7 +8,7 @@ enum class VirtualEntryResult {
     OPENED, SHADOW_OPENED, DISABLED, FILTER_SHADOW, NO_FRESH_BOOK, NO_RULES_OR_BOOK, INVALID_FORECAST,
     ALREADY_OPEN, BOOK_AFTER_TRADE_OR_OLD, NO_LEVEL, IOC_PRICE, UNCERTAIN_POSITION, ASSET_BUSY,
     POSITION_LIMIT, DAILY_LOSS, INSUFFICIENT_BALANCE, EXCHANGE_MINIMUM, INVALID_QUANTITY, SHADOW_LIMIT,
-    WAITING_RETRY, RETRY_EXPIRED, RETRY_CANCELLED, FIXED_RISK_LIMIT, FIXED_DAILY_LIMIT, FIXED_LIQUIDITY, FIXED_SYMBOL_LIMIT, NET_RR_TOO_LOW, TRADE_LOSS_OR_TP1
+    WAITING_RETRY, RETRY_EXPIRED, RETRY_CANCELLED, FIXED_RISK_LIMIT, FIXED_DAILY_LIMIT, FIXED_LIQUIDITY, FIXED_SYMBOL_LIMIT, NET_RR_TOO_LOW, TRADE_LOSS_OR_TP1, PORTFOLIO_RISK, LIQUIDATION_BEFORE_STOP
 }
 /** A bounded retry window after the observed model entry, never after TP1 or a stop. */
 object VirtualEntryWindow{
@@ -88,21 +88,26 @@ object BookExecution {
         if(tx.paperAssetBusy(c.key.asset))return VirtualEntryResult.ASSET_BUSY
         val rt=tx as? RiskTransaction;val policy=rt?.riskPolicy()
         val leverage=policy?.leverage?:1
+        if(leverage>1&&liquidationReached(entry,leverage,c.key.side,fee,c.invalidation))return VirtualEntryResult.LIQUIDATION_BEFORE_STOP
         val risk=abs(entry-c.invalidation)+fee*(entry+c.invalidation)
         val priorNet=rt?.closedNetSince(time/86_400_000*86_400_000)?:0.0
         if(policy!=null&&account.open>=policy.maxPositions)return VirtualEntryResult.POSITION_LIMIT
         if(policy!=null&&priorNet<=-policy.dailyLoss)return VirtualEntryResult.DAILY_LOSS
+        val reserved=rt?.reservedOpenRisk()?:0.0
+        val availableRisk=if(policy!=null)VirtualRiskBudget.remaining(policy.dailyLoss,priorNet,reserved)else Double.POSITIVE_INFINITY
+        if(policy!=null&&availableRisk<=0)return VirtualEntryResult.PORTFOLIO_RISK
         val fixed=policy?.sizing?.exact==true
         val wanted=if(fixed&&policy!=null){
             val q=policy.maxNotional*leverage/entry
             if(policy.sizing==PositionSizing.FIXED_MARGIN&&q*risk>account.balance*policy.riskPercent/100+1e-9)return VirtualEntryResult.FIXED_RISK_LIMIT
             if(q*risk>policy.dailyLoss+minOf(0.0,priorNet)+1e-9)return VirtualEntryResult.FIXED_DAILY_LIMIT
+            if(q*risk>availableRisk+1e-9)return VirtualEntryResult.PORTFOLIO_RISK
             if(q*entry*(1.0/leverage+fee)>account.available+1e-9)return VirtualEntryResult.INSUFFICIENT_BALANCE
             if(rules==null)return VirtualEntryResult.NO_RULES_OR_BOOK
             if(q>minOf(rules.maxQty,rules.marketMax).toDouble())return VirtualEntryResult.FIXED_SYMBOL_LIMIT
             if(q>level.quantity)return VirtualEntryResult.FIXED_LIQUIDITY
             q
-        }else if(policy==null)defaultNotional/entry else minOf(policy.maxNotional*leverage/entry,account.balance*policy.riskPercent/100/risk,account.available/(entry*(1.0/leverage+fee)))
+        }else if(policy==null)defaultNotional/entry else minOf(policy.maxNotional*leverage/entry,account.balance*policy.riskPercent/100/risk,account.available/(entry*(1.0/leverage+fee)),availableRisk/risk)
         // Conservative partial IOC at the best level only; unfilled remainder is canceled.
         val capped=minOf(wanted,level.quantity)
         val plan=if(rules!=null)rules.allocation(capped,entry,c.targets,policy?.targetCount?:0,if(policy?.sizing==PositionSizing.AMOUNT)java.math.BigDecimal.valueOf(fee) else null,java.math.BigDecimal.valueOf(c.invalidation),policy?.minNetRR?:0.0,(policy?.maxTradeLoss?:0.0)>0)?:return if(account.available<=0||account.balance<=0)VirtualEntryResult.INSUFFICIENT_BALANCE else VirtualEntryResult.EXCHANGE_MINIMUM else null
@@ -170,11 +175,10 @@ object BookExecution {
                 status=if(closed)PaperStatus.CLOSED else PaperStatus.OPEN,endedAt=if(closed)book.time else null,exit=if(closed)target else null,closeReason=if(closed)"TARGETS" else null)
             if(!complete)break
         }
-        // For new explicit plans protection follows the observed executable side,
-        // not the completion of an entire limit tranche. Never mark a target filled on touch.
+        // Advance protection only after the complete simulated tranche is filled.
+        // Preserve any previously saved tighter stop on upgrade.
         if(p.targetPlan!=null&&next.status==PaperStatus.OPEN){
-            val reached=c.targets.take(2).count{if(long)quote>=it else quote<=it}
-            next=next.copy(protectionStage=maxOf(p.stopStage,reached))
+            next=next.copy(protectionStage=maxOf(p.stopStage,ProtectionPolicy.stage(next.hits)))
         }
         return next
     }
