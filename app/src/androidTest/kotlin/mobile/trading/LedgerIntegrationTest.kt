@@ -165,6 +165,7 @@ class LedgerIntegrationTest {
             add(43,key.copy(version="other"))
             add(44,key,3000)
             add(45,key,1000,OutcomeMode.SHADOW)
+            ledger.writableDatabase.execSQL("DROP TABLE risk_net_rr")
             ledger.writableDatabase.execSQL("DROP TABLE risk_amount_mode")
             ledger.writableDatabase.execSQL("DROP TABLE risk_sizing")
             ledger.writableDatabase.execSQL("DROP TABLE preentry_score")
@@ -181,7 +182,7 @@ class LedgerIntegrationTest {
             val q=ForecastQuality(2000,List(5){80.0}+null).withWeightedExperience(rows)
             assertNotNull(q.score)
             assertEquals(43,q.sample)
-            assertEquals(23,ledger.writableDatabase.version)
+            assertEquals(24,ledger.writableDatabase.version)
         }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
     }
     @Test fun prospectivePreEntryScoreUsesFrozenProfileAndRollsBack(){
@@ -598,10 +599,10 @@ class LedgerIntegrationTest {
         try{
             var virtual=RiskPolicy(maxNotional=125.0,riskPercent=2.0,dailyLoss=35.0,maxPositions=8,breakEven=false,leverage=12)
             val store=DemoRiskStore(context,{virtual},name)
-            assertEquals(virtual.copy(maxPositions=3,breakEven=true),store.read())
+            assertEquals(virtual.copy(maxPositions=3,breakEven=true,minNetRR=DEFAULT_MIN_NET_RR),store.read())
             virtual=RiskPolicy(leverage=3)
             assertEquals(12,store.read().leverage)
-            val saved=store.read().copy(leverage=20,maxNotional=30.5,riskPercent=0.5,dailyLoss=12.0,maxPositions=2,breakEven=true,targetCount=2,sizing=PositionSizing.FIXED_MARGIN)
+            val saved=store.read().copy(leverage=20,maxNotional=30.5,riskPercent=0.5,dailyLoss=12.0,maxPositions=2,breakEven=true,targetCount=2,sizing=PositionSizing.FIXED_MARGIN,minNetRR=2.0)
             store.save(saved)
             assertEquals(saved,DemoRiskStore(context,{virtual},name).read())
             assertEquals(3,virtual.leverage)
@@ -633,7 +634,7 @@ class LedgerIntegrationTest {
             assertFalse(ledger.pendingEvents().any{it.seq==first.seq})
             ledger.snapshotTo(copy)
             SQLiteDatabase.openDatabase(copy.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{db->
-                assertEquals(23,db.version)
+                assertEquals(24,db.version)
                 db.rawQuery("SELECT COUNT(*) FROM virtual_deposit",null).use{c->assertTrue(c.moveToFirst());assertEquals(1,c.getInt(0))}
             }
             ledger.close();ledger=SqlLedger(context,dbName)
@@ -652,7 +653,7 @@ class LedgerIntegrationTest {
         val ledger=SqlLedger(context,name)
         try{
             val manager=PaperManager(ledger)
-            manager.newAccount(100.0);manager.deposit(25.0);manager.configureRisk(RiskPolicy(leverage=17,targetCount=1,maxNotional=50.0,sizing=PositionSizing.AMOUNT))
+            manager.newAccount(100.0);manager.deposit(25.0);manager.configureRisk(RiskPolicy(leverage=17,targetCount=1,maxNotional=50.0,sizing=PositionSizing.AMOUNT,minNetRR=3.0))
             manager.setEnabled(true);ledger.snapshotTo(copy)
             manager.deposit(500.0)
             assertEquals(625.0,manager.snapshot().first.balance,0.000001)
@@ -660,6 +661,7 @@ class LedgerIntegrationTest {
             assertEquals(125.0,manager.snapshot().first.balance,0.000001)
             assertEquals(17,manager.risk().leverage)
             assertEquals(PositionSizing.AMOUNT,manager.risk().sizing)
+            assertEquals(3.0,manager.risk().minNetRR,0.0)
             assertEquals(50.0,manager.risk().maxNotional,0.00001)
             assertEquals(1,manager.risk().targetCount)
             assertFalse(manager.snapshot().third)
@@ -683,6 +685,7 @@ class LedgerIntegrationTest {
             SQLiteDatabase.openDatabase(file.absolutePath,null,SQLiteDatabase.OPEN_READWRITE).use{db->
                 val names=db.rawQuery("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'event_%'",null).use{c->buildList{while(c.moveToNext())add(c.getString(0))}}
                 names.forEach{db.execSQL("DROP TRIGGER "+it)}
+                db.execSQL("DROP TABLE risk_net_rr")
                 db.execSQL("DROP TABLE risk_amount_mode")
                 db.execSQL("DROP TABLE risk_sizing")
                 db.execSQL("DROP TABLE preentry_score")
@@ -710,6 +713,7 @@ class LedgerIntegrationTest {
             val manager=PaperManager(ledger)
             assertEquals(125.0,manager.snapshot().first.balance,0.000001)
             assertEquals(12,manager.risk().leverage)
+            assertEquals(DEFAULT_MIN_NET_RR,manager.risk().minNetRR,0.0)
             assertTrue(ledger.pendingEvents().isEmpty())
             val tracker=ForecastTracker(ledger)
             val key=SignalKey("BTCUSDT",60000,Setup.BREAKOUT,Phase.RANGE,Side.LONG)
