@@ -53,6 +53,8 @@ object LiveOrderCheck{
         val result=LiveOrderPlan(c.id,c.key.asset,if(long)"BUY" else "SELL",entry,stop,q,targets.take(q.size),actualLeverage,fee,policy.sizing==PositionSizing.AMOUNT,policy.minNetRR)
         require(result.quantity<=wanted&&result.notional<=cap&&result.risk<=budget){"Округление превысило лимит"}
         require(NetRewardRisk.passes(long,entry,stop,result.quantities,result.targets,fee,policy.minNetRR)){"Чистое R:R ниже "+policy.minNetRR+" после комиссий и распределения TP"}
+        val refusal=TradeBudget.refusal(long,entry,stop,result.quantities,result.targets,fee,policy)
+        require(refusal==null){refusal?:"План не прошёл проверку"}
         return result
     }
     fun testQuery(p:LiveOrderPlan,time:Long,secret:ByteArray,clientId:String?=null,signer:(ByteArray,String)->String=DemoProtocol::hmac):String{
