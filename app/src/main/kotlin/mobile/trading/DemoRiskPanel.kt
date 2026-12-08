@@ -101,16 +101,8 @@ private fun exactRiskValue(value:Double)=BigDecimal.valueOf(value).stripTrailing
             OutlinedTextField(value=margin,onValueChange={margin=it},label={Text(if(sizing.exact)"Маржа на вход, USDT" else "Макс. маржа, USDT")},singleLine=true,modifier=Modifier.fillMaxWidth(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),isError=m==null||m !in 1.0..1000000.0,enabled=!busy)
             Text(if(sizing.exact)"Номинал заявки: "+(m?.let{exactRiskValue(it*leverage)}?:"—")+" USDT. "+(if(sizing==PositionSizing.AMOUNT)"Риск рассчитывается по SL. " else "Действует процентный лимит. ")+"Дневной и биржевые лимиты сохраняются; лимит номинала 1000 USDT. IOC может исполниться частично." else "Автоматический объём в рамках риска и лимитов.",style=MaterialTheme.typography.bodySmall)
         }
-        TradeVisualCard("Параметры позиции"){
-            val p=visual?.plan
-            val est=visual?.estimate()
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)){
-                TradeMetric(if(sizing.exact)"Маржа на вход" else "Предельная маржа",m?.let{exactRiskValue(it)}?:"—",Modifier.weight(1f))
-                TradeMetric(if(p!=null)"Номинал плана" else "Лимит номинала",p?.notional?.stripTrailingZeros()?.toPlainString()?:m?.let{exactRiskValue(if(sizing.exact)it*leverage else minOf(1000.0,it*leverage))}?:"—",Modifier.weight(1f))
-                TradeMetric("Комиссии ≈",est?.totalFees?.stripTrailingZeros()?.toPlainString()?:"—",Modifier.weight(1f))
-            }
-            Text(if(visual!=null)"USDT · "+visual.label() else "USDT · лимиты, не размер заявки. Комиссии после расчёта плана.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        if(draft!=null)CapitalSettingsPreview(draft,snapshot?.wallet?.toBigDecimalOrNull(),snapshot?.available?.toBigDecimalOrNull(),true,stale,draft==loaded)
+        else Text("Введите допустимую сумму и параметры",color=Amber,style=MaterialTheme.typography.bodySmall)
         afterSummary(targetCount)
         OutlinedButton(onClick={editDetails=!editDetails},modifier=Modifier.fillMaxWidth()){Text(if(editDetails)"Скрыть лимиты риска" else "Маржа и лимиты риска")}
         if(editDetails)TradeVisualCard("Лимиты риска"){

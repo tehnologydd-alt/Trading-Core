@@ -10,19 +10,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-@Composable internal fun RiskPanel(manager: PaperManager) {
+@Composable internal fun RiskPanel(manager: PaperManager,account:PaperAccount?=null,onChanged:()->Unit={}) {
     var draft by remember { mutableStateOf<RiskPolicy?>(null) }
     var saved by remember { mutableStateOf<RiskPolicy?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var amountText by remember { mutableStateOf("") }
     var protections by remember { mutableStateOf(false) }
+    var walletOpen by remember { mutableStateOf(false) }
     fun exact(v:Double)=java.math.BigDecimal.valueOf(v).stripTrailingZeros().toPlainString()
     val amountValid=amountText.replace(',','.').toDoubleOrNull()?.let{it.isFinite()&&it in 1.0..1000000.0}==true
     val scope=rememberCoroutineScope()
     LaunchedEffect(manager) { try { val p=withContext(Dispatchers.IO){manager.risk()}; draft=p; saved=p;amountText=exact(p.maxNotional) } catch(e:kotlinx.coroutines.CancellationException){throw e} catch(e:Exception){error=e.message?:"Ошибка чтения"} }
     Text("Настройки торговли · VIRTUAL",style=MaterialTheme.typography.titleLarge)
     error?.let { Text(it,color=MaterialTheme.colorScheme.error) }
+    OutlinedButton(onClick={walletOpen=!walletOpen},modifier=Modifier.fillMaxWidth()){Text(if(walletOpen)"Скрыть управление капиталом" else "Изменить капитал VIRTUAL")}
+    if(walletOpen)WalletPanel(manager,account,onChanged)
     draft?.let { p ->
         TradeVisualCard("Торговое плечо"){
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("Выбрано",style=MaterialTheme.typography.bodyMedium);Text("×"+p.leverage,style=MaterialTheme.typography.headlineLarge,color=MaterialTheme.colorScheme.primary)}
@@ -45,8 +48,7 @@ import kotlinx.coroutines.withContext
             Text("Номинал до округления объёма: ${price(p.maxNotional*p.leverage)} USDT",style=MaterialTheme.typography.bodySmall)
             Slider(p.maxNotional.toFloat().coerceIn(1f,1000f),{val v=kotlin.math.round(it).toDouble().coerceAtLeast(1.0);draft=p.copy(maxNotional=v);amountText=exact(v)},valueRange=1f..1000f,enabled=!busy)
             OutlinedTextField(value=amountText,onValueChange={v->amountText=v;v.replace(',','.').toDoubleOrNull()?.takeIf{it.isFinite()&&it in 1.0..1000000.0}?.let{draft=p.copy(maxNotional=it)}},label={Text("Точная сумма, USDT")},isError=!amountValid,singleLine=true,keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Decimal),enabled=!busy,modifier=Modifier.fillMaxWidth())
-            Text("Комиссия входа (модель): "+price(p.maxNotional*p.leverage*0.0005)+" USDT · отдельно от маржи.",style=MaterialTheme.typography.labelSmall)
-            Text("SL, TP, объём каждой цели и чистый P&L — в калькуляторе карточки прогноза.",style=MaterialTheme.typography.bodySmall)
+            if(amountValid)CapitalSettingsPreview(p,account?.balance?.let{java.math.BigDecimal.valueOf(it)},account?.available?.let{java.math.BigDecimal.valueOf(it)},false,saved=p==saved)
             OutlinedButton(onClick={protections=!protections},modifier=Modifier.fillMaxWidth()){Text(if(protections)"Скрыть защиту и дополнительные настройки" else "Дополнительная защита")}
             if(protections){
             if(p.sizing!=PositionSizing.AMOUNT){
@@ -61,7 +63,7 @@ import kotlinx.coroutines.withContext
             Text("TP1 → безубыток; TP2 → SL на TP1; TP3 → закрытие остатка.",style=MaterialTheme.typography.bodySmall)
             Text("Настройки для новых виртуальных позиций. Плечо фиксируется при входе. Ликвидация моделируется по упрощённой изолированной марже (0,5% поддерживающей маржи), без биржевых уровней и funding. Лимит убытка по закрытым сделкам, не по плавающему P&L. Цена стопа не гарантируется.",style=MaterialTheme.typography.bodySmall)
             }
-            Button(onClick={busy=true;scope.launch {try {withContext(Dispatchers.IO){manager.configureRisk(p)};saved=p;error=null} catch(e:kotlinx.coroutines.CancellationException){throw e} catch(e:Exception){error=e.message?:"Ошибка сохранения"} finally{busy=false}}},enabled=!busy&&amountValid&&p!=saved){Text("Сохранить параметры входа")}
+            Button(onClick={busy=true;scope.launch {try {withContext(Dispatchers.IO){manager.configureRisk(p)};saved=p;error=null;onChanged()} catch(e:kotlinx.coroutines.CancellationException){throw e} catch(e:Exception){error=e.message?:"Ошибка сохранения"} finally{busy=false}}},enabled=!busy&&amountValid&&p!=saved){Text("Сохранить параметры входа")}
         }
     }
 }

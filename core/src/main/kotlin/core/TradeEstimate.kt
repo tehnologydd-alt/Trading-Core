@@ -103,3 +103,26 @@ object PriorityTargets {
         return null
     }
 }
+
+
+/** Capital-only illustration, independent of a forecast. No sizing or admission mutation. */
+data class CapitalPreview(val margin:BigDecimal,val nominal:BigDecimal,val entryFee:BigDecimal,
+    val entryFunds:BigDecimal,val minimumAvailable:BigDecimal,val availableAfter:BigDecimal?,
+    val capitalSharePercent:BigDecimal?,val affordableCount:Int?,val nominalCapExceeded:Boolean,
+    val exampleUpNet:BigDecimal,val exampleDownNet:BigDecimal)
+object CapitalCalculator{
+    fun preview(margin:BigDecimal,leverage:Int,balance:BigDecimal?,available:BigDecimal?,exchange:Boolean,fee:BigDecimal=BigDecimal("0.0005")):CapitalPreview{
+        require(margin.signum()>0&&leverage in 1..MAX_TRADING_LEVERAGE&&fee.signum()>=0)
+        val scale=18
+        val down=java.math.RoundingMode.DOWN
+        val nominal=margin*BigDecimal(leverage)
+        val entryFee=nominal*fee
+        val funds=margin+entryFee
+        val minimum=if(exchange)funds.divide(BigDecimal("0.95"),scale,java.math.RoundingMode.CEILING)else funds
+        val count=available?.max(BigDecimal.ZERO)?.divide(minimum,0,down)?.min(BigDecimal(Int.MAX_VALUE))?.toInt()
+        val share=balance?.takeIf{it.signum()>0}?.let{(margin*BigDecimal(100)).divide(it,scale,down)}
+        val up=BigDecimal("0.01")
+        return CapitalPreview(margin,nominal,entryFee,funds,minimum,available?.minus(funds),share,count,exchange&&nominal>BigDecimal("1000"),
+            nominal*(up-fee*(BigDecimal(2)+up)),nominal*(up.negate()-fee*(BigDecimal(2)-up)))
+    }
+}

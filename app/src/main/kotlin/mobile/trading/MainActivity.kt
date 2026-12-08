@@ -135,16 +135,16 @@ private enum class Screen(val title: String) {
             if (settings) {
                 if(settingsTab==4){
                     CoreSettingsItem("target","Фильтр прогнозов","Рабочие и контрольные модели"){settingsTab=0}
-                    CoreSettingsItem("layers","Риск VIRTUAL","Маржа, плечо и количество целей"){settingsTab=1}
+                    CoreSettingsItem("layers","Настройки торговли VIRTUAL","Капитал, сумма входа, плечо и калькулятор"){settingsTab=1}
                     CoreSettingsItem("timeline","Система и диагностика","Фоновая работа, резервное копирование"){settingsTab=2}
                     CoreSettingsItem("bell","Уведомления","События по режимам и типам"){settingsTab=3}
                     CoreSettingsItem("wallet","Подключения и торговые настройки","LIVE / DEMO"){settings=false;tab=Screen.TRADING.name}
-                    InfoCard("Trading Core","Версия 0.24.8 · Android 8+")
+                    InfoCard("Trading Core","Версия 0.24.9 · Android 8+")
                 }else when(settingsTab) {
                     0 -> FilterPanel(filters)
-                    1 -> RiskPanel(paper)
+                    1 -> RiskPanel(paper,account?.first,onChanged={refresh++})
                     3 -> NotificationSettingsPanel()
-                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — отдельное реальное исполнение с явным включением."); InfoCard("Trading Core","Версия 0.24.8 · Android 8+ · Локальное математическое ядро · адаптация оценок по проверенным VIRTUAL-результатам.") }
+                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — отдельное реальное исполнение с явным включением."); InfoCard("Trading Core","Версия 0.24.9 · Android 8+ · Локальное математическое ядро · адаптация оценок по проверенным VIRTUAL-результатам.") }
                 }
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
@@ -186,12 +186,9 @@ private enum class Screen(val title: String) {
                     } else {
                     SectionHeading("Виртуальная торговля","Без отправки ордеров на биржу")
                     AccountDashboard(account?.first,account?.third)
-                    var walletOpen by remember{mutableStateOf(false)}
-                    var virtualRisk by remember{mutableStateOf(false)}
+                    var virtualRisk by rememberSaveable{mutableStateOf(true)}
                     OutlinedButton(onClick={virtualRisk=!virtualRisk},modifier=Modifier.fillMaxWidth()){Text(if(virtualRisk)"Скрыть настройки VIRTUAL" else "Настройки сделки VIRTUAL")}
-                    if(virtualRisk)RiskPanel(paper)
-                    OutlinedButton(onClick={walletOpen=!walletOpen},modifier=Modifier.fillMaxWidth()){Text(if(walletOpen)"Скрыть кошелёк" else "Пополнение и счёт")}
-                    if(walletOpen)WalletPanel(paper,account?.first,onChanged={refresh++})
+                    if(virtualRisk)RiskPanel(paper,account?.first,onChanged={refresh++})
                     account?.let { (a,positions,enabled) ->
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
                             Text("Автоматическое открытие",Modifier.weight(1f))
