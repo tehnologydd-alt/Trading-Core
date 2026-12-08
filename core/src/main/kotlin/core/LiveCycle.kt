@@ -58,7 +58,7 @@ object LiveCycle{
         val prices=s.plan.targets
         val step=s.rules.lotStep
         if(filled.remainder(step).signum()!=0)return null
-        if(s.plan.priorityTargets)return PriorityTargets.allocate(filled,average,prices,s.plan.fee,s.plan.side=="BUY",step,s.rules.minQty,s.rules.minNotional)?.takeIf{parts->parts.all{it.qty<=s.rules.maxQty}}
+        if(s.plan.priorityTargets)return PriorityTargets.allocate(filled,average,prices,s.plan.fee,s.plan.side=="BUY",step,s.rules.minQty,s.rules.minNotional,stop=s.plan.stop,minNetRR=s.plan.minNetRR)?.takeIf{parts->parts.all{it.qty<=s.rules.maxQty}}
         val units=filled.divide(step,0,java.math.RoundingMode.DOWN)
         for(n in prices.size downTo 1){
             val need=prices.take(n).map{maxOf(s.rules.minQty.divide(step,0,java.math.RoundingMode.CEILING),s.rules.minNotional.divide(it*step,0,java.math.RoundingMode.CEILING))}
