@@ -25,7 +25,7 @@ internal class LiveValidationJournal(context:Context):SQLiteOpenHelper(context.a
         require(id==LiveIntentIdentity.forSignal(account,p.signal)&&mode in setOf("MANUAL","AUTO")&&now>0)
         val plan=JSONObject().put("side",p.side).put("entry",p.entry.toPlainString()).put("stop",p.stop.toPlainString())
             .put("quantity",p.quantity.toPlainString()).put("targets",JSONArray(p.targets.map{it.toPlainString()}))
-            .put("quantities",JSONArray(p.quantities.map{it.toPlainString()})).put("leverage",p.leverage).put("fee",p.fee.toPlainString()).put("priorityTargets",p.priorityTargets)
+            .put("quantities",JSONArray(p.quantities.map{it.toPlainString()})).put("leverage",p.leverage).put("fee",p.fee.toPlainString()).put("priorityTargets",p.priorityTargets).put("minNetRR",p.minNetRR)
         return writableDatabase.insertOrThrow("validation",null,ContentValues().apply{
             put("account",account);put("client_id",id);put("signal",p.signal);put("symbol",p.symbol);put("mode",mode);put("plan",plan.toString())
             put("started",now);put("checked",now);put("status",LiveValidationStatus.TEST_PENDING.name);put("detail","Записано до тестового запроса")
@@ -41,7 +41,7 @@ internal class LiveValidationJournal(context:Context):SQLiteOpenHelper(context.a
             if(!c.moveToFirst())null else {
                 val j=JSONObject(c.getString(2))
                 fun decimals(key:String)=j.getJSONArray(key).let{a->List(a.length()){a.getString(it).toBigDecimal()}}
-                LiveOrderPlan(c.getString(0),c.getString(1),j.getString("side"),j.getString("entry").toBigDecimal(),j.getString("stop").toBigDecimal(),decimals("quantities"),decimals("targets"),j.getInt("leverage"),j.getString("fee").toBigDecimal(),j.optBoolean("priorityTargets",false)) to c.getLong(3)
+                LiveOrderPlan(c.getString(0),c.getString(1),j.getString("side"),j.getString("entry").toBigDecimal(),j.getString("stop").toBigDecimal(),decimals("quantities"),decimals("targets"),j.getInt("leverage"),j.getString("fee").toBigDecimal(),j.optBoolean("priorityTargets",false),j.optDouble("minNetRR",0.0)) to c.getLong(3)
             }
         }
     }
@@ -54,7 +54,7 @@ internal class LiveValidationJournal(context:Context):SQLiteOpenHelper(context.a
                 if(!containsKey(signal))runCatching{
                     val j=JSONObject(c.getString(2))
                     fun decimals(key:String)=j.getJSONArray(key).let{a->List(a.length()){a.getString(it).toBigDecimal()}}
-                    put(signal,LiveOrderPlan(signal,c.getString(1),j.getString("side"),j.getString("entry").toBigDecimal(),j.getString("stop").toBigDecimal(),decimals("quantities"),decimals("targets"),j.getInt("leverage"),j.getString("fee").toBigDecimal(),j.optBoolean("priorityTargets",false)))
+                    put(signal,LiveOrderPlan(signal,c.getString(1),j.getString("side"),j.getString("entry").toBigDecimal(),j.getString("stop").toBigDecimal(),decimals("quantities"),decimals("targets"),j.getInt("leverage"),j.getString("fee").toBigDecimal(),j.optBoolean("priorityTargets",false),j.optDouble("minNetRR",0.0)))
                 }
             }
         }}
