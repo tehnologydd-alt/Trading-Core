@@ -25,7 +25,7 @@ class ClosedStatsBuilder(private val initial:Double=1000.0,private val maxPoints
     fun build()=TradingStats(totals,methods.toMap(),points.toList(),dd,initial)
 }
 data class ForecastMethodStats(val working:Map<MethodKey,ResultStats>,val shadow:Map<MethodKey,ResultStats>)
-data class StatisticsSnapshot(val trading:TradingStats,val forecasts:ForecastMethodStats)
+data class StatisticsSnapshot(val trading:TradingStats,val forecasts:ForecastMethodStats,val capitalCycle:CapitalCycle?=null)
 interface StatisticsTransaction {
     fun statistics():StatisticsSnapshot
     fun closedPaperPage(limit:Int,offset:Int):List<PaperPosition>
