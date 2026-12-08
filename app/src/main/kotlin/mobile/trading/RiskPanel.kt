@@ -14,7 +14,6 @@ import java.math.BigDecimal
     var loss by remember(manager){mutableStateOf("")}
     var error by remember(manager){mutableStateOf<String?>(null)}
     var busy by remember(manager){mutableStateOf(false)}
-    var wallet by remember(manager){mutableStateOf(false)}
     val scope=rememberCoroutineScope()
     LaunchedEffect(manager){
         try{val p=withContext(Dispatchers.IO){manager.risk()};saved=p;draft=p.copy(sizing=PositionSizing.AMOUNT);amount=tradeNumber(p.maxNotional);loss=if(p.maxTradeLoss>0)tradeNumber(p.maxTradeLoss)else ""}
@@ -23,8 +22,7 @@ import java.math.BigDecimal
     error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
     val p=draft?:return
     SimpleTradeSettings("VIRTUAL",p,amount,loss,account?.balance?.let{BigDecimal.valueOf(it)},account?.available?.let{BigDecimal.valueOf(it)},false,busy,{amount=it},{loss=it},{draft=it}){
-        TextButton(onClick={wallet=!wallet}){Text(if(wallet)"Скрыть кошелёк" else "Изменить капитал")}
-        if(wallet)WalletPanel(manager,account,onChanged)
+        WalletPanel(manager,account,onChanged)
     }
     TradeProtectionDetails(p,busy,{draft=it},false)
     val m=tradeInput(amount,1.0);val l=tradeInput(loss,0.01)

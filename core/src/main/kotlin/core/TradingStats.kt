@@ -11,7 +11,7 @@ data class ResultStats(val count:Int=0,val wins:Int=0,val losses:Int=0,val flat:
 data class MethodKey(val setup:Setup,val version:String)
 data class ClosedResult(val key:MethodKey,val time:Long,val net:Double,val fees:Double)
 data class BalancePoint(val time:Long,val balance:Double)
-data class TradingStats(val totals:ResultStats,val byMethod:Map<MethodKey,ResultStats>,val points:List<BalancePoint>,val maxClosedDrawdown:Double,val initialBalance:Double,val deposits:Double=0.0)
+data class TradingStats(val totals:ResultStats,val byMethod:Map<MethodKey,ResultStats>,val points:List<BalancePoint>,val maxClosedDrawdown:Double,val initialBalance:Double,val deposits:Double=0.0,val withdrawals:Double=0.0)
 class ClosedStatsBuilder(private val initial:Double=1000.0,private val maxPoints:Int=100) {
     init { require(initial.isFinite() && initial>0 && maxPoints>=2) }
     private var totals=ResultStats(); private val methods=linkedMapOf<MethodKey,ResultStats>(); private val points=java.util.ArrayDeque<BalancePoint>(); private var peak=initial; private var dd=0.0; private var last=0L

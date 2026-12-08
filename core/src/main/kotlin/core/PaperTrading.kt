@@ -14,7 +14,7 @@ data class PaperPosition(val id: String, val asset: String, val side: Side, val 
     val stopStage get()=maxOf(protectionStage,ProtectionPolicy.stage(hits))
     fun targetQuantity(i:Int):Double=targetPlan?.getOrNull(i)?:if(targetPlan==null&&i in 0..2)quantity/3 else 0.0
 }
-data class PaperAccount(val balance: Double, val reserved: Double, val open: Int, val uncertain: Int, val closed: Int, val fees: Double, val initialBalance: Double = 1000.0, val deposits: Double = 0.0, val sessionId: Long = 1) {
+data class PaperAccount(val balance: Double, val reserved: Double, val open: Int, val uncertain: Int, val closed: Int, val fees: Double, val initialBalance: Double = 1000.0, val deposits: Double = 0.0, val sessionId: Long = 1,val withdrawals:Double=0.0) {
     val available get() = balance-reserved
 }
 interface PaperTransaction {
@@ -113,9 +113,10 @@ fun liquidationReached(entry:Double,leverage:Int,side:Side,fee:Double,price:Doub
     val threshold=modelLiquidationPrice(entry,leverage,side,fee)
     return if(side==Side.LONG) price<=threshold else price>=threshold
 }
-data class ArchivedAccount(val id:Long,val initial:Double,val deposits:Double,val net:Double,val closed:Int)
+data class ArchivedAccount(val id:Long,val initial:Double,val deposits:Double,val net:Double,val closed:Int,val withdrawals:Double=0.0)
 interface WalletTransaction : PaperTransaction {
     fun addVirtualFunds(amount:Double)
+    fun withdrawVirtualFunds(amount:Double):Unit=error("Снятие не поддерживается этим хранилищем")
     fun newVirtualAccount(amount:Double)
     fun archivedAccounts():List<ArchivedAccount>
 }
@@ -126,6 +127,7 @@ class PaperManager(private val ledger: TrackingLedger) {
         val tx=this as PaperTransaction; Triple(tx.paperAccount(),tx.paperPositions(100),tx.paperEnabled())
     }
     fun deposit(amount:Double) = ledger.trackingTransaction { require(validVirtualAmount(amount)); (this as WalletTransaction).addVirtualFunds(amount) }
+    fun withdraw(amount:Double) = ledger.trackingTransaction { require(validVirtualAmount(amount)); (this as WalletTransaction).withdrawVirtualFunds(amount) }
     fun newAccount(amount:Double) = ledger.trackingTransaction { require(validVirtualAmount(amount)); val tx=this as WalletTransaction; val a=tx.paperAccount(); require(a.open==0 && a.uncertain==0) { "Сначала завершите открытые и непроверенные позиции" }; tx.newVirtualAccount(amount); tx.setPaperEnabled(false) }
     fun archives() = ledger.trackingTransaction { (this as WalletTransaction).archivedAccounts() }
     fun risk() = ledger.trackingTransaction { (this as RiskTransaction).riskPolicy().copy(breakEven=true) }
