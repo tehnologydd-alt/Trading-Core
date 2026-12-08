@@ -165,6 +165,7 @@ class LedgerIntegrationTest {
             add(43,key.copy(version="other"))
             add(44,key,3000)
             add(45,key,1000,OutcomeMode.SHADOW)
+            ledger.writableDatabase.execSQL("DROP TABLE virtual_withdrawal")
             ledger.writableDatabase.execSQL("DROP TABLE risk_trade_loss")
             ledger.writableDatabase.execSQL("DROP TABLE risk_net_rr")
             ledger.writableDatabase.execSQL("DROP TABLE risk_amount_mode")
@@ -183,7 +184,7 @@ class LedgerIntegrationTest {
             val q=ForecastQuality(2000,List(5){80.0}+null).withWeightedExperience(rows)
             assertNotNull(q.score)
             assertEquals(43,q.sample)
-            assertEquals(25,ledger.writableDatabase.version)
+            assertEquals(26,ledger.writableDatabase.version)
         }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
     }
     @Test fun prospectivePreEntryScoreUsesFrozenProfileAndRollsBack(){
@@ -635,7 +636,7 @@ class LedgerIntegrationTest {
             assertFalse(ledger.pendingEvents().any{it.seq==first.seq})
             ledger.snapshotTo(copy)
             SQLiteDatabase.openDatabase(copy.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{db->
-                assertEquals(25,db.version)
+                assertEquals(26,db.version)
                 db.rawQuery("SELECT COUNT(*) FROM virtual_deposit",null).use{c->assertTrue(c.moveToFirst());assertEquals(1,c.getInt(0))}
             }
             ledger.close();ledger=SqlLedger(context,dbName)
@@ -655,11 +656,19 @@ class LedgerIntegrationTest {
         try{
             val manager=PaperManager(ledger)
             manager.newAccount(100.0);manager.deposit(25.0);manager.configureRisk(RiskPolicy(leverage=17,targetCount=1,maxNotional=50.0,sizing=PositionSizing.AMOUNT,minNetRR=3.0,maxTradeLoss=2.5))
+            manager.withdraw(20.0)
+            assertEquals(105.0,manager.snapshot().first.balance,0.000001)
+            assertEquals(20.0,manager.snapshot().first.withdrawals,0.000001)
+            assertEquals(25.0,manager.snapshot().first.deposits,0.000001)
+            assertEquals(0.0,StatisticsManager(ledger).snapshot().trading.totals.net,0.000001)
+            assertEquals(20.0,StatisticsManager(ledger).snapshot().trading.withdrawals,0.000001)
+            try{manager.withdraw(106.0);fail("Withdrawal exceeds available funds")}catch(_:IllegalArgumentException){}
             manager.setEnabled(true);ledger.snapshotTo(copy)
             manager.deposit(500.0)
-            assertEquals(625.0,manager.snapshot().first.balance,0.000001)
+            assertEquals(605.0,manager.snapshot().first.balance,0.000001)
             ledger.restoreSnapshot(copy,setOf("BTCUSDT"))
-            assertEquals(125.0,manager.snapshot().first.balance,0.000001)
+            assertEquals(105.0,manager.snapshot().first.balance,0.000001)
+            assertEquals(20.0,manager.snapshot().first.withdrawals,0.000001)
             assertEquals(17,manager.risk().leverage)
             assertEquals(PositionSizing.AMOUNT,manager.risk().sizing)
             assertEquals(3.0,manager.risk().minNetRR,0.0)
@@ -669,7 +678,7 @@ class LedgerIntegrationTest {
             assertFalse(manager.snapshot().third)
             manager.deposit(1.0)
             try{ledger.restoreSnapshot(copy,setOf("BTCUSDT")){error("test rollback")};fail("Expected rollback")}catch(_:IllegalStateException){}
-            assertEquals(126.0,manager.snapshot().first.balance,0.000001)
+            assertEquals(106.0,manager.snapshot().first.balance,0.000001)
         }finally{ledger.close();copy.delete();SQLiteDatabase.deleteDatabase(file)}
     }
     @Test fun migrationFromSixPreservesWalletAndAddsOutbox(){
@@ -687,6 +696,7 @@ class LedgerIntegrationTest {
             SQLiteDatabase.openDatabase(file.absolutePath,null,SQLiteDatabase.OPEN_READWRITE).use{db->
                 val names=db.rawQuery("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'event_%'",null).use{c->buildList{while(c.moveToNext())add(c.getString(0))}}
                 names.forEach{db.execSQL("DROP TRIGGER "+it)}
+                db.execSQL("DROP TABLE virtual_withdrawal")
                 db.execSQL("DROP TABLE risk_trade_loss")
                 db.execSQL("DROP TABLE risk_net_rr")
                 db.execSQL("DROP TABLE risk_amount_mode")
