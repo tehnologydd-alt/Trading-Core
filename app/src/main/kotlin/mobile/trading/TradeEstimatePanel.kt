@@ -110,15 +110,34 @@ private fun money(n:BigDecimal):String{
         }
         val total=quantities.fold(BigDecimal.ZERO,BigDecimal::add)
         Text("Вход "+entry.stripTrailingZeros().toPlainString()+" · объём "+total.stripTrailingZeros().toPlainString(),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        TradeTableHeader()
-        estimate.targets.forEachIndexed{i,t->
-            val percent=t.qty.multiply(BigDecimal(100)).divide(total,1,RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()+"%"
-            TradeTableLine(labels.getOrNull(i)?:"TP",t.price.stripTrailingZeros().toPlainString(),percent,money(t.net),Positive,if(t.net.signum()>=0)Positive else Negative)
-            Text("Количество: "+t.qty.stripTrailingZeros().toPlainString()+" · комиссия "+money(t.fee)+" · накопленный итог "+money(t.cumulative)+" USDT",style=MaterialTheme.typography.labelSmall)
+        CompactTradeResult(estimate,stop,total,"",labels)
+        Text("Исходный план, не исполнение",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+
+/** Shared concise view for preliminary and saved exchange/virtual position plans. */
+@Composable internal fun CompactTradeResult(estimate:TradeEstimate,stop:BigDecimal,total:BigDecimal,asset:String,labels:List<String> = estimate.targets.indices.map{"TP"+(it+1)}){
+    var details by remember{mutableStateOf(false)}
+    fun fmt(v:BigDecimal)=v.stripTrailingZeros().toPlainString()
+    estimate.targets.forEachIndexed{i,t->
+        val share=t.qty.divide(total,12,RoundingMode.HALF_UP).coerceIn(BigDecimal.ZERO,BigDecimal.ONE)
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
+            Text(labels.getOrElse(i){"TP"+(i+1)},style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
+            Text(money(t.net)+" $",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold,color=if(t.net.signum()>=0)Positive else Negative)
         }
-        TradeTableLine("SL",stop.stripTrailingZeros().toPlainString(),"100%",money(estimate.stopNet),Negative,if(estimate.stopNet.signum()>=0)Positive else Negative)
-        TradeTotals(money(estimate.totalNet),money(estimate.stopNet),if(estimate.totalNet.signum()>=0)Positive else Negative,if(estimate.stopNet.signum()>=0)Positive else Negative)
-        Text("Комиссии всех целей ≈ "+estimate.totalFees.stripTrailingZeros().toPlainString()+" USDT",style=MaterialTheme.typography.labelSmall)
-        Text("Расчёт полного плана · не исполнение. Учтены оценочные комиссии входа и выхода; без funding и проскальзывания.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        LinearProgressIndicator(progress={share.toFloat()},modifier=Modifier.fillMaxWidth().height(7.dp),color=Positive,trackColor=Color(0xFF26394B),strokeCap=StrokeCap.Round)
+        Text(fmt(t.qty)+(if(asset.isNotEmpty())" "+asset else " монет")+" · "+share.multiply(BigDecimal(100)).setScale(1,RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()+"% позиции · цена "+fmt(t.price),style=MaterialTheme.typography.bodySmall)
+    }
+    HorizontalDivider()
+    TradeTotals(money(estimate.totalNet)+" $",money(estimate.stopNet)+" $",if(estimate.totalNet.signum()>=0)Positive else Negative,Negative)
+    val covered=estimate.targets.first().net>=estimate.stopNet.abs()
+    Text(if(covered)"✓ TP1 покрывает исходный риск" else "TP1 не покрывает исходный риск",color=if(covered)Positive else Amber,style=MaterialTheme.typography.bodyMedium)
+    Text("SL · "+fmt(stop),style=MaterialTheme.typography.bodyMedium,color=Negative)
+    TextButton(onClick={details=!details}){Text(if(details)"Скрыть подробности" else "Подробнее")}
+    if(details){
+        Text("Чистое R:R: 1 : "+(core.NetRewardRisk.ratio(estimate)?.setScale(3,RoundingMode.DOWN)?.stripTrailingZeros()?.toPlainString()?:"—"))
+        estimate.targets.forEachIndexed{i,t->Text(labels.getOrElse(i){"TP"+(i+1)}+" · комиссия "+fmt(t.fee)+" · накоплено "+money(t.cumulative)+" USDT",style=MaterialTheme.typography.labelSmall)}
+        Text("Комиссии всех целей: "+fmt(estimate.totalFees)+" USDT. Расчёт без funding и проскальзывания; цена SL не гарантируется.",style=MaterialTheme.typography.labelSmall)
     }
 }
