@@ -39,16 +39,16 @@ private object CandleHistory {
         }
     }
 }
-@Composable internal fun ForecastCandlePanel(f:TrackedForecast,liveBars:List<Candle>,initiallyExpanded:Boolean,execution:ForecastExecution?=null,onAudit:(TargetObservation.CandleAudit?)->Unit={}){
+@Composable internal fun ForecastCandlePanel(f:TrackedForecast,liveBars:List<Candle>,initiallyExpanded:Boolean,execution:ForecastExecution?=null,sourceOverride:String?=null,rules:VirtualSymbolRules?=null,onAudit:(TargetObservation.CandleAudit?)->Unit={}){
     val c=f.candidate
     val demo=execution?.demo
     val demoActive=demo?.optString("phase")?.let{it!="DONE"}==true
     val sources=if(AccountEnvironment.forForecast(c.id)==AccountEnvironment.LIVE)
         listOf("VIRTUAL","LIVE")+(if(demo!=null)listOf("DEMO")else emptyList()) else listOf("DEMO")
     var selected by rememberSaveable(c.id){mutableStateOf(sources.first())}
-    val source=selected.takeIf{it in sources}?:sources.first()
-    if(sources.size>1)CoreSegments(sources,source){selected=it}
-    val levels=forecastChartPlan(f,execution,source)
+    val source=sourceOverride?.takeIf{it in sources}?:selected.takeIf{it in sources}?:sources.first()
+    if(sourceOverride==null&&sources.size>1)CoreSegments(sources,source){selected=it}
+    val levels=forecastChartPlan(f,execution,source,rules=rules)
     if(source=="DEMO"&&demo!=null){
         LaunchedEffect(c.id){onAudit(null)}
         key(c.id,"demo"){DemoCandleView(f,demo,demoActive,initiallyExpanded,levels)}
