@@ -284,14 +284,14 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
             val draft=DemoLimitDraft(c.key.asset,if(long)"BUY" else "SELL",qty,entry)
             rules.validate(draft)
             // Verify a feasible exit before recording the entry.
-            val plannedTargets=if(policy.sizing==PositionSizing.AMOUNT)checkNotNull(PriorityTargets.allocate(qty,entry,targets,fee,long,rules.step,rules.minQty,rules.minNotional,policy.targetCount,stop,policy.minNetRR)){"Недостаточный объём для прибыльного распределения TP"}
+            val plannedTargets=if(policy.sizing==PositionSizing.AMOUNT)checkNotNull(PriorityTargets.allocate(qty,entry,targets,fee,long,rules.step,rules.minQty,rules.minNotional,policy.targetCount,stop,policy.minNetRR,policy.maxTradeLoss>0)){"Недостаточный объём для прибыльного распределения TP"}
             else DemoAutoMath.targets(qty,targets,rules.step,rules.minQty,rules.minNotional,policy.targetCount)
             check(NetRewardRisk.passes(long,entry,stop,plannedTargets.map{it.qty},plannedTargets.map{it.price},fee,policy.minNetRR)){"Чистое R:R ниже "+policy.minNetRR+" после комиссий и распределения TP"}
             val refusal=TradeBudget.refusal(long,entry,stop,plannedTargets.map{it.qty},plannedTargets.map{it.price},fee,policy)
             check(refusal==null){refusal?:"План не прошёл проверку"}
             val s=JSONObject().put("phase","ENTRY_PENDING").put("signal",c.id).put("base","ta-"+UUID.randomUUID().toString().replace("-","").take(26))
                 .put("symbol",c.key.asset).put("side",draft.side).put("entry",plain(entry)).put("stop",plain(stop)).put("qty",plain(qty))
-                .put("priorityTargets",policy.sizing==PositionSizing.AMOUNT).put("minNetRR",policy.minNetRR).put("requestedTargets",policy.targetCount).put("targets",JSONArray(targets.map{plain(it)})).put("step",plain(rules.step)).put("minQty",plain(rules.minQty)).put("minNotional",plain(rules.minNotional))
+                .put("priorityTargets",policy.sizing==PositionSizing.AMOUNT).put("minNetRR",policy.minNetRR).put("coverInitialRisk",policy.maxTradeLoss>0).put("requestedTargets",policy.targetCount).put("targets",JSONArray(targets.map{plain(it)})).put("step",plain(rules.step)).put("minQty",plain(rules.minQty)).put("minNotional",plain(rules.minNotional))
                 .put("account",fingerprint(apiKey)).put("marketSource","DEMO").put("index",0)
                 .put("actualLeverage",config.getInt("leverage").toString()).put("marginType",config.optString("marginType"))
                 .put("tick",plain(rules.tick)).put("feeRate",plain(fee)).put("breakEven",true)
@@ -665,7 +665,7 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
                             val minQty=s.getString("minQty").toBigDecimal()
                             val minNotional=s.getString("minNotional").toBigDecimal()
                             val requested=s.optInt("requestedTargets",0)
-                            if(s.optBoolean("priorityTargets",false))checkNotNull(PriorityTargets.allocate(filled,s.getString("avgPrice").toBigDecimal(),prices,s.getString("feeRate").toBigDecimal(),s.getString("side")=="BUY",step,minQty,minNotional,requested,s.getString("stop").toBigDecimal(),s.optDouble("minNetRR",0.0)))
+                            if(s.optBoolean("priorityTargets",false))checkNotNull(PriorityTargets.allocate(filled,s.getString("avgPrice").toBigDecimal(),prices,s.getString("feeRate").toBigDecimal(),s.getString("side")=="BUY",step,minQty,minNotional,requested,s.getString("stop").toBigDecimal(),s.optDouble("minNetRR",0.0),s.optBoolean("coverInitialRisk",false)))
                             else DemoAutoMath.targets(filled,prices,step,minQty,minNotional,requested)
                         }catch(_:Exception){phase(s,"EMERGENCY");return@repeat}
                         s.put("plan",JSONArray(plans.map{JSONObject().put("p",plain(it.price)).put("q",plain(it.qty))}))
