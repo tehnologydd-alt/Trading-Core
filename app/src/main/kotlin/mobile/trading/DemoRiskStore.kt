@@ -12,11 +12,11 @@ internal class DemoRiskStore(context:Context,private val initial:()->RiskPolicy,
     companion object { private val lock=Any() }
     private fun readStored():RiskPolicy?=prefs.getString("policy",null)?.let{raw->
         val j=JSONObject(raw)
-        RiskPolicy(j.getDouble("margin"),j.getDouble("riskPercent"),j.getDouble("dailyLoss"),j.getInt("maxPositions"),true,j.getInt("leverage"),j.optInt("targetCount",0),PositionSizing.valueOf(j.optString("sizing","RISK")),j.optDouble("minNetRR",DEFAULT_MIN_NET_RR).coerceAtLeast(DEFAULT_MIN_NET_RR)).also{require(it.maxPositions in 1..3)}
+        RiskPolicy(j.getDouble("margin"),j.getDouble("riskPercent"),j.getDouble("dailyLoss"),j.getInt("maxPositions"),true,j.getInt("leverage"),j.optInt("targetCount",0),PositionSizing.valueOf(j.optString("sizing","RISK")),j.optDouble("minNetRR",DEFAULT_MIN_NET_RR).coerceAtLeast(DEFAULT_MIN_NET_RR),j.optDouble("maxTradeLoss",0.0)).also{require(it.maxPositions in 1..3)}
     }
     private fun write(p:RiskPolicy){
         require(p.maxPositions in 1..3)
-        val j=JSONObject().put("margin",p.maxNotional).put("riskPercent",p.riskPercent).put("dailyLoss",p.dailyLoss).put("maxPositions",p.maxPositions).put("breakEven",p.breakEven).put("leverage",p.leverage).put("targetCount",p.targetCount).put("sizing",p.sizing.name).put("minNetRR",p.minNetRR.coerceAtLeast(DEFAULT_MIN_NET_RR))
+        val j=JSONObject().put("margin",p.maxNotional).put("riskPercent",p.riskPercent).put("dailyLoss",p.dailyLoss).put("maxPositions",p.maxPositions).put("breakEven",p.breakEven).put("leverage",p.leverage).put("targetCount",p.targetCount).put("sizing",p.sizing.name).put("minNetRR",p.minNetRR.coerceAtLeast(DEFAULT_MIN_NET_RR)).put("maxTradeLoss",p.maxTradeLoss)
         check(prefs.edit().putString("policy",j.toString()).commit()){"Не удалось сохранить настройки DEMO"}
     }
     fun read():RiskPolicy=synchronized(lock){

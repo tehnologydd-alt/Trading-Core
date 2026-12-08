@@ -154,11 +154,24 @@ object NetRewardRisk{
      * cannot meet the threshold. Every actual entry is checked again with actual tranches. */
     fun publicationPasses(c:Candidate,p:RiskPolicy,rules:VirtualSymbolRules?,fee:BigDecimal=BigDecimal("0.0005")):Boolean{
         if(p.minNetRR==0.0)return true
-        if(p.sizing.exact)return AmountCalculator.preview(c,p,rules,fee)?.let{passes(it.estimate,p.minNetRR)}==true
+        if(p.sizing.exact)return AmountCalculator.preview(c,p,rules,fee)?.let{passes(it.estimate,p.minNetRR)&&TradeBudget.refusal(it.estimate,p)==null}==true
         val normalized=if(rules!=null)rules.normalize(c)?:return false else c
         val ep=BigDecimal.valueOf(normalized.referencePrice)
         val sl=BigDecimal.valueOf(normalized.invalidation)
         val prices=normalized.targets.take(if(p.targetCount==0)3 else p.targetCount)
         return prices.any{tp->passes(normalized.key.side==Side.LONG,ep,sl,listOf(BigDecimal.ONE),listOf(BigDecimal.valueOf(tp)),fee,p.minNetRR)}
     }
+}
+
+
+/** Explicit monetary budget and first-target coverage, enabled by saving the new settings. */
+object TradeBudget{
+    fun refusal(e:TradeEstimate,p:RiskPolicy):String?{
+        if(p.maxTradeLoss==0.0)return null
+        if(e.stopNet.signum()>=0||e.stopNet.abs()>BigDecimal.valueOf(p.maxTradeLoss))return "Расчётный убыток превышает заданный лимит"
+        if(e.targets.firstOrNull()?.net?.let{it>=e.stopNet.abs()}!=true)return "TP1 не покрывает исходный риск после комиссий"
+        return null
+    }
+    fun refusal(long:Boolean,entry:BigDecimal,stop:BigDecimal,quantities:List<BigDecimal>,prices:List<BigDecimal>,fee:BigDecimal,p:RiskPolicy):String?=
+        if(p.maxTradeLoss==0.0)null else runCatching{refusal(TradeEstimate.calculate(long,entry,stop,quantities,prices,fee),p)}.getOrElse{"Нет корректного плана TP/SL"}
 }

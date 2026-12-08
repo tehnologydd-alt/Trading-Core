@@ -29,8 +29,8 @@ interface PaperTransaction {
 enum class PositionSizing { RISK, FIXED_MARGIN, AMOUNT;
     val exact get()=this!=RISK
 }
-data class RiskPolicy(val maxNotional: Double = 100.0, val riskPercent: Double = 1.0, val dailyLoss: Double = 30.0, val maxPositions: Int = 3, val breakEven: Boolean = true, val leverage: Int = 1, val targetCount:Int=0,val sizing:PositionSizing=PositionSizing.RISK,val minNetRR:Double=0.0) {
-    init { require(minNetRR.isFinite()&&(minNetRR==0.0||minNetRR in 1.5..5.0)); require(targetCount in 0..3); require(maxNotional.isFinite() && maxNotional in 1.0..1000000.0 && riskPercent.isFinite() && riskPercent in 0.1..10.0 && dailyLoss.isFinite() && dailyLoss in 1.0..1000000.0 && maxPositions in 1..20 && leverage in 1..MAX_TRADING_LEVERAGE) }
+data class RiskPolicy(val maxNotional: Double = 100.0, val riskPercent: Double = 1.0, val dailyLoss: Double = 30.0, val maxPositions: Int = 3, val breakEven: Boolean = true, val leverage: Int = 1, val targetCount:Int=0,val sizing:PositionSizing=PositionSizing.RISK,val minNetRR:Double=0.0,val maxTradeLoss:Double=0.0) {
+    init { require(maxTradeLoss.isFinite()&&maxTradeLoss in 0.0..1000000.0); require(minNetRR.isFinite()&&(minNetRR==0.0||minNetRR in 1.5..5.0)); require(targetCount in 0..3); require(maxNotional.isFinite() && maxNotional in 1.0..1000000.0 && riskPercent.isFinite() && riskPercent in 0.1..10.0 && dailyLoss.isFinite() && dailyLoss in 1.0..1000000.0 && maxPositions in 1..20 && leverage in 1..MAX_TRADING_LEVERAGE) }
 }
 interface RiskTransaction : PaperTransaction {
     fun riskPolicy(): RiskPolicy
@@ -61,6 +61,7 @@ class PaperEngine(private val notional: Double = 100.0, private val feeRate: Dou
             }else if(policy==null) notional/entry else minOf(policy.maxNotional*leverage/entry, a.balance*policy.riskPercent/100/unitRisk, a.available/(entry*(1.0/leverage+feeRate)))
             if(!quantity.isFinite() || quantity<=0 || a.available+1e-9<quantity*entry*(1.0/leverage+feeRate)) return
             if(policy!=null&&!NetRewardRisk.passes(c.key.side==Side.LONG,java.math.BigDecimal.valueOf(entry),java.math.BigDecimal.valueOf(c.invalidation),List(3){java.math.BigDecimal.valueOf(quantity/3)},c.targets.map{java.math.BigDecimal.valueOf(it)},java.math.BigDecimal.valueOf(feeRate),policy.minNetRR))return
+            if(policy!=null&&TradeBudget.refusal(c.key.side==Side.LONG,java.math.BigDecimal.valueOf(entry),java.math.BigDecimal.valueOf(c.invalidation),List(3){java.math.BigDecimal.valueOf(quantity/3)},c.targets.map{java.math.BigDecimal.valueOf(it)},java.math.BigDecimal.valueOf(feeRate),policy)!=null)return
             tx.savePaperPosition(PaperPosition(c.id,c.key.asset,c.key.side,time,entry,quantity,feeRate,breakEven=true,leverage=leverage))
             return
         }

@@ -8,7 +8,7 @@ enum class VirtualEntryResult {
     OPENED, SHADOW_OPENED, DISABLED, FILTER_SHADOW, NO_FRESH_BOOK, NO_RULES_OR_BOOK, INVALID_FORECAST,
     ALREADY_OPEN, BOOK_AFTER_TRADE_OR_OLD, NO_LEVEL, IOC_PRICE, UNCERTAIN_POSITION, ASSET_BUSY,
     POSITION_LIMIT, DAILY_LOSS, INSUFFICIENT_BALANCE, EXCHANGE_MINIMUM, INVALID_QUANTITY, SHADOW_LIMIT,
-    WAITING_RETRY, RETRY_EXPIRED, RETRY_CANCELLED, FIXED_RISK_LIMIT, FIXED_DAILY_LIMIT, FIXED_LIQUIDITY, FIXED_SYMBOL_LIMIT, NET_RR_TOO_LOW
+    WAITING_RETRY, RETRY_EXPIRED, RETRY_CANCELLED, FIXED_RISK_LIMIT, FIXED_DAILY_LIMIT, FIXED_LIQUIDITY, FIXED_SYMBOL_LIMIT, NET_RR_TOO_LOW, TRADE_LOSS_OR_TP1
 }
 /** A bounded retry window after the observed model entry, never after TP1 or a stop. */
 object VirtualEntryWindow{
@@ -113,6 +113,7 @@ object BookExecution {
             val quantities=(plan?:List(3){qty/3}).map{java.math.BigDecimal.valueOf(it)}
             if(!NetRewardRisk.passes(long,java.math.BigDecimal.valueOf(entry),java.math.BigDecimal.valueOf(c.invalidation),quantities,c.targets.take(quantities.size).map{java.math.BigDecimal.valueOf(it)},java.math.BigDecimal.valueOf(fee),policy.minNetRR))return VirtualEntryResult.NET_RR_TOO_LOW
         }
+        if(policy!=null&&TradeBudget.refusal(long,java.math.BigDecimal.valueOf(entry),java.math.BigDecimal.valueOf(c.invalidation),(plan?:List(3){qty/3}).map{java.math.BigDecimal.valueOf(it)},c.targets.take(plan?.size?:3).map{java.math.BigDecimal.valueOf(it)},java.math.BigDecimal.valueOf(fee),policy)!=null)return VirtualEntryResult.TRADE_LOSS_OR_TP1
         tx.savePaperPosition(PaperPosition(c.id,c.key.asset,c.key.side,time,entry,qty,fee,breakEven=true,leverage=leverage,targetPlan=plan))
         return VirtualEntryResult.OPENED
     }

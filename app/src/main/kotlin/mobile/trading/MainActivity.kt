@@ -139,12 +139,12 @@ private enum class Screen(val title: String) {
                     CoreSettingsItem("timeline","Система и диагностика","Фоновая работа, резервное копирование"){settingsTab=2}
                     CoreSettingsItem("bell","Уведомления","События по режимам и типам"){settingsTab=3}
                     CoreSettingsItem("wallet","Подключения и торговые настройки","LIVE / DEMO"){settings=false;tab=Screen.TRADING.name}
-                    InfoCard("Trading Core","Версия 0.25.0 · Android 8+")
+                    InfoCard("Trading Core","Версия 0.25.1 · Android 8+")
                 }else when(settingsTab) {
                     0 -> FilterPanel(filters)
                     1 -> RiskPanel(paper,account?.first,onChanged={refresh++})
                     3 -> NotificationSettingsPanel()
-                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — отдельное реальное исполнение с явным включением."); InfoCard("Trading Core","Версия 0.25.0 · Android 8+ · Локальное математическое ядро · адаптация оценок по проверенным VIRTUAL-результатам.") }
+                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — отдельное реальное исполнение с явным включением."); InfoCard("Trading Core","Версия 0.25.1 · Android 8+ · Локальное математическое ядро · адаптация оценок по проверенным VIRTUAL-результатам.") }
                 }
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
@@ -271,7 +271,11 @@ private fun stamp(value: Long): String = java.text.SimpleDateFormat("dd.MM HH:mm
                 Text(stamp(f.publishedAt),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if(AccountEnvironment.forForecast(c.id)==AccountEnvironment.LIVE)ForecastQualityPanel(c)
-            ForecastCandlePanel(f,liveBars,initiallyExpanded,execution){candleAudit=it}
+            val planModes=if(AccountEnvironment.forForecast(c.id)==AccountEnvironment.DEMO)listOf("DEMO") else listOf("VIRTUAL","LIVE")+(if(execution?.demo!=null)listOf("DEMO")else emptyList())
+            var planMode by rememberSaveable(c.id){mutableStateOf(planModes.first())}
+            val selectedMode=planMode.takeIf{it in planModes}?:planModes.first()
+            if(planModes.size>1)CoreSegments(planModes,selectedMode){planMode=it}
+            ForecastCandlePanel(f,liveBars,initiallyExpanded,execution,selectedMode,if(selectedMode=="DEMO")demoRules else liveRules){candleAudit=it}
             if(execution?.demo!=null){
                 Text("Локальный прогноз: касаний "+f.hits+" из 3 · не биржевые исполнения",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }else{
@@ -279,7 +283,7 @@ private fun stamp(value: Long): String = java.text.SimpleDateFormat("dd.MM HH:mm
                 if(conflict)Text("По сохранённым данным: "+f.hits+" / 3. Свечи допускают: "+(candleAudit?.possible?.size?:0)+" / 3.",color=Amber,style=MaterialTheme.typography.bodySmall)
                 else TargetProgress(f.hits)
             }
-            ForecastExecutionPanel(execution,executionNow,f,liveRules,demoRules)
+            ForecastExecutionPanel(execution,executionNow,f,liveRules,demoRules,selectedMode)
             LiveForecastCheck(f)
             f.entry?.let { Text("Наблюдаемый вход: ${price(it)}",style=MaterialTheme.typography.bodySmall) }
             f.endedAt?.let { Text("Локальный прогноз завершён: ${stamp(it)}",style=MaterialTheme.typography.bodySmall) }
