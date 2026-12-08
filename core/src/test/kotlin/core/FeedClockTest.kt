@@ -36,5 +36,12 @@ fun main(){
     check(bars[bar(61).closeTime]==bar(61));check(!bars.containsKey(bar(62).closeTime))
     check(MarketRecovery.candleGap(bars.values.toList(),62*60_000L+3000))
     check(!MarketRecovery.candleGap(bars.values.toList(),62*60_000L+1000))
+    check(FeedReconnect.baseDelay(16000L,59_999L)==16000L)
+    check(FeedReconnect.baseDelay(16000L,60_000L)==1000L)
+    check(FeedReconnect.nextDelay(16000L)==30000L)
+    check(FeedReconnect.withJitter(30000L,1000L)==30000L)
+    check(FeedReconnect.withJitter(1000L,500L)==1500L)
+    check(FeedReconnect.describe("Software caused connection abort").contains("Сетевое соединение прервано"))
+    check(FeedReconnect.describe("STREAM_OVERFLOW")=="STREAM_OVERFLOW")
     println("PASS: feed clocks, quiet-market watchdog, REST trade comparison, closed-candle gap repair")
 }
