@@ -98,6 +98,8 @@ import org.json.JSONObject
             VirtualEntryResult.FIXED_SYMBOL_LIMIT->"Фиксированная маржа: превышен лимит объёма контракта"
             VirtualEntryResult.NET_RR_TOO_LOW->"Вход отклонён: чистое R:R ниже установленного порога после комиссий"
             VirtualEntryResult.TRADE_LOSS_OR_TP1->"Вход отклонён: превышен лимит убытка или TP1 не покрывает исходный риск"
+            VirtualEntryResult.PORTFOLIO_RISK->"Дневной лимит с учётом резерва открытых позиций"
+            VirtualEntryResult.LIQUIDATION_BEFORE_STOP->"По модели ликвидация наступает до SL или на его уровне"
             VirtualEntryResult.RETRY_EXPIRED->"Окно виртуального входа истекло · за 30 с подходящие условия не получены"
             VirtualEntryResult.RETRY_CANCELLED->"Ожидание входа отменено · цель/стоп, разрыв данных или отключение счёта"
             null->"Причина не записана (старый прогноз или попытки входа ещё не было)"
