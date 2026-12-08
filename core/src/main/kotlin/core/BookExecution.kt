@@ -92,10 +92,10 @@ object BookExecution {
         val priorNet=rt?.closedNetSince(time/86_400_000*86_400_000)?:0.0
         if(policy!=null&&account.open>=policy.maxPositions)return VirtualEntryResult.POSITION_LIMIT
         if(policy!=null&&priorNet<=-policy.dailyLoss)return VirtualEntryResult.DAILY_LOSS
-        val fixed=policy?.sizing==PositionSizing.FIXED_MARGIN
+        val fixed=policy?.sizing?.exact==true
         val wanted=if(fixed&&policy!=null){
             val q=policy.maxNotional*leverage/entry
-            if(q*risk>account.balance*policy.riskPercent/100+1e-9)return VirtualEntryResult.FIXED_RISK_LIMIT
+            if(policy.sizing==PositionSizing.FIXED_MARGIN&&q*risk>account.balance*policy.riskPercent/100+1e-9)return VirtualEntryResult.FIXED_RISK_LIMIT
             if(q*risk>policy.dailyLoss+minOf(0.0,priorNet)+1e-9)return VirtualEntryResult.FIXED_DAILY_LIMIT
             if(q*entry*(1.0/leverage+fee)>account.available+1e-9)return VirtualEntryResult.INSUFFICIENT_BALANCE
             if(rules==null)return VirtualEntryResult.NO_RULES_OR_BOOK
