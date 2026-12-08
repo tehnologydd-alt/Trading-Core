@@ -192,9 +192,9 @@ object NetRewardRisk{
         (e.stopNet.signum()<0&&e.totalNet.signum()>0&&e.totalNet>=e.stopNet.abs()*BigDecimal.valueOf(minimum))
     fun passes(long:Boolean,entry:BigDecimal,stop:BigDecimal,quantities:List<BigDecimal>,prices:List<BigDecimal>,fee:BigDecimal,minimum:Double):Boolean=
         minimum==0.0||runCatching{passes(TradeEstimate.calculate(long,entry,stop,quantities,prices,fee),minimum)}.getOrDefault(false)
-    /** Exact modes have an indicative allocation at forecast entry. Risk sizing is not known
-     * until preflight: reject only if even allocating everything to the best permitted target
-     * cannot meet the threshold. Every actual entry is checked again with actual tranches. */
+    /** Indicative economic feasibility only. Never use as a gate for analytical publication.
+     * Exact modes estimate at forecast entry; risk sizing is not known until preflight.
+     * Every actual entry is checked again with actual tranches. */
     fun publicationPasses(c:Candidate,p:RiskPolicy,rules:VirtualSymbolRules?,fee:BigDecimal=BigDecimal("0.0005")):Boolean{
         if(p.minNetRR==0.0)return true
         if(p.sizing.exact)return AmountCalculator.preview(c,p,rules,fee)?.let{passes(it.estimate,p.minNetRR)&&TradeBudget.refusal(it.estimate,p)==null}==true

@@ -13,7 +13,7 @@ import android.os.SystemClock
 
 data class FeedStatus(val message: String = "Остановлен", val symbol: String = "BTCUSDT", val price: Double? = null, val flow: Flow? = null, val bars: Int = 0, val phase: Phase? = null, val reason: String = "", val candles: List<Candle> = emptyList(), val tradeAge:Long?=null, val depthAge:Long?=null, val reconnects:Int=0, val lastError:String?=null, val sampledElapsedMs:Long?=null,val environment:AccountEnvironment=AccountEnvironment.LIVE,val executionBook:BookSnapshot?=null,val marketEventAge:Long?=null,val recoveryStatus:String?=null,val displayRules:VirtualSymbolRules?=null,val lastErrorAt:Long?=null,val retryDelayMs:Long?=null)
 /** Public USD-M data; no keys, no order submission. */
-class BinanceFeed(private val tracker: ForecastTracker,private val environment:AccountEnvironment=AccountEnvironment.LIVE,private val economicProfiles:(()->List<RiskPolicy>)?=null) {
+class BinanceFeed(private val tracker: ForecastTracker,private val environment:AccountEnvironment=AccountEnvironment.LIVE) {
     private val client=OkHttpClient.Builder().connectTimeout(10,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS).pingInterval(20,TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build()
     private val mutable=MutableStateFlow(FeedStatus(environment=environment)); val status=mutable.asStateFlow()
     private fun rest(path: String): String = client.newCall(Request.Builder().url(environment.host+path).build()).execute().use { r -> check(r.isSuccessful) { "HTTP ${r.code}" }; checkNotNull(r.body).string() }
@@ -246,10 +246,9 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
                         }
                         lastQualityRefresh=now
                     }
-                    var economicRejected=0
-                    val profiles=if(analysis.candidates.isNotEmpty())economicProfiles?.invoke().orEmpty()else emptyList()
+                    // Analytical publication is independent of wallet, leverage and execution risk.
+                    // Each execution mode validates its own actual plan before opening.
                     analysis.candidates.forEach { c ->
-                        if(profiles.isNotEmpty()&&profiles.none{NetRewardRisk.publicationPasses(c,it,rules)}){economicRejected++;return@forEach}
                         if(environment==AccountEnvironment.LIVE){rules?.normalize(c)?.let{normalized->
                             val q=ForecastQuality.measure(normalized,analysis.state,bars.values.toList(),flow,qualityFlow.toList(),higher,snapshot,now)
                             val base=normalized.copy(id=BookExecution.PREFIX+c.id)
@@ -271,7 +270,7 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
                         else -> "Потоки не согласованы"
                     }
                     checkFailure()
-                    mutable.value=FeedStatus(message,symbol,latest?.takeIf { tradeFresh }?.price,flow,bars.size,analysis.state.phase,if(environment==AccountEnvironment.LIVE&&rules==null)"Нет торговых фильтров Binance · новые входы заблокированы" else if(economicRejected>0)analysis.reason+" · отклонено по чистому R:R: "+economicRejected else analysis.reason,bars.values.toList().takeLast(60),tradeAge,depthAge,reconnects,lastError,SystemClock.elapsedRealtime(),environment,snapshot,marketAge,listOfNotNull(tradeDiagnostic,candleDiagnostic).joinToString(" · ").ifEmpty{null},rules,lastErrorAt)
+                    mutable.value=FeedStatus(message,symbol,latest?.takeIf { tradeFresh }?.price,flow,bars.size,analysis.state.phase,if(environment==AccountEnvironment.LIVE&&rules==null)"Нет торговых фильтров Binance · новые входы заблокированы" else analysis.reason,bars.values.toList().takeLast(60),tradeAge,depthAge,reconnects,lastError,SystemClock.elapsedRealtime(),environment,snapshot,marketAge,listOfNotNull(tradeDiagnostic,candleDiagnostic).joinToString(" · ").ifEmpty{null},rules,lastErrorAt)
                     lastUi=now
                 }
             }

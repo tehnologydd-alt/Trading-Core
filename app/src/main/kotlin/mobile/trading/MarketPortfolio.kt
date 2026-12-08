@@ -48,12 +48,7 @@ internal class MarketPortfolio(context:Context, private val tracker:ForecastTrac
             chosen.collect { assets ->
                 for(asset in jobs.keys.toList().filter{it !in assets}){jobs.remove(asset)?.cancelAndJoin();statuses.update{it-asset}}
                 for(asset in assets.filter{it !in jobs}){
-                    val feed=BinanceFeed(tracker,environment){
-                        val runtime=TradingRuntime.get(appContext)
-                        val virtual=core.PaperManager(runtime.ledger).risk()
-                        if(environment==core.AccountEnvironment.DEMO)listOf(DemoRiskStore(appContext,{virtual}).read())
-                        else listOf(virtual,LivePreparationStore(appContext).risk.read())
-                    }
+                    val feed=BinanceFeed(tracker,environment)
                     jobs[asset]=launch {
                         coroutineScope {
                             val observer=launch { feed.status.collect{v->statuses.update{it+(asset to v.copy(symbol=asset))}} }
