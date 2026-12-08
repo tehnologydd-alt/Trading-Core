@@ -105,7 +105,7 @@ object BookExecution {
         }else if(policy==null)defaultNotional/entry else minOf(policy.maxNotional*leverage/entry,account.balance*policy.riskPercent/100/risk,account.available/(entry*(1.0/leverage+fee)))
         // Conservative partial IOC at the best level only; unfilled remainder is canceled.
         val capped=minOf(wanted,level.quantity)
-        val plan=if(rules!=null)rules.allocation(capped,entry,c.targets,policy?.targetCount?:0,if(policy?.sizing==PositionSizing.AMOUNT)java.math.BigDecimal.valueOf(fee) else null,java.math.BigDecimal.valueOf(c.invalidation),policy?.minNetRR?:0.0)?:return if(account.available<=0||account.balance<=0)VirtualEntryResult.INSUFFICIENT_BALANCE else VirtualEntryResult.EXCHANGE_MINIMUM else null
+        val plan=if(rules!=null)rules.allocation(capped,entry,c.targets,policy?.targetCount?:0,if(policy?.sizing==PositionSizing.AMOUNT)java.math.BigDecimal.valueOf(fee) else null,java.math.BigDecimal.valueOf(c.invalidation),policy?.minNetRR?:0.0,(policy?.maxTradeLoss?:0.0)>0)?:return if(account.available<=0||account.balance<=0)VirtualEntryResult.INSUFFICIENT_BALANCE else VirtualEntryResult.EXCHANGE_MINIMUM else null
         val qty=plan?.sum()?:capped
         if(!qty.isFinite()||qty<=0)return VirtualEntryResult.INVALID_QUANTITY
         if(account.available+1e-9<qty*entry*(1.0/leverage+fee))return VirtualEntryResult.INSUFFICIENT_BALANCE
