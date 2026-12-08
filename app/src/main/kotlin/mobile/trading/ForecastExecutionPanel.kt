@@ -10,7 +10,7 @@ import core.*
 import java.math.BigDecimal
 import org.json.JSONObject
 
-@Composable internal fun ForecastExecutionPanel(info:ForecastExecution?,now:Long,f:TrackedForecast,liveRules:VirtualSymbolRules?=null,demoRules:VirtualSymbolRules?=null){
+@Composable internal fun ForecastExecutionPanel(info:ForecastExecution?,now:Long,f:TrackedForecast,liveRules:VirtualSymbolRules?=null,demoRules:VirtualSymbolRules?=null,selectedMode:String?=null){
     val candidate=f.candidate
     val entryAudit=VirtualEntryWindow.visibleResult(f,info?.virtualEntry,now)
     val asset=candidate.key.asset.removeSuffix("USDT")
@@ -51,7 +51,7 @@ import org.json.JSONObject
         else->"Закрыта · симуляция"
     }
     HorizontalDivider()
-    if(info!=null&&f.open)AmountCalculatorPanel(f,info,liveRules,demoRules)
+    if(info!=null&&f.open)AmountCalculatorPanel(f,info,liveRules,demoRules,selectedMode)
     Text("Фактическое исполнение · отдельно от расчёта",style=MaterialTheme.typography.titleMedium)
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
         Text("VIRTUAL");Text(virtualText,color=if(p?.status==PaperStatus.OPEN)Positive else if(p?.status==PaperStatus.UNVERIFIED)Amber else MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.labelMedium)
@@ -334,11 +334,12 @@ import org.json.JSONObject
 }
 
 
-@Composable private fun AmountCalculatorPanel(f:TrackedForecast,info:ForecastExecution,liveRules:VirtualSymbolRules?,demoRules:VirtualSymbolRules?){
+@Composable private fun AmountCalculatorPanel(f:TrackedForecast,info:ForecastExecution,liveRules:VirtualSymbolRules?,demoRules:VirtualSymbolRules?,selectedMode:String?){
     val c=f.candidate
     val isDemo=AccountEnvironment.forForecast(c.id)==AccountEnvironment.DEMO
     val modes=if(isDemo)listOf("DEMO") else listOf("VIRTUAL","DEMO","LIVE")
-    var source by remember(c.id){mutableStateOf(modes.first())}
+    var localSource by remember(c.id){mutableStateOf(modes.first())}
+    val source=selectedMode?:localSource
     val policy=when(source){"DEMO"->info.demoPolicy;"LIVE"->info.livePolicy;else->info.virtualPreview?.policy}
     val rules=if(source=="DEMO"&&isDemo)demoRules else if(source=="DEMO")demoRules else liveRules
     val asset=c.key.asset.removeSuffix("USDT")
@@ -347,7 +348,7 @@ import org.json.JSONObject
     fun d(v:Double)=BigDecimal.valueOf(v)
     val preview=remember(c,policy,rules){policy?.let{runCatching{AmountCalculator.preview(c,it,rules,fee)}.getOrNull()}}
     TradeVisualCard("Калькулятор сделки"){
-        if(modes.size>1)CoreSegments(modes,source){source=it}
+        if(selectedMode==null&&modes.size>1)CoreSegments(modes,source){localSource=it}
         if(policy==null){Text("Нет сохранённых параметров "+source,style=MaterialTheme.typography.bodySmall);return@TradeVisualCard}
         if(!policy.sizing.exact){Text("В настройках "+source+" выбран расчёт по риску. Для заданной суммы выберите «По сумме».",style=MaterialTheme.typography.bodySmall);return@TradeVisualCard}
         Text(source+" · предварительный план",style=MaterialTheme.typography.labelSmall)
