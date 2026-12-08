@@ -11,6 +11,38 @@ import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class LedgerIntegrationTest {
+    @Test fun financialRejectionDoesNotEraseAnalyticalForecast(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val name="integration-forecast-without-trade.db";val file=context.getDatabasePath(name)
+        SQLiteDatabase.deleteDatabase(file)
+        val ledger=SqlLedger(context,name)
+        try{
+            val manager=PaperManager(ledger)
+            manager.newAccount(0.01)
+            val policy=RiskPolicy(maxNotional=100.0,leverage=1,dailyLoss=30.0,sizing=PositionSizing.AMOUNT,minNetRR=1.5)
+            manager.configureRisk(policy)
+            manager.setEnabled(true)
+            val tracker=ForecastTracker(ledger)
+            val c=Candidate("book:capital-independent",SignalKey("BTCUSDT",60000,Setup.BREAKOUT,Phase.RANGE,Side.LONG),100,100.0,90.0,listOf(101.0,102.0,103.0))
+            fun d(s:String)=s.toBigDecimal()
+            val rules=VirtualSymbolRules(d("0.1"),d("0.1"),d("10000"),d("0.001"),d("0.001"),d("100"),d("0.001"),d("0.001"),d("50"),d("5"))
+            assertFalse(NetRewardRisk.publicationPasses(c,policy,rules))
+            assertNotNull(tracker.publish(c,200))
+            val book=BookSnapshot(1,201,listOf(Level(99.9,10.0)),listOf(Level(100.0,10.0)))
+            tracker.onTrade("BTCUSDT",MarketTrade(1,202,100.0,1.0,false),book,202,rules)
+            assertEquals(VirtualEntryResult.INSUFFICIENT_BALANCE,ledger.trackingTransaction{virtualEntry(c.id)})
+            assertEquals(ForecastStatus.ACTIVE,ledger.trackingTransaction{tracked(c.id)!!.status})
+            tracker.onTrade("BTCUSDT",MarketTrade(2,203,103.0,1.0,false))
+            val completed=ledger.trackingTransaction{tracked(c.id)!!}
+            assertEquals(ForecastStatus.TARGETS,completed.status)
+            assertEquals(3,completed.hits)
+            assertNotNull(completed.netR)
+            assertTrue(manager.snapshot().second.isEmpty())
+            assertEquals(0.01,manager.snapshot().first.balance,0.000001)
+            assertNotNull(ledger.transaction{outcome(c.id)})
+        }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
+    }
+
     @Test fun virtualWithdrawalPreservesHistoryAndStartsNewCycle(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val name="integration-capital-cycle.db";val file=context.getDatabasePath(name)
