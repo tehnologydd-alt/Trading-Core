@@ -41,9 +41,9 @@ object AmountCalculator{
         val wanted=requested.divide(entry,18,java.math.RoundingMode.DOWN)
         if(wanted.signum()<=0)return null
         if(rules!=null&&wanted>minOf(rules.maxQty,rules.marketMax))return null
-        val quantities=if(rules!=null)rules.allocation(wanted.toDouble(),entry.toDouble(),normalized.targets,p.targetCount,if(p.sizing==PositionSizing.AMOUNT)fee else null)?.map{BigDecimal.valueOf(it)}?:return null
+        val quantities=if(rules!=null)rules.allocation(wanted.toDouble(),entry.toDouble(),normalized.targets,p.targetCount,if(p.sizing==PositionSizing.AMOUNT)fee else null,stop,p.minNetRR)?.map{BigDecimal.valueOf(it)}?:return null
         else if(p.sizing==PositionSizing.AMOUNT){
-            PriorityTargets.allocate(wanted,entry,normalized.targets.map{BigDecimal.valueOf(it)},fee,c.key.side==Side.LONG,BigDecimal("0.000000000000000001"),BigDecimal.ZERO,BigDecimal.ZERO,p.targetCount)?.map{it.qty}?:return null
+            PriorityTargets.allocate(wanted,entry,normalized.targets.map{BigDecimal.valueOf(it)},fee,c.key.side==Side.LONG,BigDecimal("0.000000000000000001"),BigDecimal.ZERO,BigDecimal.ZERO,p.targetCount,stop,p.minNetRR)?.map{it.qty}?:return null
         }else {
             val n=if(p.targetCount==0)3 else p.targetCount
             val part=wanted.divide(BigDecimal(n),18,java.math.RoundingMode.DOWN)
@@ -69,38 +69,51 @@ object PriorityTargets {
     private val down=java.math.RoundingMode.DOWN
     private val up=java.math.RoundingMode.CEILING
     fun allocate(qty:BigDecimal,entry:BigDecimal,prices:List<BigDecimal>,fee:BigDecimal,long:Boolean,
-        step:BigDecimal,minQty:BigDecimal,minNotional:BigDecimal,requested:Int=0):List<DemoTarget>?{
+        step:BigDecimal,minQty:BigDecimal,minNotional:BigDecimal,requested:Int=0,stop:BigDecimal?=null,minNetRR:Double=0.0):List<DemoTarget>?{
         if(qty.signum()<=0||entry.signum()<=0||step.signum()<=0||fee.signum()<0||prices.size !in 1..3||
             requested !in 0..prices.size||prices.any{it.signum()<=0}||qty.remainder(step).signum()!=0)return null
         val units=qty.divide(step,0,down)
         val gains=prices.map{p->((if(long)p-entry else entry-p)-(entry+p)*fee)*step}
+        var best:List<DemoTarget>?=null
+        var bestNet:BigDecimal?=null
         for(n in if(requested==0)prices.size downTo 1 else requested..requested){
             if(gains.take(n).any{it.signum()<=0})continue
             val minimum=prices.take(n).map{maxOf(one,minQty.divide(step,0,up),minNotional.divide(it*step,0,up))}
             // For a given profit-scale, find the smallest feasible allocation, working backward.
-            fun required(scale:BigDecimal):List<BigDecimal>{
+            fun required(scale:BigDecimal,weights:List<Int>):List<BigDecimal>{
                 val result=MutableList(n){zero}
                 for(i in n-1 downTo 0){
-                    val weight=BigDecimal(listOf(5,3,2)[i])
+                    val weight=BigDecimal(weights[i])
                     var need=maxOf(minimum[i],(scale*weight).divide(gains[i],0,down))
                     if(i+1<n)need=maxOf(need,(result[i+1]*gains[i+1]).divide(gains[i],0,down)+one)
                     result[i]=need
                 }
                 return result
             }
-            var chosen=required(zero)
-            if(chosen.sumOf{it}>units)continue
-            var lo=zero;var hi=units*gains.maxOrNull()!!
-            repeat(64){
-                val mid=(lo+hi).divide(BigDecimal(2))
-                val trial=required(mid)
-                if(trial.sumOf{it}<=units){lo=mid;chosen=trial}else hi=mid
+            // Try preferred 5:3:2 net profit, then a more balanced strictly descending
+            // distribution. Never move the price levels or increase the entry quantity.
+            val weights=if(stop!=null&&minNetRR>0)listOf(listOf(5,3,2),listOf(1,1,1))else listOf(listOf(5,3,2))
+            for(w in weights){
+                var chosen=required(zero,w)
+                if(chosen.sumOf{it}>units)continue
+                var lo=zero;var hi=units*gains.maxOrNull()!!
+                repeat(64){
+                    val mid=(lo+hi).divide(BigDecimal(2))
+                    val trial=required(mid,w)
+                    if(trial.sumOf{it}<=units){lo=mid;chosen=trial}else hi=mid
+                }
+                val remainder=units-chosen.sumOf{it}
+                val result=chosen.mapIndexed{i,v->DemoTarget(prices[i],(v+if(i==0)remainder else zero)*step)}
+                if(result.sumOf{it.qty}.compareTo(qty)!=0)continue
+                if(stop==null||minNetRR==0.0)return result
+                val estimate=TradeEstimate.calculate(long,entry,stop,result.map{it.qty},result.map{it.price},fee)
+                if(NetRewardRisk.passes(estimate,minNetRR))return result
+                if(bestNet==null||estimate.totalNet>bestNet){best=result;bestNet=estimate.totalNet}
             }
-            val remainder=units-chosen.sumOf{it}
-            val result=chosen.mapIndexed{i,v->DemoTarget(prices[i],(v+if(i==0)remainder else zero)*step)}
-            if(result.sumOf{it.qty}.compareTo(qty)==0)return result
         }
-        return null
+        // Preserve the best failed plan for diagnostics and protection after any partial fill.
+        // Every NEW entry caller must separately enforce NetRewardRisk.passes.
+        return best
     }
 }
 
