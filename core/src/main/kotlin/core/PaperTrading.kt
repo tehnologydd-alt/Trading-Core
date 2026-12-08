@@ -60,6 +60,7 @@ class PaperEngine(private val notional: Double = 100.0, private val feeRate: Dou
                 q
             }else if(policy==null) notional/entry else minOf(policy.maxNotional*leverage/entry, a.balance*policy.riskPercent/100/unitRisk, a.available/(entry*(1.0/leverage+feeRate)))
             if(!quantity.isFinite() || quantity<=0 || a.available+1e-9<quantity*entry*(1.0/leverage+feeRate)) return
+            if(policy!=null&&!NetRewardRisk.passes(c.key.side==Side.LONG,java.math.BigDecimal.valueOf(entry),java.math.BigDecimal.valueOf(c.invalidation),List(3){java.math.BigDecimal.valueOf(quantity/3)},c.targets.map{java.math.BigDecimal.valueOf(it)},java.math.BigDecimal.valueOf(feeRate),policy.minNetRR))return
             tx.savePaperPosition(PaperPosition(c.id,c.key.asset,c.key.side,time,entry,quantity,feeRate,breakEven=true,leverage=leverage))
             return
         }
