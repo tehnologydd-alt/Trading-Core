@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import core.RiskPolicy
 import core.PositionSizing
 import core.MAX_TRADING_LEVERAGE
+import core.DEFAULT_MIN_NET_RR
 import kotlinx.coroutines.*
 import java.math.BigDecimal
 
@@ -30,6 +31,7 @@ private fun exactRiskValue(value:Double)=BigDecimal.valueOf(value).stripTrailing
     var daily by remember(store){mutableStateOf("")}
     var positions by remember(store){mutableIntStateOf(3)}
     var targetCount by remember(store){mutableIntStateOf(0)}
+    var minNetRR by remember(store){mutableDoubleStateOf(DEFAULT_MIN_NET_RR)}
     var sizing by remember(store){mutableStateOf(PositionSizing.RISK)}
     var be by remember(store){mutableStateOf(true)}
     var busy by remember(store){mutableStateOf(false)}
@@ -38,7 +40,7 @@ private fun exactRiskValue(value:Double)=BigDecimal.valueOf(value).stripTrailing
     val scope=rememberCoroutineScope()
     fun apply(p:RiskPolicy){
         loaded=p; margin=exactRiskValue(p.maxNotional); leverage=p.leverage
-        risk=exactRiskValue(p.riskPercent); daily=exactRiskValue(p.dailyLoss);positions=p.maxPositions;be=p.breakEven;targetCount=p.targetCount;sizing=p.sizing
+        risk=exactRiskValue(p.riskPercent); daily=exactRiskValue(p.dailyLoss);positions=p.maxPositions;be=p.breakEven;targetCount=p.targetCount;sizing=p.sizing;minNetRR=p.minNetRR
     }
     LaunchedEffect(store){
         try{apply(withContext(Dispatchers.IO){store.read()})}
@@ -46,7 +48,7 @@ private fun exactRiskValue(value:Double)=BigDecimal.valueOf(value).stripTrailing
     }
     fun number(s:String)=s.trim().replace(',','.').toDoubleOrNull()?.takeIf{it.isFinite()}
     val m=number(margin); val rp=number(risk); val dl=number(daily)
-    val draft=if(m!=null&&rp!=null&&dl!=null)runCatching{RiskPolicy(m,rp,dl,positions,be,leverage,targetCount,sizing)}.getOrNull()else null
+    val draft=if(m!=null&&rp!=null&&dl!=null)runCatching{RiskPolicy(m,rp,dl,positions,be,leverage,targetCount,sizing,minNetRR)}.getOrNull()else null
     Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(7.dp)){
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
             Text("Настройки сделки "+mode,modifier=Modifier.weight(1f),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
@@ -103,6 +105,11 @@ private fun exactRiskValue(value:Double)=BigDecimal.valueOf(value).stripTrailing
         }
         if(draft!=null)CapitalSettingsPreview(draft,snapshot?.wallet?.toBigDecimalOrNull(),snapshot?.available?.toBigDecimalOrNull(),true,stale,draft==loaded)
         else Text("Введите допустимую сумму и параметры",color=Amber,style=MaterialTheme.typography.bodySmall)
+        TradeVisualCard("Минимальная чистая прибыль / риск"){
+            Text("1 : "+exactRiskValue(minNetRR))
+            CoreSegments(listOf("1.5","2","3","5"),exactRiskValue(minNetRR),enabled=!busy){minNetRR=it.toDouble()}
+            Text("Проверяется после комиссий и распределения TP до новых входов.",style=MaterialTheme.typography.labelSmall)
+        }
         afterSummary(targetCount)
         OutlinedButton(onClick={editDetails=!editDetails},modifier=Modifier.fillMaxWidth()){Text(if(editDetails)"Скрыть лимиты риска" else "Маржа и лимиты риска")}
         if(editDetails)TradeVisualCard("Лимиты риска"){
