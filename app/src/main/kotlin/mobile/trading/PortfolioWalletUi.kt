@@ -61,34 +61,40 @@ import java.util.Locale
     var error by remember { mutableStateOf<String?>(null) }
     var archived by remember { mutableStateOf<List<ArchivedAccount>>(emptyList()) }
     var archivesOpen by remember { mutableStateOf(false) }
+    var experimentsOpen by remember { mutableStateOf(false) }
     val scope=rememberCoroutineScope()
     CoreFrame(Modifier.fillMaxWidth()){
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text("Управление счётом",style=MaterialTheme.typography.titleMedium)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 Button(onClick={amount="";error=null;action=1},modifier=Modifier.weight(1f),enabled=account!=null&&!busy){Text("Пополнить")}
-                OutlinedButton(onClick={amount="";error=null;action=2},modifier=Modifier.weight(1f),enabled=account!=null&&!busy){Text("Новый счёт")}
+                OutlinedButton(onClick={amount="";error=null;action=3},modifier=Modifier.weight(1f),enabled=account!=null&&!busy&&account.uncertain==0&&account.available>=0.01){Text("Снять")}
             }
-            Text("Новый счёт — отдельный эксперимент. История старого сохраняется.",style=MaterialTheme.typography.bodySmall)
-            TextButton(onClick={scope.launch{try{archived=withContext(Dispatchers.IO){manager.archives()};archivesOpen=true}catch(e:CancellationException){throw e}catch(e:Exception){error=e.message?:"Ошибка архива"}}}){Text("Архив счетов")}
+            Text("Свободно: "+(account?.available?.let{price(it.coerceAtLeast(0.0))}?:"—")+" USDT",style=MaterialTheme.typography.bodySmall)
+            TextButton(onClick={experimentsOpen=!experimentsOpen},enabled=!busy){Text(if(experimentsOpen)"Скрыть отдельные эксперименты" else "Отдельные эксперименты")}
+            if(experimentsOpen){
+                OutlinedButton(onClick={amount="";error=null;action=2},enabled=account!=null&&!busy){Text("Новый счёт")}
+                Text("Новый счёт отделяет статистику; предыдущие данные сохраняются.",style=MaterialTheme.typography.bodySmall)
+                TextButton(onClick={scope.launch{try{archived=withContext(Dispatchers.IO){manager.archives()};archivesOpen=true}catch(e:CancellationException){throw e}catch(e:Exception){error=e.message?:"Ошибка истории"}}}){Text("Предыдущие счета")}
+            }
             if(action==0)error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
         }
     }
     if(action!=0){
         val value=amount.trim().replace(',','.').toDoubleOrNull()
-        AlertDialog(onDismissRequest={if(!busy)action=0},title={Text(if(action==1)"Пополнить виртуальный счёт" else "Начать новый счёт")},text={
+        AlertDialog(onDismissRequest={if(!busy)action=0},title={Text(when(action){1->"Пополнить виртуальный счёт";3->"Снять виртуальные средства";else->"Начать новый счёт"})},text={
             Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
                 OutlinedTextField(amount,{amount=it},label={Text("Сумма USDT")},singleLine=true,enabled=!busy)
                 Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf(100,500,1000).forEach{n->FilterChip(selected=amount==n.toString(),onClick={amount=n.toString()},enabled=!busy,label={Text(n.toString())})}}
-                Text(if(action==1)"Пополнение не является торговой прибылью." else "Открытые позиции должны быть завершены. Автовход выключится; включите его после настройки риска. Фильтр прогнозов сохраняется.",style=MaterialTheme.typography.bodySmall)
+                Text(when(action){1->"Пополнение не является торговой прибылью.";3->"Снять можно только свободные средства. Сумма не учитывается как торговый убыток.";else->"Открытые позиции должны быть завершены. Автовход выключится; включите его после настройки риска. Фильтр прогнозов сохраняется."},style=MaterialTheme.typography.bodySmall)
                 error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
             }
-        },confirmButton={TextButton(enabled=value!=null&&validVirtualAmount(value)&&!busy,onClick={val kind=action;val v=checkNotNull(value);busy=true;scope.launch{try{withContext(Dispatchers.IO){if(kind==1)manager.deposit(v)else manager.newAccount(v)};action=0;error=null;onChanged()}catch(e:CancellationException){throw e}catch(e:Exception){error=e.message?:"Ошибка операции"}finally{busy=false}}}){Text(if(action==1)"Пополнить" else "Создать")}},dismissButton={TextButton(enabled=!busy,onClick={action=0}){Text("Отмена")}})
+        },confirmButton={TextButton(enabled=value!=null&&validVirtualAmount(value)&&!busy&&(action!=3||(account!=null&&account.uncertain==0&&value<=account.available)),onClick={val kind=action;val v=checkNotNull(value);busy=true;scope.launch{try{withContext(Dispatchers.IO){when(kind){1->manager.deposit(v);3->manager.withdraw(v);else->manager.newAccount(v)}};action=0;error=null;onChanged()}catch(e:CancellationException){throw e}catch(e:Exception){error=e.message?:"Ошибка операции"}finally{busy=false}}}){Text(when(action){1->"Пополнить";3->"Снять";else->"Создать"})}},dismissButton={TextButton(enabled=!busy,onClick={action=0}){Text("Отмена")}})
     }
     if(archivesOpen) AlertDialog(onDismissRequest={archivesOpen=false},title={Text("Архив виртуальных счетов")},text={
         LazyColumn(Modifier.heightIn(max=320.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
             if(archived.isEmpty())item{CoreListSection("Архив счетов","",0,"wallet","Архив пуст")}
-            items(archived,key={it.id}){a->Column{Text("Счёт №${a.id} · ${a.closed} сделок",style=MaterialTheme.typography.titleMedium);Text("Старт ${price(a.initial)} · пополнено ${price(a.deposits)}");Text("Чистый P&L ${price(a.net)} USDT")}}
+            items(archived,key={it.id}){a->Column{Text("Счёт №${a.id} · ${a.closed} сделок",style=MaterialTheme.typography.titleMedium);Text("Старт ${price(a.initial)} · пополнено ${price(a.deposits)} · снято ${price(a.withdrawals)}");Text("Чистый P&L ${price(a.net)} USDT")}}
         }
     },confirmButton={TextButton(onClick={archivesOpen=false}){Text("Закрыть")}})
 }
