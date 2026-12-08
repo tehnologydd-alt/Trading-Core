@@ -114,6 +114,7 @@ private fun money(n:BigDecimal):String{
         estimate.targets.forEachIndexed{i,t->
             val percent=t.qty.multiply(BigDecimal(100)).divide(total,1,RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()+"%"
             TradeTableLine(labels.getOrNull(i)?:"TP",t.price.stripTrailingZeros().toPlainString(),percent,money(t.net),Positive,if(t.net.signum()>=0)Positive else Negative)
+            Text("Количество: "+t.qty.stripTrailingZeros().toPlainString()+" · комиссия "+money(t.fee)+" · накопленный итог "+money(t.cumulative)+" USDT",style=MaterialTheme.typography.labelSmall)
         }
         TradeTableLine("SL",stop.stripTrailingZeros().toPlainString(),"100%",money(estimate.stopNet),Negative,if(estimate.stopNet.signum()>=0)Positive else Negative)
         TradeTotals(money(estimate.totalNet),money(estimate.stopNet),if(estimate.totalNet.signum()>=0)Positive else Negative,if(estimate.stopNet.signum()>=0)Positive else Negative)
