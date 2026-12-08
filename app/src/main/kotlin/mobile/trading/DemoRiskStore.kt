@@ -19,7 +19,7 @@ internal class DemoRiskStore(context:Context,private val initial:()->RiskPolicy,
         check(prefs.edit().putString("policy",j.toString()).commit()){"Не удалось сохранить настройки DEMO"}
     }
     fun read():RiskPolicy=synchronized(lock){
-        readStored()?:initial().let{it.copy(maxPositions=it.maxPositions.coerceIn(1,3),breakEven=true)}.also{write(it)}
+        readStored()?:initial().let{it.copy(maxPositions=it.maxPositions.coerceIn(1,3),breakEven=true,sizing=if(it.sizing==PositionSizing.AMOUNT)PositionSizing.FIXED_MARGIN else it.sizing)}.also{write(it)}
     }
     // Serialize user policy commits with execution preflight. No network operation in this store.
     fun save(p:RiskPolicy)=synchronized(DemoExecutionLock){synchronized(lock){write(p.copy(breakEven=true))}}
