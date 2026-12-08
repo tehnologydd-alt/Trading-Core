@@ -284,8 +284,9 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
             val draft=DemoLimitDraft(c.key.asset,if(long)"BUY" else "SELL",qty,entry)
             rules.validate(draft)
             // Verify a feasible exit before recording the entry.
-            if(policy.sizing==PositionSizing.AMOUNT)checkNotNull(PriorityTargets.allocate(qty,entry,targets,fee,long,rules.step,rules.minQty,rules.minNotional,policy.targetCount)){"Недостаточный объём для прибыльного распределения TP"}
+            val plannedTargets=if(policy.sizing==PositionSizing.AMOUNT)checkNotNull(PriorityTargets.allocate(qty,entry,targets,fee,long,rules.step,rules.minQty,rules.minNotional,policy.targetCount)){"Недостаточный объём для прибыльного распределения TP"}
             else DemoAutoMath.targets(qty,targets,rules.step,rules.minQty,rules.minNotional,policy.targetCount)
+            check(NetRewardRisk.passes(long,entry,stop,plannedTargets.map{it.qty},plannedTargets.map{it.price},fee,policy.minNetRR)){"Чистое R:R ниже "+policy.minNetRR+" после комиссий и распределения TP"}
             val s=JSONObject().put("phase","ENTRY_PENDING").put("signal",c.id).put("base","ta-"+UUID.randomUUID().toString().replace("-","").take(26))
                 .put("symbol",c.key.asset).put("side",draft.side).put("entry",plain(entry)).put("stop",plain(stop)).put("qty",plain(qty))
                 .put("priorityTargets",policy.sizing==PositionSizing.AMOUNT).put("requestedTargets",policy.targetCount).put("targets",JSONArray(targets.map{plain(it)})).put("step",plain(rules.step)).put("minQty",plain(rules.minQty)).put("minNotional",plain(rules.minNotional))
