@@ -119,6 +119,13 @@ class MarketMonitorService:Service(){
                             launch{supervise("Расчёты LIVE"){LiveSettlementWorker(runtime.context).run()}}
                             launch{supervise("Funding VIRTUAL"){VirtualFundingWorker(runtime.ledger).run()}}
                             launch{supervise("Адаптация VIRTUAL"){trainPreEntry()}}
+                            launch{supervise("Автоснятие VIRTUAL"){
+                                val manager=PaperManager(runtime.ledger)
+                                while(currentCoroutineContext().isActive){
+                                    manager.tryAutoWithdrawal()
+                                    delay(5_000L)
+                                }
+                            }}
                             launch{drainAndNotify()}
                         }
                     }catch(e:CancellationException){throw e}
