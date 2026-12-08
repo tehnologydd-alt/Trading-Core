@@ -97,6 +97,7 @@ import org.json.JSONObject
             VirtualEntryResult.FIXED_LIQUIDITY->"Фиксированная маржа: недостаточно объёма на лучшей цене"
             VirtualEntryResult.FIXED_SYMBOL_LIMIT->"Фиксированная маржа: превышен лимит объёма контракта"
             VirtualEntryResult.NET_RR_TOO_LOW->"Вход отклонён: чистое R:R ниже установленного порога после комиссий"
+            VirtualEntryResult.TRADE_LOSS_OR_TP1->"Вход отклонён: превышен лимит убытка или TP1 не покрывает исходный риск"
             VirtualEntryResult.RETRY_EXPIRED->"Окно виртуального входа истекло · за 30 с подходящие условия не получены"
             VirtualEntryResult.RETRY_CANCELLED->"Ожидание входа отменено · цель/стоп, разрыв данных или отключение счёта"
             null->"Причина не записана (старый прогноз или попытки входа ещё не было)"
@@ -349,57 +350,34 @@ import org.json.JSONObject
         if(modes.size>1)CoreSegments(modes,source){source=it}
         if(policy==null){Text("Нет сохранённых параметров "+source,style=MaterialTheme.typography.bodySmall);return@TradeVisualCard}
         if(!policy.sizing.exact){Text("В настройках "+source+" выбран расчёт по риску. Для заданной суммы выберите «По сумме».",style=MaterialTheme.typography.bodySmall);return@TradeVisualCard}
-        Text(source+" · предварительный план по сохранённым текущим настройкам, не исполнение",style=MaterialTheme.typography.labelSmall)
-        if((source=="VIRTUAL"&&info.paper!=null)||(source=="DEMO"&&info.demo!=null)||(source=="LIVE"&&info.live!=null))Text("У этой сделки уже есть запись исполнения. Фактический объём и исходный план показаны отдельно ниже.",color=Amber,style=MaterialTheme.typography.labelSmall)
+        Text(source+" · предварительный план",style=MaterialTheme.typography.labelSmall)
+        if((source=="VIRTUAL"&&info.paper!=null)||(source=="DEMO"&&info.demo!=null)||(source=="LIVE"&&info.live!=null))Text("Фактическое исполнение — ниже.",color=Amber,style=MaterialTheme.typography.labelSmall)
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-            MetricTile("Заданная маржа",fmt(d(policy.maxNotional))+" USDT",Modifier.weight(1f))
-            MetricTile("Плечо",policy.leverage.toString()+"×",Modifier.weight(1f))
+            TradeMetric("Сумма входа",fmt(d(policy.maxNotional))+" $",Modifier.weight(1f))
+            TradeMetric("Плечо",policy.leverage.toString()+"×",Modifier.weight(1f))
         }
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-            MetricTile("Номинал заявки",fmt(d(policy.maxNotional)*BigDecimal(policy.leverage))+" USDT",Modifier.weight(1f))
-            MetricTile("Объём плана",preview?.let{fmt(it.quantity,12)+" "+asset}?:"—",Modifier.weight(1f))
-        }
-        if(preview==null){
-            Text("Объём или уровни не проходят доступные фильтры контракта; размер не увеличивается и не уменьшается автоматически.",color=Amber,style=MaterialTheme.typography.bodySmall)
-            return@TradeVisualCard
+            TradeMetric("Размер позиции",preview?.let{fmt(it.nominal)+" $"}?:"—",Modifier.weight(1f))
+            TradeMetric("Цена входа",preview?.let{fmt(it.entry,8)}?:"—",Modifier.weight(1f))
         }
         val plan=preview
-        Text("Вход "+fmt(plan.entry,8)+" · SL "+fmt(plan.stop,8)+" USDT",style=MaterialTheme.typography.bodySmall)
-        Text("Маржа по объёму ≈ "+fmt(plan.margin)+" · комиссия входа ≈ "+fmt(plan.entryFee)+" USDT",style=MaterialTheme.typography.bodySmall)
-        Text("Средств для входа ≈ "+fmt(plan.margin+plan.entryFee)+" USDT",style=MaterialTheme.typography.bodySmall)
-        if(source=="VIRTUAL"){
-            val b=info.virtualPreview
-            if(b!=null){
-                val loss=plan.estimate.stopNet.abs()
-                val balance=b.account.balance
-                val risk=if(balance>0)loss.toDouble()/balance*100 else null
-                Text("Свободно "+fmt(d(b.account.available))+" USDT · риск от баланса "+(risk?.let{fmt(d(it),2)+"%"}?:"—"),style=MaterialTheme.typography.bodySmall)
-                val diag=FixedMarginDiagnostics.calculate(plan.entry.toDouble(),plan.stop.toDouble(),fee.toDouble(),policy,b.account,b.dailyNet)
-                val blockers=diag?.blockers.orEmpty().filter{it!="Риск на вход"||policy.sizing!=PositionSizing.AMOUNT}
-                if(blockers.isNotEmpty())Text("Проверки бюджета: "+blockers.joinToString(),color=Amber,style=MaterialTheme.typography.bodySmall)
-            }
-        }else if(d(policy.maxNotional)*BigDecimal(policy.leverage)>BigDecimal("1000"))
-            Text("Запрошенный номинал превышает действующий предел 1000 USDT.",color=Amber,style=MaterialTheme.typography.bodySmall)
-        if(policy.leverage>1){
-            val liquidation=modelLiquidationPrice(plan.entry.toDouble(),policy.leverage,c.key.side,fee.toDouble())
-            Text("Модельная ликвидация ≈ "+price(liquidation)+" USDT",style=MaterialTheme.typography.labelSmall)
-            if(liquidationReached(plan.entry.toDouble(),policy.leverage,c.key.side,fee.toDouble(),plan.stop.toDouble()))Text("По модели ликвидация может наступить раньше SL.",color=Amber,style=MaterialTheme.typography.bodySmall)
+        if(plan==null){Text("Нет допустимого объёма или плана TP.",color=Amber);return@TradeVisualCard}
+        Text("Объём: "+fmt(plan.quantity,12)+" "+asset,style=MaterialTheme.typography.titleMedium)
+        CompactTradeResult(plan.estimate,plan.stop,plan.quantity,asset)
+        val refusal=TradeBudget.refusal(plan.estimate,policy)
+        if(refusal!=null)Text(refusal,color=Negative)
+        if(!NetRewardRisk.passes(plan.estimate,policy.minNetRR))Text("Вход отклонён: R:R ниже 1 : "+fmt(d(policy.minNetRR),2),color=Negative)
+        if(source!="VIRTUAL"&&d(policy.maxNotional)*BigDecimal(policy.leverage)>BigDecimal("1000"))Text("Номинал превышает предел 1000 USDT.",color=Amber)
+        if(policy.leverage>1&&liquidationReached(plan.entry.toDouble(),policy.leverage,c.key.side,fee.toDouble(),plan.stop.toDouble()))Text("По модели ликвидация возможна раньше SL.",color=Amber)
+        var details by remember(c.id,source){mutableStateOf(false)}
+        TextButton(onClick={details=!details}){Text(if(details)"Скрыть расчёт входа" else "Расчёт входа и комиссии")}
+        if(details){
+            Text("Маржа ≈ "+fmt(plan.margin)+" · комиссия входа ≈ "+fmt(plan.entryFee)+" USDT")
+            Text("Необходимо ≈ "+fmt(plan.margin+plan.entryFee)+" USDT")
+            Text(if(plan.filtersChecked)"С учётом публичных фильтров" else "Без подтверждённых фильтров контракта",style=MaterialTheme.typography.labelSmall)
+            Text("Комиссия модели 0,05% за сторону. Без funding и проскальзывания.",style=MaterialTheme.typography.labelSmall)
         }
-        HorizontalDivider()
-        if(policy.sizing==PositionSizing.AMOUNT)Text("Приоритет прибыли: TP1 > TP2 > TP3 · после комиссий; авто выбирает допустимое число целей.",style=MaterialTheme.typography.labelSmall,color=Positive)
-        TradeTableHeader()
-        plan.estimate.targets.forEachIndexed{i,t->
-            TradeTableLine("TP"+(i+1),fmt(t.price,8),fmt(t.qty,12),fmt(t.net),Positive,if(t.net.signum()>=0)Positive else Negative)
-            Text(fmt(t.qty.divide(plan.quantity,8,java.math.RoundingMode.HALF_UP)*BigDecimal(100),2)+"% · комиссия "+fmt(t.fee)+" · накопленный P&L "+fmt(t.cumulative)+" USDT",style=MaterialTheme.typography.labelSmall)
-        }
-        TradeTableLine("SL",fmt(plan.stop,8),fmt(plan.quantity,12),fmt(plan.estimate.stopNet),Negative,Negative)
-        TradeTotals(fmt(plan.estimate.totalNet),fmt(plan.estimate.stopNet),if(plan.estimate.totalNet.signum()>=0)Positive else Negative,Negative)
-        val rr=NetRewardRisk.ratio(plan.estimate)
-        val allowed=NetRewardRisk.passes(plan.estimate,policy.minNetRR)
-        Text("Чистое R:R 1 : "+(rr?.let{fmt(it,4)}?:"—")+" · минимум 1 : "+fmt(d(policy.minNetRR),2),style=MaterialTheme.typography.titleSmall,color=if(allowed)Positive else Negative)
-        Text(if(allowed)"Порог R:R пройден · остальные проверки отдельно" else "Порог R:R не пройден · новый вход по такому плану запрещён",color=if(allowed)Positive else Negative,style=MaterialTheme.typography.bodySmall)
-        Text("Объёмы в "+asset+" · P&L в USDT. "+if(plan.filtersChecked)"План округлён по доступным публичным фильтрам. " else "Условное распределение без фильтров; число TP ещё не подтверждено. ",style=MaterialTheme.typography.labelSmall)
-        Text("Комиссия модели 0,05% на каждую сторону; без funding и проскальзывания. Баланс, текущий стакан, ограничения биржи и фактическая комиссия сверяются при исполнении; результат может отличаться.",style=MaterialTheme.typography.labelSmall)
+
     }
 }
 
