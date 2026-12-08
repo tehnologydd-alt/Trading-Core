@@ -106,6 +106,14 @@ import org.json.JSONObject
             FixedMarginDiagnosticPanel(candidate,budget,entryAudit,now)
         }
     }
+    if(p!=null){
+        val levels=candidate.targets.take(p.targetCount)
+        val quantities=levels.indices.map{BigDecimal.valueOf(p.targetQuantity(it))}
+        if(quantities.isNotEmpty()&&quantities.all{it.signum()>0}){
+            Text("VIRTUAL · сохранённый план фактического входа",style=MaterialTheme.typography.titleSmall)
+            TradeEstimatePanel(p.side==Side.LONG,BigDecimal.valueOf(p.entry),BigDecimal.valueOf(candidate.invalidation),quantities,levels.map{BigDecimal.valueOf(it)},BigDecimal.valueOf(p.feeRate))
+        }
+    }
     if(p?.status==PaperStatus.OPEN)Text("VIRTUAL · SL "+price(virtualProtectiveStop(p,candidate))+" · "+when{p.stopStage>=2->"TP1";p.stopStage>=1->"безубыток";else->"исходный"},style=MaterialTheme.typography.bodySmall)
     if(p!=null){
         Text("VIRTUAL · исполнено целей "+p.hits+" / "+p.targetCount,style=MaterialTheme.typography.labelSmall)
@@ -369,7 +377,11 @@ import org.json.JSONObject
             }
         }else if(d(policy.maxNotional)*BigDecimal(policy.leverage)>BigDecimal("1000"))
             Text("Запрошенный номинал превышает действующий предел 1000 USDT.",color=Amber,style=MaterialTheme.typography.bodySmall)
-        Text("Модельная ликвидация ≈ "+price(modelLiquidationPrice(plan.entry.toDouble(),policy.leverage,c.key.side,fee.toDouble()))+" USDT",style=MaterialTheme.typography.labelSmall)
+        if(policy.leverage>1){
+            val liquidation=modelLiquidationPrice(plan.entry.toDouble(),policy.leverage,c.key.side,fee.toDouble())
+            Text("Модельная ликвидация ≈ "+price(liquidation)+" USDT",style=MaterialTheme.typography.labelSmall)
+            if(liquidationReached(plan.entry.toDouble(),policy.leverage,c.key.side,fee.toDouble(),plan.stop.toDouble()))Text("По модели ликвидация может наступить раньше SL.",color=Amber,style=MaterialTheme.typography.bodySmall)
+        }
         HorizontalDivider()
         TradeTableHeader()
         plan.estimate.targets.forEachIndexed{i,t->
