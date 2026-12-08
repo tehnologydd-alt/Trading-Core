@@ -11,6 +11,45 @@ import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class LedgerIntegrationTest {
+    @Test fun virtualWithdrawalPreservesHistoryAndStartsNewCycle(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val name="integration-capital-cycle.db";val file=context.getDatabasePath(name)
+        SQLiteDatabase.deleteDatabase(file)
+        var ledger=SqlLedger(context,name)
+        val backup=File.createTempFile("capital-cycle-",".db",context.cacheDir)
+        try{
+            var manager=PaperManager(ledger)
+            manager.newAccount(100.0)
+            val c=Candidate("cycle-test",SignalKey("BTCUSDT",60000,Setup.BREAKOUT,Phase.RANGE,Side.LONG),100,100.0,90.0,listOf(110.0,120.0,130.0))
+            ForecastCoordinator(ledger).register(c)
+            ledger.trackingTransaction{(this as PaperTransaction).savePaperPosition(PaperPosition(c.id,c.key.asset,c.key.side,210,100.0,3.0,.0005,hits=3,remaining=0.0,realized=50.0,status=PaperStatus.CLOSED,endedAt=300,exit=130.0,closeReason="TARGETS"))}
+            val before=StatisticsManager(ledger).snapshot()
+            manager.configureAutoWithdrawal(AutoWithdrawal(true,50.0,50.0))
+            assertTrue(manager.tryAutoWithdrawal())
+            assertFalse(manager.tryAutoWithdrawal())
+            assertEquals(100.0,manager.snapshot().first.balance,0.000001)
+            assertEquals(2L,manager.cycle().number)
+            assertEquals(0.0,manager.cycle().net,0.000001)
+            assertEquals(50.0,manager.cycle().withdrawn,0.000001)
+            assertEquals(before.trading.totals,StatisticsManager(ledger).snapshot().trading.totals)
+            assertEquals(before.forecasts,StatisticsManager(ledger).snapshot().forecasts)
+            manager.deposit(20.0);assertEquals(20.0,manager.cycle().deposits,0.000001)
+            manager.withdraw(10.0)
+            assertEquals(110.0,manager.snapshot().first.balance,0.000001)
+            try{manager.withdraw(111.0);fail("overdraft")}catch(_:IllegalArgumentException){}
+            ledger.snapshotTo(backup)
+            ledger.close();ledger=SqlLedger(context,name);manager=PaperManager(ledger)
+            assertEquals(3L,manager.cycle().number)
+            assertEquals(60.0,manager.cycle().withdrawn,0.000001)
+            assertEquals(110.0,manager.snapshot().first.balance,0.000001)
+            assertTrue(manager.autoWithdrawal().enabled)
+            ledger.restoreSnapshot(backup,setOf("BTCUSDT"))
+            assertFalse(manager.autoWithdrawal().enabled)
+            assertEquals(3L,manager.cycle().number)
+            assertEquals(before.trading.totals,StatisticsManager(ledger).snapshot().trading.totals)
+        }finally{ledger.close();backup.delete();SQLiteDatabase.deleteDatabase(file)}
+    }
+
     @Test fun pairedBookExecutionPersistsAndSettlesWithoutWalletChanges(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val name="integration-execution-pair.db";val file=context.getDatabasePath(name)
@@ -165,6 +204,8 @@ class LedgerIntegrationTest {
             add(43,key.copy(version="other"))
             add(44,key,3000)
             add(45,key,1000,OutcomeMode.SHADOW)
+            ledger.writableDatabase.execSQL("DROP TABLE virtual_auto_withdrawal")
+            ledger.writableDatabase.execSQL("DROP TABLE virtual_withdrawal")
             ledger.writableDatabase.execSQL("DROP TABLE risk_trade_loss")
             ledger.writableDatabase.execSQL("DROP TABLE risk_net_rr")
             ledger.writableDatabase.execSQL("DROP TABLE risk_amount_mode")
@@ -183,7 +224,7 @@ class LedgerIntegrationTest {
             val q=ForecastQuality(2000,List(5){80.0}+null).withWeightedExperience(rows)
             assertNotNull(q.score)
             assertEquals(43,q.sample)
-            assertEquals(25,ledger.writableDatabase.version)
+            assertEquals(26,ledger.writableDatabase.version)
         }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
     }
     @Test fun prospectivePreEntryScoreUsesFrozenProfileAndRollsBack(){
@@ -635,7 +676,7 @@ class LedgerIntegrationTest {
             assertFalse(ledger.pendingEvents().any{it.seq==first.seq})
             ledger.snapshotTo(copy)
             SQLiteDatabase.openDatabase(copy.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{db->
-                assertEquals(25,db.version)
+                assertEquals(26,db.version)
                 db.rawQuery("SELECT COUNT(*) FROM virtual_deposit",null).use{c->assertTrue(c.moveToFirst());assertEquals(1,c.getInt(0))}
             }
             ledger.close();ledger=SqlLedger(context,dbName)
@@ -687,6 +728,8 @@ class LedgerIntegrationTest {
             SQLiteDatabase.openDatabase(file.absolutePath,null,SQLiteDatabase.OPEN_READWRITE).use{db->
                 val names=db.rawQuery("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'event_%'",null).use{c->buildList{while(c.moveToNext())add(c.getString(0))}}
                 names.forEach{db.execSQL("DROP TRIGGER "+it)}
+                db.execSQL("DROP TABLE virtual_auto_withdrawal")
+                db.execSQL("DROP TABLE virtual_withdrawal")
                 db.execSQL("DROP TABLE risk_trade_loss")
                 db.execSQL("DROP TABLE risk_net_rr")
                 db.execSQL("DROP TABLE risk_amount_mode")
