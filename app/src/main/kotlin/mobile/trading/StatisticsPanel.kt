@@ -46,17 +46,22 @@ private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжен
                 MetricTile("Комиссии, USDT",fmt(m.fees),Modifier.weight(1f))
                 MetricTile("Просадка, USDT",fmt(t.maxClosedDrawdown),Modifier.weight(1f))
             }
+            s.capitalCycle?.let{c->
+                Text("Финансовый цикл №"+c.number+" · старт "+fmt(c.startBalance)+" USDT")
+                Text("P&L цикла: "+fmt(c.net)+" USDT · снято всего "+fmt(c.withdrawn)+" USDT")
+                Text(c.returnPercent?.let{"Доходность цикла: "+fmt(it)+"%"}?: "Доходность цикла недоступна при пополнении или незавершённой сверке",style=MaterialTheme.typography.bodySmall)
+            }
             Text("Начальный капитал: ${fmt(t.initialBalance)} USDT · пополнено ${fmt(t.deposits)} USDT")
             if(t.deposits==0.0) Text("Доходность от стартового баланса: ${fmt(m.net/t.initialBalance*100)}%") else Text("Доходность в % не рассчитывается при пополнениях",style=MaterialTheme.typography.bodySmall)
             if(t.points.size<2) Text("Нет данных для графика") else {
-                Text("Капитал + закрытый P&L (без пополнений): ${fmt(t.points.last().balance)} USDT")
+                Text("Старт + закрытый P&L (без пополнений и снятий): ${fmt(t.points.last().balance)} USDT")
                 val low=t.points.minOf{it.balance}; val high=t.points.maxOf{it.balance}; val span=(high-low).coerceAtLeast(0.01)
                 val line=MaterialTheme.colorScheme.primary
                 Canvas(Modifier.fillMaxWidth().height(144.dp)) {
                     val pts=t.points.mapIndexed { i,p->Offset(size.width*i/(t.points.size-1),size.height*(1-((p.balance-low)/span).toFloat())) }
                     pts.zipWithNext().forEach{(a,b)->drawLine(line,a,b,strokeWidth=2.dp.toPx())}
                 }
-                Text("Последние ${t.points.size} точек закрытия; без пополнений; не equity и не внутридневная просадка.",style=MaterialTheme.typography.bodySmall)
+                Text("Последние ${t.points.size} точек закрытия; без денежных операций; не equity и не внутридневная просадка.",style=MaterialTheme.typography.bodySmall)
             }
         } }
         CoreListSection("Методики","Закрытые сделки",t.byMethod.size,"target")

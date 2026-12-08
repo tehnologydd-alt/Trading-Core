@@ -121,7 +121,25 @@ interface WalletTransaction : PaperTransaction {
 }
 fun validVirtualAmount(amount:Double)=amount.isFinite() && amount in 0.01..1_000_000.0
 fun feeAdjustedEntry(entry:Double,fee:Double,side:Side):Double = ProtectionPolicy.feeBreakEven(java.math.BigDecimal.valueOf(entry),java.math.BigDecimal.valueOf(fee),side==Side.LONG).toDouble()
+data class AutoWithdrawal(val enabled:Boolean=false,val threshold:Double=50.0,val amount:Double=50.0){
+    init { require(validVirtualAmount(threshold)&&validVirtualAmount(amount)&&amount<=threshold) }
+}
+data class CapitalCycle(val number:Long,val startBalance:Double,val deposits:Double,val net:Double,val withdrawn:Double,val settled:Boolean){
+    val returnPercent:Double? get()=if(settled&&deposits==0.0&&startBalance>0)net/startBalance*100 else null
+}
+interface CapitalCycleTransaction:WalletTransaction {
+    fun capitalCycle():CapitalCycle
+    fun autoWithdrawal():AutoWithdrawal
+    fun configureAutoWithdrawal(value:AutoWithdrawal)
+    fun withdrawVirtualFunds(amount:Double,automatic:Boolean=false)
+    fun tryAutoWithdrawal():Boolean
+}
 class PaperManager(private val ledger: TrackingLedger) {
+    fun cycle()=ledger.trackingTransaction { (this as CapitalCycleTransaction).capitalCycle() }
+    fun autoWithdrawal()=ledger.trackingTransaction { (this as CapitalCycleTransaction).autoWithdrawal() }
+    fun configureAutoWithdrawal(value:AutoWithdrawal)=ledger.trackingTransaction { (this as CapitalCycleTransaction).configureAutoWithdrawal(value) }
+    fun withdraw(amount:Double)=ledger.trackingTransaction { (this as CapitalCycleTransaction).withdrawVirtualFunds(amount) }
+    fun tryAutoWithdrawal()=ledger.trackingTransaction { (this as CapitalCycleTransaction).tryAutoWithdrawal() }
     fun snapshot(): Triple<PaperAccount,List<PaperPosition>,Boolean> = ledger.trackingTransaction {
         val tx=this as PaperTransaction; Triple(tx.paperAccount(),tx.paperPositions(100),tx.paperEnabled())
     }
