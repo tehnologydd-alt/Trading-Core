@@ -11,7 +11,7 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 import android.os.SystemClock
 
-data class FeedStatus(val message: String = "Остановлен", val symbol: String = "BTCUSDT", val price: Double? = null, val flow: Flow? = null, val bars: Int = 0, val phase: Phase? = null, val reason: String = "", val candles: List<Candle> = emptyList(), val tradeAge:Long?=null, val depthAge:Long?=null, val reconnects:Int=0, val lastError:String?=null, val sampledElapsedMs:Long?=null,val environment:AccountEnvironment=AccountEnvironment.LIVE,val executionBook:BookSnapshot?=null,val marketEventAge:Long?=null,val recoveryStatus:String?=null)
+data class FeedStatus(val message: String = "Остановлен", val symbol: String = "BTCUSDT", val price: Double? = null, val flow: Flow? = null, val bars: Int = 0, val phase: Phase? = null, val reason: String = "", val candles: List<Candle> = emptyList(), val tradeAge:Long?=null, val depthAge:Long?=null, val reconnects:Int=0, val lastError:String?=null, val sampledElapsedMs:Long?=null,val environment:AccountEnvironment=AccountEnvironment.LIVE,val executionBook:BookSnapshot?=null,val marketEventAge:Long?=null,val recoveryStatus:String?=null,val displayRules:VirtualSymbolRules?=null)
 /** Foreground-only public USD-M data; no keys, no order submission. */
 class BinanceFeed(private val tracker: ForecastTracker,private val environment:AccountEnvironment=AccountEnvironment.LIVE) {
     private val client=OkHttpClient.Builder().connectTimeout(10,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS).pingInterval(20,TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build()
@@ -232,7 +232,7 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
                         t==null -> "Прогрев окна сделок 30 секунд"
                         else -> "Потоки не согласованы"
                     }
-                    mutable.value=FeedStatus(message,symbol,latest?.takeIf { tradeFresh }?.price,flow,bars.size,analysis.state.phase,if(environment==AccountEnvironment.LIVE&&rules==null)"Нет торговых фильтров Binance · новые входы заблокированы" else analysis.reason,bars.values.toList().takeLast(60),tradeAge,depthAge,reconnects,lastError,SystemClock.elapsedRealtime(),environment,snapshot,marketAge,listOfNotNull(tradeDiagnostic,candleDiagnostic).joinToString(" · ").ifEmpty{null})
+                    mutable.value=FeedStatus(message,symbol,latest?.takeIf { tradeFresh }?.price,flow,bars.size,analysis.state.phase,if(environment==AccountEnvironment.LIVE&&rules==null)"Нет торговых фильтров Binance · новые входы заблокированы" else analysis.reason,bars.values.toList().takeLast(60),tradeAge,depthAge,reconnects,lastError,SystemClock.elapsedRealtime(),environment,snapshot,marketAge,listOfNotNull(tradeDiagnostic,candleDiagnostic).joinToString(" · ").ifEmpty{null},rules)
                     lastUi=now
                 }
             }
