@@ -12,7 +12,7 @@ private fun readPreEntryProfile(db:SQLiteDatabase,setup:String,tf:Long,version:S
         if(!c.moveToFirst())null else PreEntryProfile(c.getLong(0),c.getLong(1),c.getString(2).split(",").map{it.toDouble()},DeploymentStage.valueOf(c.getString(3)),c.getInt(4))
     }
 
-class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpenHelper(context.applicationContext, databaseName, null, 25), TrackingLedger {
+class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpenHelper(context.applicationContext, databaseName, null, 26), TrackingLedger {
     override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
     override fun onOpen(db:SQLiteDatabase){
         super.onOpen(db)
@@ -38,6 +38,7 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         createPaper(db)
         createRisk(db)
         createWallet(db)
+        createCapitalCycles(db)
         createEvents(db)
         createVirtualEvidence(db)
         createFundingJournal(db)
@@ -149,8 +150,12 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         db.execSQL("ALTER TABLE risk_policy ADD COLUMN leverage INTEGER NOT NULL DEFAULT 1")
         db.execSQL("CREATE INDEX paper_account ON paper_position(account_id,status)")
     }
+    private fun createCapitalCycles(db:SQLiteDatabase){
+        db.execSQL("CREATE TABLE virtual_withdrawal (id INTEGER PRIMARY KEY AUTOINCREMENT, account_id INTEGER NOT NULL REFERENCES virtual_account(id), amount REAL NOT NULL CHECK(amount>0), created INTEGER NOT NULL, net_before REAL NOT NULL, balance_after REAL NOT NULL, deposits_before REAL NOT NULL, automatic INTEGER NOT NULL)")
+        db.execSQL("CREATE TABLE virtual_auto_withdrawal (account_id INTEGER PRIMARY KEY REFERENCES virtual_account(id), enabled INTEGER NOT NULL, threshold REAL NOT NULL, amount REAL NOT NULL)")
+    }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        require(oldVersion in 1..24 && newVersion == 25)
+        require(oldVersion in 1..25 && newVersion == 26)
         if(oldVersion == 1) createTracking(db)
         if(oldVersion < 3) createFilter(db)
         if(oldVersion < 4) createPaper(db)
@@ -174,7 +179,8 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         if(oldVersion<22)createSizing(db)
         if(oldVersion<23)createAmountMode(db)
         if(oldVersion<24)createNetRR(db)
-        createTradeLoss(db)
+        if(oldVersion<25)createTradeLoss(db)
+        if(oldVersion<26)createCapitalCycles(db)
     }
     private fun createEvents(db:SQLiteDatabase) {
         db.execSQL("CREATE TABLE monitor_event (seq INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT NOT NULL UNIQUE, forecast_id TEXT NOT NULL REFERENCES forecast(id), asset TEXT NOT NULL, kind TEXT NOT NULL, happened INTEGER NOT NULL, message TEXT NOT NULL, handled INTEGER NOT NULL DEFAULT 0)")
@@ -206,7 +212,7 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         source.copyTo(destination,overwrite=true)
         SQLiteDatabase.openDatabase(destination.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use { copy ->
             copy.rawQuery("PRAGMA quick_check",null).use { c -> check(c.moveToFirst() && c.getString(0)=="ok"){"Проверка копии SQLite не пройдена"} }
-            check(copy.version==25){"Несовместимая версия снимка SQLite"}
+            check(copy.version==26){"Несовместимая версия снимка SQLite"}
         }
     }
     // Restore rows, not a live database file. SQLite rolls back the whole operation on error.
@@ -214,20 +220,20 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         require(assets.size in 1..3 && assets.all{it.matches(Regex("[A-Z0-9]{1,20}USDT"))})
         val db=writableDatabase
         val restoredVersion=SQLiteDatabase.openDatabase(file.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{copy->
-            check(copy.version in 7..25){"Несовместимая версия базы"}
+            check(copy.version in 7..26){"Несовместимая версия базы"}
             copy.rawQuery("PRAGMA integrity_check",null).use{c->check(c.moveToFirst()&&c.getString(0)=="ok"&&!c.moveToNext()){"База повреждена"}}
             copy.rawQuery("PRAGMA foreign_key_check",null).use{c->check(!c.moveToFirst()){"Нарушены связи базы"}}
             copy.rawQuery("SELECT f.asset FROM tracking t JOIN forecast f ON f.id=t.id WHERE t.status IN ('WAITING','ACTIVE') UNION SELECT asset FROM paper_position WHERE status!='CLOSED'",null).use{c->while(c.moveToNext())check(c.getString(0) in assets){"В архиве нет активного инструмента в избранном"}}
             copy.version
         }
-        val tables=listOf("forecast","outcome","tracking","filter_policy","filter_control","virtual_account","virtual_deposit","paper_config","risk_policy","paper_position","monitor_event","virtual_filter_result","shadow_position","virtual_funding_state","virtual_fill","virtual_funding_charge","virtual_target_plan","virtual_entry_audit","risk_target_count","forecast_quality","structural_trial","stop_trial","adaptive_quality","execution_pair","adaptive_deployment","quality_context","preentry_fit","preentry_profile","preentry_score","risk_sizing","risk_amount_mode","risk_net_rr","risk_trade_loss")
+        val tables=listOf("forecast","outcome","tracking","filter_policy","filter_control","virtual_account","virtual_deposit","paper_config","risk_policy","paper_position","monitor_event","virtual_filter_result","shadow_position","virtual_funding_state","virtual_fill","virtual_funding_charge","virtual_target_plan","virtual_entry_audit","risk_target_count","forecast_quality","structural_trial","stop_trial","adaptive_quality","execution_pair","adaptive_deployment","quality_context","preentry_fit","preentry_profile","preentry_score","risk_sizing","risk_amount_mode","risk_net_rr","risk_trade_loss","virtual_withdrawal","virtual_auto_withdrawal")
         db.execSQL("ATTACH DATABASE ? AS restored",arrayOf(file.absolutePath))
         try{
             db.beginTransaction()
             try{
                 fun schema(prefix:String)=db.rawQuery("SELECT type,name,sql FROM $prefix.sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY type,name",null).use{c->buildList{while(c.moveToNext())add(Triple(c.getString(0),c.getString(1),c.getString(2).trim()))}}
                 val expected=schema("main")
-                val newNames=(if(restoredVersion<8)setOf("virtual_filter_result","shadow_position","shadow_active")else emptySet())+(if(restoredVersion<9)setOf("virtual_funding_state","funding_pending","virtual_fill","virtual_fill_id","virtual_funding_charge")else emptySet())+(if(restoredVersion<10)setOf("virtual_target_plan")else emptySet())+(if(restoredVersion<11)setOf("virtual_entry_audit")else emptySet())+(if(restoredVersion<12)setOf("risk_target_count")else emptySet())+(if(restoredVersion<13)setOf("forecast_quality")else emptySet())+(if(restoredVersion<14)setOf("structural_trial")else emptySet())+(if(restoredVersion<15)setOf("stop_trial")else emptySet())+(if(restoredVersion<16)setOf("adaptive_quality")else emptySet())+(if(restoredVersion<17)setOf("execution_pair")else emptySet())+(if(restoredVersion<18)setOf("adaptive_deployment","deployment_profile")else emptySet())+(if(restoredVersion<19)setOf("quality_context")else emptySet())+(if(restoredVersion<20)setOf("preentry_fit")else emptySet())+(if(restoredVersion<21)setOf("preentry_profile","preentry_score")else emptySet())+(if(restoredVersion<22)setOf("risk_sizing")else emptySet())+(if(restoredVersion<23)setOf("risk_amount_mode")else emptySet())+(if(restoredVersion<24)setOf("risk_net_rr")else emptySet())+(if(restoredVersion<25)setOf("risk_trade_loss")else emptySet())
+                val newNames=(if(restoredVersion<8)setOf("virtual_filter_result","shadow_position","shadow_active")else emptySet())+(if(restoredVersion<9)setOf("virtual_funding_state","funding_pending","virtual_fill","virtual_fill_id","virtual_funding_charge")else emptySet())+(if(restoredVersion<10)setOf("virtual_target_plan")else emptySet())+(if(restoredVersion<11)setOf("virtual_entry_audit")else emptySet())+(if(restoredVersion<12)setOf("risk_target_count")else emptySet())+(if(restoredVersion<13)setOf("forecast_quality")else emptySet())+(if(restoredVersion<14)setOf("structural_trial")else emptySet())+(if(restoredVersion<15)setOf("stop_trial")else emptySet())+(if(restoredVersion<16)setOf("adaptive_quality")else emptySet())+(if(restoredVersion<17)setOf("execution_pair")else emptySet())+(if(restoredVersion<18)setOf("adaptive_deployment","deployment_profile")else emptySet())+(if(restoredVersion<19)setOf("quality_context")else emptySet())+(if(restoredVersion<20)setOf("preentry_fit")else emptySet())+(if(restoredVersion<21)setOf("preentry_profile","preentry_score")else emptySet())+(if(restoredVersion<22)setOf("risk_sizing")else emptySet())+(if(restoredVersion<23)setOf("risk_amount_mode")else emptySet())+(if(restoredVersion<24)setOf("risk_net_rr")else emptySet())+(if(restoredVersion<25)setOf("risk_trade_loss")else emptySet())+(if(restoredVersion<26)setOf("virtual_withdrawal","virtual_auto_withdrawal")else emptySet())
                 val legacy=restoredVersion==7
                 check(expected.filterNot{it.second in newNames}==schema("restored")){"Схема архива не совпадает с приложением"}
                 val triggers=expected.filter{it.first=="trigger"}
@@ -241,6 +247,7 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
                 db.rawQuery("PRAGMA main.foreign_key_check",null).use{c->check(!c.moveToFirst()){"Нарушены связи восстановленной базы"}}
                 db.rawQuery("SELECT COUNT(*) FROM virtual_account",null).use{c->check(c.moveToFirst()&&c.getInt(0)>0){"В архиве отсутствует виртуальный счёт"}}
                 Tx(db).setPaperEnabled(false)
+                db.execSQL("UPDATE virtual_auto_withdrawal SET enabled=0")
                 db.execSQL("UPDATE monitor_event SET handled=1")
                 applySettings()
                 db.setTransactionSuccessful()
@@ -482,7 +489,7 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
             add(QualityStatsRow(c.getString(0),c.getInt(1),c.getInt(2),c.getInt(3),number(4),c.getInt(5),(0..5).map{number(6+it*2)},(0..5).map{c.getInt(7+it*2)},c.getInt(18),c.getInt(19),number(20),number(21),c.getInt(22),number(23),c.getInt(24),c.getInt(25),c.getInt(26),c.getInt(27),c.getInt(28),c.getInt(29),(0..2).map{c.getInt(30+it*2)},(0..2).map{c.getInt(31+it*2)}))
         }}}
     }
-    private class Tx(private val db: SQLiteDatabase) : TrackingTransaction, FilterPolicyTransaction, VirtualEvidenceTransaction, StatisticsTransaction, WalletTransaction {
+    private class Tx(private val db: SQLiteDatabase) : TrackingTransaction, FilterPolicyTransaction, VirtualEvidenceTransaction, StatisticsTransaction, CapitalCycleTransaction {
         private fun Cursor.s(name: String) = getString(getColumnIndexOrThrow(name))
         private fun Cursor.l(name: String) = getLong(getColumnIndexOrThrow(name))
         private fun Cursor.d(name: String) = getDouble(getColumnIndexOrThrow(name))
@@ -765,9 +772,39 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         private fun accountId():Long = db.rawQuery("SELECT MAX(id) FROM virtual_account",null).use { it.moveToFirst(); it.getLong(0) }
         private fun initial(id:Long):Double = db.rawQuery("SELECT initial FROM virtual_account WHERE id=?",arrayOf(id.toString())).use { check(it.moveToFirst()); it.getDouble(0) }
         private fun deposits(id:Long):Double = db.rawQuery("SELECT COALESCE(SUM(amount),0) FROM virtual_deposit WHERE account_id=?",arrayOf(id.toString())).use { it.moveToFirst(); it.getDouble(0) }
+        private fun withdrawn(id:Long):Double=db.rawQuery("SELECT COALESCE(SUM(amount),0) FROM virtual_withdrawal WHERE account_id=?",arrayOf(id.toString())).use{it.moveToFirst();it.getDouble(0)}
+        private fun closedProfit(id:Long):Double=db.rawQuery("SELECT COALESCE(SUM(realized),0) FROM paper_position WHERE account_id=? AND status='CLOSED'",arrayOf(id.toString())).use{it.moveToFirst();it.getDouble(0)}
+        private fun walletSettled(id:Long):Boolean=db.rawQuery("SELECT 1 FROM paper_position p LEFT JOIN virtual_funding_state s ON s.id=p.id WHERE p.account_id=? AND (p.status!='CLOSED' OR s.state='PENDING') LIMIT 1",arrayOf(id.toString())).use{!it.moveToFirst()}
+        override fun capitalCycle():CapitalCycle {
+            val id=accountId();val dep=deposits(id);val net=closedProfit(id);val total=withdrawn(id);val settled=walletSettled(id)
+            val number=db.rawQuery("SELECT COUNT(*) FROM virtual_withdrawal WHERE account_id=?",arrayOf(id.toString())).use{it.moveToFirst();it.getLong(0)+1}
+            return db.rawQuery("SELECT balance_after,deposits_before,net_before FROM virtual_withdrawal WHERE account_id=? ORDER BY id DESC LIMIT 1",arrayOf(id.toString())).use{
+                if(it.moveToFirst())CapitalCycle(number,it.getDouble(0),dep-it.getDouble(1),net-it.getDouble(2),total,settled)
+                else CapitalCycle(number,initial(id),dep,net,total,settled)
+            }
+        }
+        override fun autoWithdrawal():AutoWithdrawal=db.rawQuery("SELECT enabled,threshold,amount FROM virtual_auto_withdrawal WHERE account_id=?",arrayOf(accountId().toString())).use{if(it.moveToFirst())AutoWithdrawal(it.getInt(0)!=0,it.getDouble(1),it.getDouble(2))else AutoWithdrawal()}
+        override fun configureAutoWithdrawal(value:AutoWithdrawal){
+            check(db.insertWithOnConflict("virtual_auto_withdrawal",null,ContentValues().apply{put("account_id",accountId());put("enabled",if(value.enabled)1 else 0);put("threshold",value.threshold);put("amount",value.amount)},SQLiteDatabase.CONFLICT_REPLACE)!=-1L)
+        }
+        override fun withdrawVirtualFunds(amount:Double,automatic:Boolean){
+            require(validVirtualAmount(amount)){"Некорректная сумма"}
+            val id=accountId();val a=paperAccount()
+            require(walletSettled(id)){"Дождитесь закрытия позиций и сверки funding"}
+            require(a.available.isFinite()&&amount<=a.available){"Недостаточно свободных средств"}
+            db.insertOrThrow("virtual_withdrawal",null,ContentValues().apply{put("account_id",id);put("amount",amount);put("created",System.currentTimeMillis());put("net_before",closedProfit(id));put("balance_after",a.balance-amount);put("deposits_before",deposits(id));put("automatic",if(automatic)1 else 0)})
+        }
+        override fun tryAutoWithdrawal():Boolean{
+            val policy=autoWithdrawal()
+            if(!policy.enabled)return false
+            val c=capitalCycle();val a=paperAccount()
+            if(!c.settled||!c.net.isFinite()||c.net<policy.threshold||c.net<policy.amount||!a.available.isFinite()||a.available<policy.amount)return false
+            withdrawVirtualFunds(policy.amount,true)
+            return true
+        }
         override fun paperAccount(): PaperAccount {
             val id=accountId(); val initial=initial(id); val deposits=deposits(id)
-            return db.rawQuery("SELECT COALESCE(SUM(realized),0), COALESCE(SUM(entry*remaining/leverage),0), COALESCE(SUM(CASE WHEN status='OPEN' THEN 1 ELSE 0 END),0), COALESCE(SUM(CASE WHEN status='UNVERIFIED' THEN 1 ELSE 0 END),0), COALESCE(SUM(CASE WHEN status='CLOSED' THEN 1 ELSE 0 END),0), COALESCE(SUM(fees),0) FROM paper_position WHERE account_id=?",arrayOf(id.toString())).use { it.moveToFirst(); PaperAccount(initial+deposits+it.getDouble(0),it.getDouble(1),it.getInt(2),it.getInt(3),it.getInt(4),it.getDouble(5),initial,deposits,id) }
+            return db.rawQuery("SELECT COALESCE(SUM(realized),0), COALESCE(SUM(entry*remaining/leverage),0), COALESCE(SUM(CASE WHEN status='OPEN' THEN 1 ELSE 0 END),0), COALESCE(SUM(CASE WHEN status='UNVERIFIED' THEN 1 ELSE 0 END),0), COALESCE(SUM(CASE WHEN status='CLOSED' THEN 1 ELSE 0 END),0), COALESCE(SUM(fees),0) FROM paper_position WHERE account_id=?",arrayOf(id.toString())).use { it.moveToFirst(); PaperAccount(initial+deposits-withdrawn(id)+it.getDouble(0),it.getDouble(1),it.getInt(2),it.getInt(3),it.getInt(4),it.getDouble(5),initial,deposits,id) }
         }
         override fun addVirtualFunds(amount:Double) {
             require(validVirtualAmount(amount))
@@ -815,7 +852,7 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
                     map[key]=(map[key]?:ResultStats()).add(c.d("net_r"))
                 }
             }
-            return StatisticsSnapshot(builder.build().copy(deposits=deposits(id)),ForecastMethodStats(working,shadow))
+            return StatisticsSnapshot(builder.build().copy(deposits=deposits(id)),ForecastMethodStats(working,shadow),capitalCycle())
         }
         override fun closedPaperPage(limit:Int,offset:Int):List<PaperPosition> = db.rawQuery("SELECT * FROM paper_position WHERE account_id=? AND status='CLOSED' ORDER BY ended DESC,id DESC LIMIT ? OFFSET ?",arrayOf(accountId().toString(),limit.toString(),offset.toString())).use { c -> buildList { while(c.moveToNext()) add(c.readPaper()) } }
         private fun count(sql: String): Int = db.rawQuery(sql,null).use { it.moveToFirst(); it.getInt(0) }
