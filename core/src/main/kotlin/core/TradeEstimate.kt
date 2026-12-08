@@ -41,9 +41,9 @@ object AmountCalculator{
         val wanted=requested.divide(entry,18,java.math.RoundingMode.DOWN)
         if(wanted.signum()<=0)return null
         if(rules!=null&&wanted>minOf(rules.maxQty,rules.marketMax))return null
-        val quantities=if(rules!=null)rules.allocation(wanted.toDouble(),entry.toDouble(),normalized.targets,p.targetCount,if(p.sizing==PositionSizing.AMOUNT)fee else null,stop,p.minNetRR)?.map{BigDecimal.valueOf(it)}?:return null
+        val quantities=if(rules!=null)rules.allocation(wanted.toDouble(),entry.toDouble(),normalized.targets,p.targetCount,if(p.sizing==PositionSizing.AMOUNT)fee else null,stop,p.minNetRR,p.maxTradeLoss>0)?.map{BigDecimal.valueOf(it)}?:return null
         else if(p.sizing==PositionSizing.AMOUNT){
-            PriorityTargets.allocate(wanted,entry,normalized.targets.map{BigDecimal.valueOf(it)},fee,c.key.side==Side.LONG,BigDecimal("0.000000000000000001"),BigDecimal.ZERO,BigDecimal.ZERO,p.targetCount,stop,p.minNetRR)?.map{it.qty}?:return null
+            PriorityTargets.allocate(wanted,entry,normalized.targets.map{BigDecimal.valueOf(it)},fee,c.key.side==Side.LONG,BigDecimal("0.000000000000000001"),BigDecimal.ZERO,BigDecimal.ZERO,p.targetCount,stop,p.minNetRR,p.maxTradeLoss>0)?.map{it.qty}?:return null
         }else {
             val n=if(p.targetCount==0)3 else p.targetCount
             val part=wanted.divide(BigDecimal(n),18,java.math.RoundingMode.DOWN)
@@ -69,11 +69,13 @@ object PriorityTargets {
     private val down=java.math.RoundingMode.DOWN
     private val up=java.math.RoundingMode.CEILING
     fun allocate(qty:BigDecimal,entry:BigDecimal,prices:List<BigDecimal>,fee:BigDecimal,long:Boolean,
-        step:BigDecimal,minQty:BigDecimal,minNotional:BigDecimal,requested:Int=0,stop:BigDecimal?=null,minNetRR:Double=0.0):List<DemoTarget>?{
+        step:BigDecimal,minQty:BigDecimal,minNotional:BigDecimal,requested:Int=0,stop:BigDecimal?=null,minNetRR:Double=0.0,coverInitialRisk:Boolean=false):List<DemoTarget>?{
         if(qty.signum()<=0||entry.signum()<=0||step.signum()<=0||fee.signum()<0||prices.size !in 1..3||
             requested !in 0..prices.size||prices.any{it.signum()<=0}||qty.remainder(step).signum()!=0)return null
         val units=qty.divide(step,0,down)
         val gains=prices.map{p->((if(long)p-entry else entry-p)-(entry+p)*fee)*step}
+        if(coverInitialRisk&&(stop==null||stop.signum()<=0||fee>=one||if(long)stop>=entry else stop<=entry))return null
+        val requiredFirst=if(coverInitialRisk&&stop!=null)qty*((entry-stop).abs()+(entry+stop)*fee)else zero
         var best:List<DemoTarget>?=null
         var bestNet:BigDecimal?=null
         for(n in if(requested==0)prices.size downTo 1 else requested..requested){
@@ -92,7 +94,7 @@ object PriorityTargets {
             }
             // Try preferred 5:3:2 net profit, then a more balanced strictly descending
             // distribution. Never move the price levels or increase the entry quantity.
-            val weights=if(stop!=null&&minNetRR>0)listOf(listOf(5,3,2),listOf(1,1,1))else listOf(listOf(5,3,2))
+            val weights=if(stop!=null&&(minNetRR>0||coverInitialRisk))listOf(listOf(5,3,2),listOf(1,1,1))else listOf(listOf(5,3,2))
             for(w in weights){
                 var chosen=required(zero,w)
                 if(chosen.sumOf{it}>units)continue
@@ -105,15 +107,56 @@ object PriorityTargets {
                 val remainder=units-chosen.sumOf{it}
                 val result=chosen.mapIndexed{i,v->DemoTarget(prices[i],(v+if(i==0)remainder else zero)*step)}
                 if(result.sumOf{it.qty}.compareTo(qty)!=0)continue
-                if(stop==null||minNetRR==0.0)return result
+                if(stop==null||(minNetRR==0.0&&!coverInitialRisk))return result
                 val estimate=TradeEstimate.calculate(long,entry,stop,result.map{it.qty},result.map{it.price},fee)
-                if(NetRewardRisk.passes(estimate,minNetRR))return result
+                if(NetRewardRisk.passes(estimate,minNetRR)&&(!coverInitialRisk||estimate.targets.first().net>=requiredFirst))return result
                 if(bestNet==null||estimate.totalNet>bestNet){best=result;bestNet=estimate.totalNet}
+            }
+            // If the preferred profit split fails, search the integer feasible region.
+            // For increasing per-lot gains, the smallest feasible first allocation
+            // and then the smallest second allocation maximize total net profit.
+            if(coverInitialRisk&&stop!=null){
+                val exact=coveredMaximum(units,gains.take(n),minimum,requiredFirst)
+                if(exact!=null){
+                    val result=exact.mapIndexed{i,v->DemoTarget(prices[i],v*step)}
+                    val estimate=TradeEstimate.calculate(long,entry,stop,result.map{it.qty},result.map{it.price},fee)
+                    if(NetRewardRisk.passes(estimate,minNetRR)&&estimate.targets.first().net>=requiredFirst)return result
+                    if(bestNet==null||estimate.totalNet>bestNet){best=result;bestNet=estimate.totalNet}
+                }
             }
         }
         // Preserve the best failed plan for diagnostics and protection after any partial fill.
         // Every NEW entry caller must separately enforce NetRewardRisk.passes.
         return best
+    }
+
+    /** Exact maximum of linear net profit for one to three ordered integer tranches,
+     * conditional on full first-target coverage and strictly descending net profits.
+     * Prices/gains must increase in the profitable direction. */
+    internal fun coveredMaximum(units:BigDecimal,g:List<BigDecimal>,m:List<BigDecimal>,risk:BigDecimal):List<BigDecimal>?{
+        if(g.size !in 1..3||m.size!=g.size||g.any{it.signum()<=0}||g.zipWithNext().any{(a,b)->a>b})return null
+        val first=maxOf(m[0],risk.divide(g[0],0,up))
+        if(g.size==1)return if(units>=first)listOf(units)else null
+        if(g.size==2){
+            val q=maxOf(first,(units*g[1]).divide(g[0]+g[1],0,down)+one)
+            return if(q<=units-m[1])listOf(q,units-q)else null
+        }
+        val minSecond=maxOf(m[1],(m[2]*g[2]).divide(g[1],0,down)+one)
+        var lo=first
+        var hi=units-minSecond-m[2]
+        if(lo>hi)return null
+        fun second(q:BigDecimal)=maxOf(minSecond,((units-q)*g[2]).divide(g[1]+g[2],0,down)+one)
+        fun feasible(q:BigDecimal):Boolean{
+            val b=second(q)
+            return b<=units-q-m[2]&&q*g[0]>b*g[1]
+        }
+        if(!feasible(hi))return null
+        while(lo<hi){
+            val mid=(lo+hi).divide(BigDecimal(2),0,down)
+            if(feasible(mid))hi=mid else lo=mid+one
+        }
+        val b=second(lo)
+        return listOf(lo,b,units-lo-b)
     }
 }
 
