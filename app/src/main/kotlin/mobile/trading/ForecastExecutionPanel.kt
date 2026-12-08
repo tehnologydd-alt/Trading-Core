@@ -10,7 +10,7 @@ import core.*
 import java.math.BigDecimal
 import org.json.JSONObject
 
-@Composable internal fun ForecastExecutionPanel(info:ForecastExecution?,now:Long,f:TrackedForecast){
+@Composable internal fun ForecastExecutionPanel(info:ForecastExecution?,now:Long,f:TrackedForecast,liveRules:VirtualSymbolRules?=null,demoRules:VirtualSymbolRules?=null){
     val candidate=f.candidate
     val entryAudit=VirtualEntryWindow.visibleResult(f,info?.virtualEntry,now)
     val asset=candidate.key.asset.removeSuffix("USDT")
@@ -52,6 +52,7 @@ import org.json.JSONObject
     }
     HorizontalDivider()
     Text("Исполнение прогноза",style=MaterialTheme.typography.titleMedium)
+    if(info!=null&&f.open)AmountCalculatorPanel(f,info,liveRules,demoRules)
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
         Text("VIRTUAL");Text(virtualText,color=if(p?.status==PaperStatus.OPEN)Positive else if(p?.status==PaperStatus.UNVERIFIED)Amber else MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.labelMedium)
     }
