@@ -52,6 +52,34 @@ fun main(){
     check(VirtualEvidence.result(p,stored)==null)
     check(VirtualEvidence.result(exit,stored.copy(route=OutcomeMode.SHADOW))?.mode==OutcomeMode.SHADOW)
     check(VirtualEvidence.result(exit.copy(id="legacy"),StoredForecast(c.copy(id="legacy"),OutcomeMode.WORKING))==null)
+    // Reported BTC case: TP1 briefly executable between the old 500ms UI samples.
+    // Replay only observed fresh depth updates; verify complete TP, fee-adjusted BE and ledger sum.
+    val btc=c.copy(id="book:btc-regression",referencePrice=50832.2,invalidation=50626.3,targets=listOf(51039.5,51246.0,51452.5))
+    val initialBtc=PaperPosition(btc.id,btc.key.asset,Side.LONG,1000,50832.2,.014,.0005,leverage=75,targetPlan=listOf(.01,.004))
+    var observed=initialBtc
+    val events=mutableListOf(VirtualFill(1000,"ENTRY",.014,50832.2,initialBtc.fees))
+    val bookStream=TopBook(1)
+    fun event(id:Long,time:Long,bid:Double,qty:Double,now:Long=time){
+        val snap=BookSnapshot(id,time,listOf(Level(bid,qty)),listOf(Level(bid+.1,qty)))
+        if(bookStream.update(snap))bookStream.snapshot(now)?.let{observed=BookExecution.advance(observed,btc,it,now){fill->events.add(fill)}}
+    }
+    event(1,1100,50900.0,.1)
+    event(2,1200,51039.5,.01)
+    check(observed.hits==1&&observed.stopStage==1&&abs(observed.remaining-.004)<1e-12)
+    event(2,1200,51039.5,.01)
+    event(1,1100,50900.0,.1)
+    check(events.size==2)
+    event(3,1300,50900.0,.1)
+    val be=virtualProtectiveStop(observed,btc)
+    event(4,1400,be,.1)
+    check(observed.status==PaperStatus.CLOSED&&observed.closeReason=="BREAK_EVEN"&&observed.hits==1)
+    check(abs(observed.realized-1.5636415)<1e-7)
+    check(events.map{it.kind}==listOf("ENTRY","TP1","BREAK_EVEN"))
+    check(abs(events.sumOf{it.fee}-observed.fees)<1e-10)
+    check(VirtualFundingMath.calculate(observed,events,emptyList()).isEmpty())
+    // Price touch without the executable side/volume is not a confirmed target.
+    val noBid=BookExecution.advance(initialBtc,btc,BookSnapshot(5,1200,listOf(Level(51039.4,.1)),listOf(Level(51039.5,.1))),1200)
+    check(noBid.hits==0&&noBid==initialBtc)
     val initial=p.copy(openedAt=20000)
     val fills=mutableListOf(VirtualFill(initial.openedAt,"ENTRY",initial.quantity,initial.entry,initial.fees))
     val a1=BookExecution.advance(initial,c,b(40000,110.0,1.0),40000){fills.add(it)}
