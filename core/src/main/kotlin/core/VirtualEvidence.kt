@@ -28,7 +28,8 @@ object VirtualEvidence {
         if(active.size>=24)return VirtualEntryResult.SHADOW_LIMIT
         // Control uses the same execution model and current risk profile, independently
         // of portfolio occupancy, daily P&L and the margin reserved by other positions.
-        // Each control has its own hypothetical budget equal to current virtual balance.
+        // Strategy-shadow retains the previous balance basis. Quality-control uses an
+        // isolated reference budget (at least 1000 USDT and enough for configured margin).
         val a=tx.paperAccount()
         val policy=tx.riskPolicy()
         val reference=if(qualityControl)maxOf(1000.0,policy.maxNotional*(1.0+policy.leverage*0.01))else a.balance
