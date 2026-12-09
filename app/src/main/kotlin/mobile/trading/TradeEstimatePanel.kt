@@ -132,7 +132,7 @@ private fun money(n:BigDecimal):String{
     HorizontalDivider()
     TradeTotals(money(estimate.totalNet)+" $",money(estimate.stopNet)+" $",if(estimate.totalNet.signum()>=0)Positive else Negative,Negative)
     val covered=estimate.targets.first().net>=estimate.stopNet.abs()
-    Text(if(covered)"✓ TP1 покрывает исходный риск" else "TP1 не покрывает исходный риск",color=if(covered)Positive else Amber,style=MaterialTheme.typography.bodyMedium)
+    Text(if(covered)"✓ TP1 покрывает исходный риск" else "TP1 не покрывает исходный риск · справочно",color=if(covered)Positive else Amber,style=MaterialTheme.typography.bodyMedium)
     Text("SL · "+fmt(stop),style=MaterialTheme.typography.bodyMedium,color=Negative)
     TextButton(onClick={details=!details}){Text(if(details)"Скрыть подробности" else "Подробнее")}
     if(details){
