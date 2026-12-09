@@ -58,8 +58,7 @@ private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжен
     filterContent(refresh)
     snapshot?.let{s->
         val t=s.trading;val m=t.totals
-        CoreListSection("Методики","Закрытые сделки",t.byMethod.size,"target")
-        MethodRows(t.byMethod,"USDT")
+        TradeVisualCard("Эффективность методик"){MethodRows(t.byMethod,"USDT")}
         CoreListSection("История закрытых сделок","Страница "+(page+1),records.size,"timeline",if(records.isEmpty())"Нет записей на странице" else null)
         records.forEach { p -> key(p.id){ClosedTradeReport(p,journal[p.id])} }
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){TextButton(onClick={page--},enabled=page>0&&!loading){Text("Назад")};Text("Стр. ${page+1}");TextButton(onClick={page++},enabled=(page+1)*50<m.count&&!loading){Text("Далее")}}
@@ -110,9 +109,16 @@ private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжен
             }
             Text("Наблюдения модели, не прибыль торгового счёта.",style=MaterialTheme.typography.labelSmall)
         }
-        CoreListSection("Рабочие прогнозы","Результаты модели",s.working.size,"target")
-        MethodRows(s.working,"R")
-        CoreListSection("Контроль фильтра","Скрытые прогнозы",s.shadow.size,"target")
-        MethodRows(s.shadow,"R")
+        TradeVisualCard("Рабочие прогнозы"){ForecastMethodBars(s.working)}
+        TradeVisualCard("Контрольные прогнозы"){ForecastMethodBars(s.shadow)}
+    }
+}
+
+@Composable private fun ForecastMethodBars(rows:Map<MethodKey,ResultStats>){
+    if(rows.isEmpty())Text("Нет завершённых результатов",style=MaterialTheme.typography.bodySmall)
+    val scale=rows.values.maxOfOrNull{kotlin.math.abs(it.net)}?:0.0
+    rows.entries.sortedWith(compareBy({it.key.setup.name},{it.key.version})).forEach{(k,r)->
+        ReportBar(methodName(k.setup)+" · v"+k.version,r.net,scale,statTint(r.net)," R")
+        Text(r.count.toString()+" исходов · +"+r.wins+" / −"+r.losses+" / 0:"+r.flat+" · Win rate "+(r.winRate?.let{fmt(it)+"%"}?:"—"),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
