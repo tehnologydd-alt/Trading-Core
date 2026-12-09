@@ -107,5 +107,5 @@ object QualityEntryFilter{
         require(minimum in 0..100)
         return minimum==0||(score!=null&&score>=minimum)
     }
-    fun displayScore(full:Double?):Int?=full?.takeIf{it.isFinite()&&it in 0.0..100.0}?.let{kotlin.math.round(it+0.000000001).toInt()}
+    fun displayScore(full:Double?):Int?=full?.takeIf{it.isFinite()&&it in 0.0..100.0}?.let{kotlin.math.floor(it+0.5).toInt()}
 }
