@@ -281,7 +281,7 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
         }
     }
 }
-@Composable internal fun StrategyQualityPanel(ledger:SqlLedger){
+@Composable internal fun StrategyQualityPanel(ledger:SqlLedger,historyRefresh:Int=0){
     var period by rememberSaveable{mutableStateOf("7д")}
     var modelLabel by rememberSaveable{mutableStateOf("Все")}
     val model=when(modelLabel){"v1"->1;"v2"->2;else->null}
@@ -299,7 +299,7 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
     var executionRows by remember{mutableStateOf<Map<String,List<ExecutionPairStats>>>(emptyMap())}
     var error by remember{mutableStateOf<String?>(null)}
     var loading by remember{mutableStateOf(true)}
-    LaunchedEffect(ledger,period,selected,model){
+    LaunchedEffect(ledger,period,selected,model,historyRefresh){
         loading=true;preEntry=emptyMap();progress=emptyMap();pairReviews=emptyMap();rows=emptyList();details=emptyMap();trials=emptyList();stopRows=emptyList();expectancy=emptyMap();adaptiveRows=emptyMap();forwardRows=emptyMap();executionRows=emptyMap()
         while(isActive){
             try{
