@@ -83,9 +83,9 @@ private fun signedQuality(n:Double)=(if(n>0)"+" else "")+qualityNumber(n)
                     Text("VIRTUAL · "+(current?.let{if(it==0)"фильтр выключен" else "действует от "+it+"/100"}?:"порог неизвестен"),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if(minimum!=null)Box{
-                    OutlinedButton(onClick={menu=true},modifier=Modifier.testTag("quality-threshold-selector"),contentPadding=PaddingValues(horizontal=10.dp,vertical=4.dp),enabled=thresholds.size>1){
+                    OutlinedButton(onClick={menu=true},modifier=Modifier.testTag("quality-threshold-selector"),contentPadding=PaddingValues(horizontal=10.dp,vertical=4.dp),enabled=true,colors=ButtonDefaults.outlinedButtonColors(contentColor=CoreLightBlue)){
                         Text(if(minimum==0)"Без порога" else "$minimum/100")
-                        if(thresholds.size>1)Text(" ▾")
+                        Text(" ▾")
                     }
                     DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
                         thresholds.forEach{value->DropdownMenuItem(text={Text((if(value==0)"Без порога" else "От $value/100")+(if(value==current)" · текущий" else ""))},onClick={selected=value;menu=false})}
