@@ -36,11 +36,11 @@ private suspend fun closedDemo(context:Context)=withContext(Dispatchers.IO){
         }
     }finally{secret.fill(0)}
 }
-@Composable internal fun DemoClosedHistory(context:Context){
+@Composable internal fun DemoClosedHistory(context:Context,historyRefresh:Int=0){
     var rows by remember{mutableStateOf<List<DemoClosed>?>(null)}
     var error by remember{mutableStateOf<String?>(null)}
     var count by remember{mutableIntStateOf(30)}
-    LaunchedEffect(context){
+    LaunchedEffect(context,historyRefresh){
         while(true){
             try{rows=closedDemo(context);error=null}
             catch(e:CancellationException){throw e}
@@ -137,13 +137,13 @@ private suspend fun liveIncome(context:Context)=withContext(Dispatchers.IO){
         LiveIncomeSnapshot(unique.sortedByDescending{it.time},raw.length()<1000,start,end)
     }finally{key.fill(0)}
 }
-@Composable internal fun LiveIncomeHistory(context:Context){
+@Composable internal fun LiveIncomeHistory(context:Context,historyRefresh:Int=0){
     var snapshot by remember{mutableStateOf<LiveIncomeSnapshot?>(null)}
     var error by remember{mutableStateOf<String?>(null)}
     var refresh by remember{mutableIntStateOf(0)}
     var busy by remember{mutableStateOf(false)}
     var count by remember{mutableIntStateOf(30)}
-    LaunchedEffect(context,refresh){
+    LaunchedEffect(context,refresh,historyRefresh){
         busy=true
         try{snapshot=liveIncome(context);error=null}
         catch(e:CancellationException){throw e}
