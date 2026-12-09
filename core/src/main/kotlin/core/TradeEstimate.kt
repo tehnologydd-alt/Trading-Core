@@ -126,7 +126,7 @@ object PriorityTargets {
             }
         }
         // Preserve the best failed plan for diagnostics and protection after any partial fill.
-        // Every NEW entry caller must separately enforce NetRewardRisk.passes.
+        // New entry callers independently enforce monetary risk and exchange constraints.
         return best
     }
 
@@ -184,7 +184,7 @@ object CapitalCalculator{
 }
 
 
-/** Admission uses the same full-cycle, after-fee economics as the calculator. */
+/** Actual after-fee R:R; threshold comparison retained only for historical allocation compatibility. */
 const val DEFAULT_MIN_NET_RR=0.0
 object NetRewardRisk{
     fun ratio(e:TradeEstimate):BigDecimal?=if(e.stopNet.signum()<0)e.totalNet.divide(e.stopNet.abs(),12,java.math.RoundingMode.DOWN)else null
@@ -192,18 +192,7 @@ object NetRewardRisk{
         (e.stopNet.signum()<0&&e.totalNet.signum()>0&&e.totalNet>=e.stopNet.abs()*BigDecimal.valueOf(minimum))
     fun passes(long:Boolean,entry:BigDecimal,stop:BigDecimal,quantities:List<BigDecimal>,prices:List<BigDecimal>,fee:BigDecimal,minimum:Double):Boolean=
         minimum==0.0||runCatching{passes(TradeEstimate.calculate(long,entry,stop,quantities,prices,fee),minimum)}.getOrDefault(false)
-    /** Indicative economic feasibility only. Never use as a gate for analytical publication.
-     * Exact modes estimate at forecast entry; risk sizing is not known until preflight.
-     * Every actual entry is checked again with actual tranches. */
-    fun publicationPasses(c:Candidate,p:RiskPolicy,rules:VirtualSymbolRules?,fee:BigDecimal=BigDecimal("0.0005")):Boolean{
-        if(p.minNetRR==0.0)return true
-        if(p.sizing.exact)return AmountCalculator.preview(c,p,rules,fee)?.let{passes(it.estimate,p.minNetRR)&&TradeBudget.refusal(it.estimate,p)==null}==true
-        val normalized=if(rules!=null)rules.normalize(c)?:return false else c
-        val ep=BigDecimal.valueOf(normalized.referencePrice)
-        val sl=BigDecimal.valueOf(normalized.invalidation)
-        val prices=normalized.targets.take(if(p.targetCount==0)3 else p.targetCount)
-        return prices.any{tp->passes(normalized.key.side==Side.LONG,ep,sl,listOf(BigDecimal.ONE),listOf(BigDecimal.valueOf(tp)),fee,p.minNetRR)}
-    }
+
 }
 
 
