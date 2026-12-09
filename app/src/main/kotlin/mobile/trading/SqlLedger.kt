@@ -20,6 +20,7 @@ private fun readQualityMinimum(db:SQLiteDatabase,mode:String):Int{
 private fun readQualityDecision(db:SQLiteDatabase,id:String):EntryQualityDecision?=db.rawQuery("SELECT score,measured,virtual_min,live_min FROM quality_entry_decision WHERE id=?",arrayOf(id)).use{c->
     if(!c.moveToFirst())null else EntryQualityDecision(if(c.isNull(0))null else c.getInt(0),if(c.isNull(1))null else c.getLong(1),c.getInt(2),c.getInt(3))
 }
+internal data class ForecastReportCounts(val total:Int,val hits:List<Int>,val stops:Int)
 internal data class QualityCohort(val minimum:Int,val cohort:String,val signals:Int,val wallet:Int,val control:Int,val verified:Int,val wins:Int,val netR:Double,val walletNet:Double,val controlNet:Double,val hits:List<Int>)
 
 class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpenHelper(context.applicationContext, databaseName, null, 27), TrackingLedger {
@@ -528,6 +529,10 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         val db=readableDatabase;val minimum=readQualityMinimum(db,"LIVE");val decision=readQualityDecision(db,id)
         return if(decision==null)minimum==0 else decision.liveMinimum==minimum&&decision.liveAllowed
     }
+    @Synchronized internal fun forecastReportCounts():ForecastReportCounts =
+        readableDatabase.rawQuery("SELECT COUNT(*),SUM(CASE WHEN t.hits>=1 THEN 1 ELSE 0 END),SUM(CASE WHEN t.hits>=2 THEN 1 ELSE 0 END),SUM(CASE WHEN t.hits>=3 THEN 1 ELSE 0 END),SUM(CASE WHEN t.status='STOP' THEN 1 ELSE 0 END) FROM outcome o JOIN tracking t ON t.id=o.id WHERE t.status IN ('TARGETS','STOP')",null).use{c->
+            check(c.moveToFirst());ForecastReportCounts(c.getInt(0),List(3){c.getInt(it+1)},c.getInt(4))
+        }
     @Synchronized internal fun qualityCohorts():List<QualityCohort>{
         val group="CASE WHEN d.virtual_min=0 THEN 'OFF' WHEN d.score IS NULL THEN 'UNKNOWN' WHEN d.score>=d.virtual_min THEN 'PASS' ELSE 'CONTROL' END"
         val sql="SELECT d.virtual_min,"+group+" AS cohort,COUNT(*),COUNT(p.id),COUNT(s.id),COUNT(v.id),SUM(CASE WHEN v.net_r>0 THEN 1 ELSE 0 END),COALESCE(SUM(v.net_r),0),COALESCE(SUM(CASE WHEN v.id IS NOT NULL THEN p.realized ELSE 0 END),0),COALESCE(SUM(CASE WHEN v.id IS NOT NULL THEN s.realized ELSE 0 END),0),SUM(CASE WHEN v.id IS NOT NULL AND COALESCE(p.hits,s.hits)>=1 THEN 1 ELSE 0 END),SUM(CASE WHEN v.id IS NOT NULL AND COALESCE(p.hits,s.hits)>=2 THEN 1 ELSE 0 END),SUM(CASE WHEN v.id IS NOT NULL AND COALESCE(p.hits,s.hits)>=3 THEN 1 ELSE 0 END) FROM quality_entry_decision d JOIN forecast f ON f.id=d.id LEFT JOIN paper_position p ON p.id=d.id LEFT JOIN shadow_position s ON s.id=d.id LEFT JOIN virtual_filter_result v ON v.id=d.id AND v.mode='WORKING' WHERE f.route='WORKING' GROUP BY d.virtual_min,cohort ORDER BY d.virtual_min,cohort"
