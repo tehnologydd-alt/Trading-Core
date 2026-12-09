@@ -41,9 +41,9 @@ object AmountCalculator{
         val wanted=requested.divide(entry,18,java.math.RoundingMode.DOWN)
         if(wanted.signum()<=0)return null
         if(rules!=null&&wanted>minOf(rules.maxQty,rules.marketMax))return null
-        val quantities=if(rules!=null)rules.allocation(wanted.toDouble(),entry.toDouble(),normalized.targets,p.targetCount,if(p.sizing==PositionSizing.AMOUNT)fee else null,stop,p.minNetRR,p.maxTradeLoss>0)?.map{BigDecimal.valueOf(it)}?:return null
+        val quantities=if(rules!=null)rules.allocation(wanted.toDouble(),entry.toDouble(),normalized.targets,p.targetCount,if(p.sizing==PositionSizing.AMOUNT)fee else null,stop,0.0,p.maxTradeLoss>0)?.map{BigDecimal.valueOf(it)}?:return null
         else if(p.sizing==PositionSizing.AMOUNT){
-            PriorityTargets.allocate(wanted,entry,normalized.targets.map{BigDecimal.valueOf(it)},fee,c.key.side==Side.LONG,BigDecimal("0.000000000000000001"),BigDecimal.ZERO,BigDecimal.ZERO,p.targetCount,stop,p.minNetRR,p.maxTradeLoss>0)?.map{it.qty}?:return null
+            PriorityTargets.allocate(wanted,entry,normalized.targets.map{BigDecimal.valueOf(it)},fee,c.key.side==Side.LONG,BigDecimal("0.000000000000000001"),BigDecimal.ZERO,BigDecimal.ZERO,p.targetCount,stop,0.0,p.maxTradeLoss>0)?.map{it.qty}?:return null
         }else {
             val n=if(p.targetCount==0)3 else p.targetCount
             val part=wanted.divide(BigDecimal(n),18,java.math.RoundingMode.DOWN)
@@ -185,7 +185,7 @@ object CapitalCalculator{
 
 
 /** Admission uses the same full-cycle, after-fee economics as the calculator. */
-const val DEFAULT_MIN_NET_RR=1.5
+const val DEFAULT_MIN_NET_RR=0.0
 object NetRewardRisk{
     fun ratio(e:TradeEstimate):BigDecimal?=if(e.stopNet.signum()<0)e.totalNet.divide(e.stopNet.abs(),12,java.math.RoundingMode.DOWN)else null
     fun passes(e:TradeEstimate,minimum:Double):Boolean=minimum==0.0||
