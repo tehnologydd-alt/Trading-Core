@@ -26,7 +26,8 @@ class LedgerIntegrationTest {
             val c=Candidate("book:capital-independent",SignalKey("BTCUSDT",60000,Setup.BREAKOUT,Phase.RANGE,Side.LONG),100,100.0,90.0,listOf(101.0,102.0,103.0))
             fun d(s:String)=s.toBigDecimal()
             val rules=VirtualSymbolRules(d("0.1"),d("0.1"),d("10000"),d("0.001"),d("0.001"),d("100"),d("0.001"),d("0.001"),d("50"),d("5"))
-            assertFalse(NetRewardRisk.publicationPasses(c,policy,rules))
+            val estimate=checkNotNull(AmountCalculator.preview(c,policy,rules,d("0.0005"))).estimate
+            assertTrue(checkNotNull(NetRewardRisk.ratio(estimate))<d("1.5"))
             assertNotNull(tracker.publish(c,200))
             val book=BookSnapshot(1,201,listOf(Level(99.9,10.0)),listOf(Level(100.0,10.0)))
             tracker.onTrade("BTCUSDT",MarketTrade(1,202,100.0,1.0,false),book,202,rules)
