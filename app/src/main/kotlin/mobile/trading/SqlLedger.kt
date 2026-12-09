@@ -510,6 +510,19 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         require(mode in setOf("VIRTUAL","LIVE")&&minimum in 0..100)
         check(writableDatabase.insertWithOnConflict("quality_entry_policy",null,ContentValues().apply{put("mode",mode);put("minimum",minimum)},SQLiteDatabase.CONFLICT_REPLACE)!=-1L)
     }
+    /** Batch presentation-only read: same effective score as the detailed quality panel. */
+    @Synchronized internal fun compactQualities(ids:Set<String>):Map<String,CompactQuality>{
+        if(ids.isEmpty())return emptyMap()
+        val fields=QualityComponent.entries.joinToString(","){k->"CASE WHEN cur.id IS NULL THEN q."+k.column+" ELSE cur."+k.column+" END"}
+        val sql="SELECT q.id,COALESCE(cur.measured,q.measured),"+fields+",CASE WHEN cur.id IS NULL THEN d.score ELSE x.effective END FROM forecast_quality q LEFT JOIN quality_context cur ON cur.id=q.id AND cur.kind='CURRENT' LEFT JOIN adaptive_deployment d ON d.id=q.id LEFT JOIN preentry_score x ON x.id=q.id AND x.measured=cur.measured WHERE q.model IN (1,2) AND q.id IN ("+ids.joinToString(","){"?"}+")"
+        return readableDatabase.rawQuery(sql,ids.toTypedArray()).use{c->buildMap{
+            while(c.moveToNext()){
+                val q=ForecastQuality(c.getLong(1),(2..7).map{if(c.isNull(it))null else c.getDouble(it)})
+                val full=q.score?.let{if(c.isNull(8))it else c.getDouble(8)}
+                put(c.getString(0),CompactQuality(QualityEntryFilter.displayScore(full?:q.preliminaryScore),full==null))
+            }
+        }}
+    }
     @Synchronized internal fun qualityDecision(id:String):EntryQualityDecision?=readQualityDecision(readableDatabase,id)
     @Synchronized internal fun liveAutoQualityAllows(id:String):Boolean{
         val db=readableDatabase;val minimum=readQualityMinimum(db,"LIVE");val decision=readQualityDecision(db,id)

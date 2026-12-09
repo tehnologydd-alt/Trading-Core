@@ -76,6 +76,7 @@ private enum class Screen(val title: String) {
     var accountView by rememberSaveable { mutableStateOf("VIRTUAL") }
     var settingsTab by rememberSaveable { mutableIntStateOf(0) }
     var forecastTab by rememberSaveable { mutableIntStateOf(0) }
+    var detailId by rememberSaveable{mutableStateOf<String?>(null)}
     var refresh by remember { mutableIntStateOf(0) }
     var summary by remember { mutableStateOf<LedgerSummary?>(null) }
     var demoSummary by remember{mutableStateOf<LedgerSummary?>(null)}
@@ -97,7 +98,7 @@ private enum class Screen(val title: String) {
                     val demoIds=DemoAutoStore(runtime.context).activeStates().map{it.getString("signal")}
                     val pinned=runtime.ledger.trackingTransaction{demoIds.filter{AccountEnvironment.forForecast(it)==AccountEnvironment.LIVE}.mapNotNull{tracked(it)}}+runtime.demoLedger.trackingTransaction{demoIds.filter{AccountEnvironment.forForecast(it)==AccountEnvironment.DEMO}.mapNotNull{tracked(it)}}
                     val list=(pinned+tracker.list()+runtime.demoTracker.list()).distinctBy{it.candidate.id}
-                    val info=loadForecastExecutions(runtime.context,runtime.ledger,(list.map{it.candidate.id}+listOfNotNull(target.value)).toSet())
+                    val info=loadForecastExecutions(runtime.context,runtime.ledger,(list.map{it.candidate.id}+listOfNotNull(target.value,detailId)).toSet())
                     Triple(Triple(coordinator.summary() to ForecastCoordinator(runtime.demoLedger).summary(),list,a),linked,info)
                 }
                 summary=snapshot.first.first.first;demoSummary=snapshot.first.first.second; records=snapshot.first.second; account=snapshot.first.third; positionForecasts=snapshot.second; execution=snapshot.third; executionNow=System.currentTimeMillis(); error=null
@@ -122,29 +123,43 @@ private enum class Screen(val title: String) {
             }
         },confirmButton={TextButton(onClick={target.value=null}){Text("Закрыть")}})
     }
-    BackHandler(settings || tab != Screen.OVERVIEW.name) { if (settings&&settingsTab!=4) settingsTab=4 else if(settings) settings=false else tab=Screen.OVERVIEW.name }
+    BackHandler(detailId!=null || settings || tab != Screen.OVERVIEW.name) { if(detailId!=null)detailId=null else if (settings&&settingsTab!=4) settingsTab=4 else if(settings) settings=false else tab=Screen.OVERVIEW.name }
     Scaffold(containerColor = MaterialTheme.colorScheme.background, bottomBar = {
-        if(!settings) CoreNavigation(Screen.entries.map{it.title},Screen.entries.indexOf(Screen.valueOf(tab))){i->tab=Screen.entries[i].name;refresh++}
+        if(!settings) CoreNavigation(Screen.entries.map{it.title},Screen.entries.indexOf(Screen.valueOf(tab))){i->detailId=null;tab=Screen.entries[i].name;refresh++}
     }) { padding ->
-        val scroll = remember(tab,settings,settingsTab,accountView) { ScrollState(0) }
+        val listScroll = remember(tab,settings,settingsTab,accountView) { ScrollState(0) }
+        val detailScroll=remember(detailId){ScrollState(0)}
+        val scroll=if(detailId==null)listScroll else detailScroll
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(scroll).padding(horizontal=10.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            CoreHeader(if(settings)"Настройки" else Screen.valueOf(tab).title,settings){
+            CoreHeader(if(detailId!=null)"Карточка прогноза" else if(settings)"Настройки" else Screen.valueOf(tab).title,settings||detailId!=null){
+                if(detailId!=null){detailId=null;return@CoreHeader}
                 if(!settings){settingsTab=4;settings=true}else if(settingsTab!=4)settingsTab=4 else settings=false
             }
             if (error != null) { InfoCard("Хранилище", error!!); OutlinedButton(onClick = { refresh++ }) { Text("Повторить") } }
-            if (settings) {
+            if(detailId!=null){
+                val id=checkNotNull(detailId)
+                var saved by remember(id){mutableStateOf<TrackedForecast?>(null)}
+                var loaded by remember(id){mutableStateOf(false)}
+                LaunchedEffect(id){
+                    try{saved=withContext(Dispatchers.IO){(if(AccountEnvironment.forForecast(id)==AccountEnvironment.DEMO)runtime.demoLedger else runtime.ledger).trackingTransaction{tracked(id)}}}
+                    catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){error=e.message?: "Не удалось открыть прогноз"}finally{loaded=true}
+                }
+                val f=records.firstOrNull{it.candidate.id==id}?:saved
+                if(f!=null)key(id){ForecastCard(f,(if(AccountEnvironment.forForecast(id)==AccountEnvironment.DEMO)demoMarkets else markets)[f.candidate.key.asset]?.candles.orEmpty(),initiallyExpanded=true,execution=execution[id],executionNow=executionNow,liveRules=markets[f.candidate.key.asset]?.displayRules,demoRules=demoMarkets[f.candidate.key.asset]?.displayRules)}
+                else Text(if(loaded)"Запись не найдена" else "Загрузка")
+            } else if (settings) {
                 if(settingsTab==4){
                     CoreSettingsItem("target","Фильтр прогнозов","Рабочие и контрольные модели"){settingsTab=0}
                     CoreSettingsItem("layers","Настройки торговли VIRTUAL","Капитал, сумма входа, плечо и калькулятор"){settingsTab=1}
                     CoreSettingsItem("timeline","Система и диагностика","Фоновая работа, резервное копирование"){settingsTab=2}
                     CoreSettingsItem("bell","Уведомления","События по режимам и типам"){settingsTab=3}
                     CoreSettingsItem("wallet","Подключения и торговые настройки","LIVE / DEMO"){settings=false;tab=Screen.TRADING.name}
-                    InfoCard("Trading Core","Версия 0.25.3 · Android 8+")
+                    InfoCard("Trading Core","Версия ${BuildConfig.VERSION_NAME} (сборка ${BuildConfig.VERSION_CODE}) · Android 8+")
                 }else when(settingsTab) {
                     0 -> FilterPanel(filters)
                     1 -> RiskPanel(paper,account?.first,onChanged={refresh++})
                     3 -> NotificationSettingsPanel()
-                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — отдельное реальное исполнение с явным включением."); InfoCard("Trading Core","Версия 0.25.3 · Android 8+ · Локальное математическое ядро · адаптация оценок по проверенным VIRTUAL-результатам.") }
+                    else -> { SystemPanel(runtime); InfoCard("Режимы","Virtual — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — отдельное реальное исполнение с явным включением."); InfoCard("Trading Core","Версия ${BuildConfig.VERSION_NAME} (сборка ${BuildConfig.VERSION_CODE}) · Android 8+ · Локальное математическое ядро · адаптация оценок по проверенным VIRTUAL-результатам.") }
                 }
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
@@ -176,7 +191,7 @@ private enum class Screen(val title: String) {
                     CoreSegments(forecastLabels,forecastLabels[forecastTab]){forecastTab=forecastLabels.indexOf(it)}
                     val visible=open.filter { forecastTab==0 || (forecastTab==1 && it.status==ForecastStatus.WAITING) || (forecastTab==2 && (it.status==ForecastStatus.ACTIVE || execution[it.candidate.id]?.demo?.optString("phase")?.let{p->p!="DONE"}==true)) }
                     if(visible.isEmpty()) InfoCard("Нет прогнозов","Система ожидает подходящие рыночные условия.")
-                    visible.forEach { f -> key(f.candidate.id){ForecastCard(f,(if(AccountEnvironment.forForecast(f.candidate.id)==AccountEnvironment.DEMO)demoMarkets else markets)[f.candidate.key.asset]?.candles.orEmpty(),execution=execution[f.candidate.id],executionNow=executionNow,liveRules=markets[f.candidate.key.asset]?.displayRules,demoRules=demoMarkets[f.candidate.key.asset]?.displayRules)} }
+                    visible.forEach { f -> key(f.candidate.id){CompactForecastCard(f,execution[f.candidate.id],executionNow){detailId=f.candidate.id}} }
                     CoreDetails("Правила публикации","Заблокированные сигналы не публикуются.")
                 }
                 Screen.TRADING -> {
@@ -233,7 +248,7 @@ private enum class Screen(val title: String) {
                         ForecastStatisticsPanel(if(forecastSource=="DEMO")demoStats else stats)
                         val closed=records.filter{AccountEnvironment.forForecast(it.candidate.id).name==forecastSource}.filterNot { it.open || execution[it.candidate.id]?.demo?.optString("phase")?.let{p->p!="DONE"}==true }
                         if(closed.isEmpty()) InfoCard("История", "Нет завершённых рабочих прогнозов.")
-                        closed.forEach { f -> key(f.candidate.id){ForecastCard(f,emptyList(),initiallyExpanded=false,execution=execution[f.candidate.id],executionNow=executionNow,liveRules=markets[f.candidate.key.asset]?.displayRules,demoRules=demoMarkets[f.candidate.key.asset]?.displayRules)} }
+                        closed.forEach { f -> key(f.candidate.id){CompactForecastCard(f,execution[f.candidate.id],executionNow){detailId=f.candidate.id}} }
                     }}}
                 }
             }
