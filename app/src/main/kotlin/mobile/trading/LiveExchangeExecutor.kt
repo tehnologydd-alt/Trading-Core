@@ -178,6 +178,7 @@ internal class LiveExchangeExecutor(private val runtime:TradingRuntime){
             check(System.currentTimeMillis()-result.checked in 0..10_000L&&LivePreparationStore(context).risk.read()==result.profile){"Проверка или профиль риска устарели"}
             val f=checkNotNull(runtime.ledger.trackingTransaction{tracked(signal)})
             check(LiveEntryQueuePolicy.eligible(f,System.currentTimeMillis(),selection.armedAt.takeIf{it>0})&&f.candidate.key.asset in runtime.portfolio.favorites.value){"Прогноз устарел"}
+            check(mode!="AUTO"||runtime.ledger.liveAutoQualityAllows(signal)){"LIVE: порог качества не пройден или изменён"}
         }
         LiveCycleDb(context).use{db->
             check(!db.hasActive()){"LIVE: уже есть незавершённый цикл"}
