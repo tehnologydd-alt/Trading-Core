@@ -62,6 +62,7 @@ internal object FullBackup {
             .put("liveMode",LivePreparationStore(c).mode()).put("liveRisk",LivePreparationStore(c).risk.read().let{v->JSONObject().put("margin",v.maxNotional).put("risk",v.riskPercent).put("daily",v.dailyLoss).put("positions",v.maxPositions).put("leverage",v.leverage).put("targetCount",v.targetCount).put("sizing",v.sizing.name).put("minNetRR",v.minNetRR).put("maxTradeLoss",v.maxTradeLoss)})
             .put("manual",DemoIntentJournal(c).read()?.let(::intentJson)?:JSONObject.NULL)
             .put("alerts",TradingAlerts.exportSettings(c))
+            .put("forecastMarks",ForecastMarks(c).export())
     }
     private fun cycles(j:JSONObject):List<JSONObject>{
         val a=j.getJSONArray("cycles")
@@ -73,6 +74,7 @@ internal object FullBackup {
     }
     private fun verifySettings(j:JSONObject){
         assets(j.getJSONArray("liveFavorites"));assets(j.getJSONArray("demoFavorites"))
+        if(j.has("forecastMarks"))ForecastMarks.decode(j.getJSONArray("forecastMarks"))
         policy(j.getJSONObject("risk"));cycles(j);require(j.getLong("attempt")>=0)
         j.optJSONObject("liveRisk")?.let{policy(it)};require(j.optString("liveMode","MANUAL") in setOf("MANUAL","AUTO"))
         j.optJSONObject("manual")?.let{val i=intent(it);require(DemoOrderProtocol.terminal(i.status)&&i.symbol.matches(Regex("[A-Z0-9]{1,20}USDT"))&&i.account.matches(Regex("[a-f0-9]{64}")))}
@@ -157,6 +159,7 @@ internal object FullBackup {
         DemoRiskStore(c,{PaperManager(r.ledger).risk()}).save(policy(j.getJSONObject("risk")))
         j.optJSONObject("liveRisk")?.let{LivePreparationStore(c).risk.save(policy(it))}
         j.optJSONObject("alerts")?.let{TradingAlerts.restoreSettings(c,it)}
+        j.optJSONArray("forecastMarks")?.let{ForecastMarks(c).restore(it)}
         LivePreparationStore(c).saveMode("MANUAL")
         DemoAutoStore(c).restoreCompleted(cycles(j),j.getLong("attempt"))
         DemoIntentJournal(c).restoreTerminal(j.optJSONObject("manual")?.let(::intent))
