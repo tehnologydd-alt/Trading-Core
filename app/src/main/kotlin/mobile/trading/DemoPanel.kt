@@ -34,6 +34,7 @@ import core.LiveCycleRecord
     val observer=if(live)runtime.liveObserver else runtime.demoObserver
     val observed by observer.state.collectAsState()
     val monitor by runtime.status.collectAsState()
+    val marketStatus by (if(live)runtime.portfolio else runtime.demoPortfolio).status.collectAsState()
     val privateStatus by observer.privateStatus.collectAsState()
     val demoBook by observer.book.state.collectAsState()
     val screenBook=remember(environment){ExchangeBookStream(environment)}
@@ -102,7 +103,7 @@ import core.LiveCycleRecord
         else Text("Подключите DEMO для настройки сделок",color=Amber)
     }
     if(page=="system"){
-        TradingReadiness(listOf("Фоновое наблюдение" to monitor.running,"Локальное хранилище" to (profile!=null),"Рыночные цены" to (if(live)runtime.portfolio else runtime.demoPortfolio).status.value.values.any{it.price!=null},"Стакан" to bookState.quotes.isNotEmpty(),"Авторизация Binance" to (configured&&a!=null&&!visualStale),"Сверка позиций" to a?.let{!visualStale&&it.conditionalOrders!=null}))
+        TradingReadiness(listOf("Фоновое наблюдение" to monitor.running,"Локальное хранилище" to (profile!=null),"Рыночные цены" to marketStatus.values.any{it.price!=null},"Стакан" to bookState.quotes.isNotEmpty(),"Авторизация Binance" to (configured&&a!=null&&!visualStale),"Сверка позиций" to a?.let{!visualStale&&it.conditionalOrders!=null}))
     SectionHeading("Binance $mode",if(live)"USDⓈ-M Futures · реальный счёт" else "USDⓈ-M Futures · тестовое исполнение")
     CoreFrame(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
