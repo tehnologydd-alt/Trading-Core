@@ -10,12 +10,13 @@ data class BookSnapshot(val id:Long,val time:Long,val bids:List<Level>,val asks:
 class TopBook(private val depth:Int=20){
     private var latest:BookSnapshot?=null
     val time get()=latest?.time?:0L
-    fun update(s:BookSnapshot){
+    fun update(s:BookSnapshot):Boolean{
         require(s.id>0&&s.time>0)
-        if(latest?.let{s.id<=it.id}==true)return
+        if(latest?.let{s.id<=it.id}==true)return false
         require(s.bids.size==depth&&s.asks.size==depth){"DEPTH_INCOMPLETE"}
         require((s.bids+s.asks).all{it.quantity>0}&&s.bids.zipWithNext().all{(a,b)->a.price>b.price}&&s.asks.zipWithNext().all{(a,b)->a.price<b.price}&&s.bids.first().price<s.asks.first().price){"DEPTH_INVALID"}
         latest=s
+        return true
     }
     fun snapshot(now:Long):BookSnapshot?=latest?.takeIf{BookExecution.fresh(it,now)}
     fun totals(now:Long):Pair<Double,Double>?{
