@@ -36,6 +36,7 @@ class LedgerIntegrationTest {
             ledger.trackingTransaction{saveQuality(low.id,ForecastQuality(200,List(6){55.0}))}
             tracker.onTrade("BTCUSDT",MarketTrade(1,202,100.0,1.0,false),book(201,99.9,100.0),202,rules)
             assertEquals(55,ledger.qualityDecision(low.id)!!.score)
+            assertEquals(CompactQuality(55,false),ledger.compactQualities(setOf(low.id))[low.id])
             assertFalse(ledger.liveAutoQualityAllows(low.id))
             assertEquals(VirtualEntryResult.QUALITY_CONTROL_OPENED,ledger.trackingTransaction{virtualEntry(low.id)})
             assertNotNull(ledger.trackingTransaction{(this as VirtualEvidenceTransaction).shadowPosition(low.id)})
