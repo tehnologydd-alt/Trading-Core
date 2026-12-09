@@ -83,6 +83,17 @@ private enum class Screen(val title: String) {
     var error by remember { mutableStateOf<String?>(null) }
     var account by remember { mutableStateOf<Triple<PaperAccount,List<PaperPosition>,Boolean>?>(null) }
     val scope=rememberCoroutineScope()
+    val marks=remember(runtime){ForecastMarks(runtime.context)}
+    var marked by remember(marks){mutableStateOf(marks.read())}
+    DisposableEffect(marks){
+        val unsubscribe=marks.observe{marked=it}
+        onDispose{unsubscribe()}
+    }
+    val toggleMark:(String)->Unit={id->scope.launch{
+        try{withContext(Dispatchers.IO){marks.toggle(id)}}
+        catch(e:kotlinx.coroutines.CancellationException){throw e}
+        catch(e:Exception){error=e.message?:"Не удалось сохранить отметку"}
+    }}
     var records by remember { mutableStateOf<List<TrackedForecast>>(emptyList()) }
     var positionForecasts by remember { mutableStateOf<Map<String,TrackedForecast>>(emptyMap()) }
     var execution by remember { mutableStateOf<Map<String,ForecastExecution>>(emptyMap()) }
@@ -97,8 +108,13 @@ private enum class Screen(val title: String) {
                     val linked=runtime.ledger.trackingTransaction { a.second.filter{it.status!=PaperStatus.CLOSED}.mapNotNull{p->tracked(p.id)?.let{p.id to it}}.toMap() }
                     val demoIds=DemoAutoStore(runtime.context).activeStates().map{it.getString("signal")}
                     val pinned=runtime.ledger.trackingTransaction{demoIds.filter{AccountEnvironment.forForecast(it)==AccountEnvironment.LIVE}.mapNotNull{tracked(it)}}+runtime.demoLedger.trackingTransaction{demoIds.filter{AccountEnvironment.forForecast(it)==AccountEnvironment.DEMO}.mapNotNull{tracked(it)}}
-                    val list=(pinned+tracker.list()+runtime.demoTracker.list()).distinctBy{it.candidate.id}
-                    val info=loadForecastExecutions(runtime.context,runtime.ledger,(list.map{it.candidate.id}+listOfNotNull(target.value,detailId)).toSet())
+                    val recent=(pinned+tracker.list()+runtime.demoTracker.list()).distinctBy{it.candidate.id}
+                    val missing=marks.read()-recent.map{it.candidate.id}.toSet()
+                    val saved=runtime.ledger.trackingTransaction{missing.filter{AccountEnvironment.forForecast(it)==AccountEnvironment.LIVE}.mapNotNull{tracked(it)}}+
+                        runtime.demoLedger.trackingTransaction{missing.filter{AccountEnvironment.forForecast(it)==AccountEnvironment.DEMO}.mapNotNull{tracked(it)}}
+                    val list=recent+saved
+                    val ids=(list.map{it.candidate.id}+listOfNotNull(target.value,detailId)).distinct()
+                    val info=ids.chunked(400).flatMap{batch->loadForecastExecutions(runtime.context,runtime.ledger,batch.toSet()).entries}.associate{it.key to it.value}
                     Triple(Triple(coordinator.summary() to ForecastCoordinator(runtime.demoLedger).summary(),list,a),linked,info)
                 }
                 summary=snapshot.first.first.first;demoSummary=snapshot.first.first.second; records=snapshot.first.second; account=snapshot.first.third; positionForecasts=snapshot.second; execution=snapshot.third; executionNow=System.currentTimeMillis(); error=null
@@ -119,7 +135,7 @@ private enum class Screen(val title: String) {
         AlertDialog(onDismissRequest={target.value=null},title={Text("Прогноз из уведомления")},text={
             Column(Modifier.heightIn(max=480.dp).verticalScroll(ScrollState(0))){
                 val f=record
-                if(f!=null)ForecastCard(f,(if(AccountEnvironment.forForecast(f.candidate.id)==AccountEnvironment.DEMO)demoMarkets else markets)[f.candidate.key.asset]?.candles.orEmpty(),execution=execution[f.candidate.id],executionNow=executionNow,liveRules=markets[f.candidate.key.asset]?.displayRules,demoRules=demoMarkets[f.candidate.key.asset]?.displayRules) else Text(if(loaded)"Запись не найдена" else "Загрузка")
+                if(f!=null)ForecastCard(f,(if(AccountEnvironment.forForecast(f.candidate.id)==AccountEnvironment.DEMO)demoMarkets else markets)[f.candidate.key.asset]?.candles.orEmpty(),execution=execution[f.candidate.id],executionNow=executionNow,liveRules=markets[f.candidate.key.asset]?.displayRules,demoRules=demoMarkets[f.candidate.key.asset]?.displayRules,marked=f.candidate.id in marked,onMark={toggleMark(f.candidate.id)}) else Text(if(loaded)"Запись не найдена" else "Загрузка")
             }
         },confirmButton={TextButton(onClick={target.value=null}){Text("Закрыть")}})
     }
@@ -145,7 +161,7 @@ private enum class Screen(val title: String) {
                     catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){error=e.message?: "Не удалось открыть прогноз"}finally{loaded=true}
                 }
                 val f=records.firstOrNull{it.candidate.id==id}?:saved
-                if(f!=null)key(id){ForecastCard(f,(if(AccountEnvironment.forForecast(id)==AccountEnvironment.DEMO)demoMarkets else markets)[f.candidate.key.asset]?.candles.orEmpty(),initiallyExpanded=true,execution=execution[id],executionNow=executionNow,liveRules=markets[f.candidate.key.asset]?.displayRules,demoRules=demoMarkets[f.candidate.key.asset]?.displayRules)}
+                if(f!=null)key(id){ForecastCard(f,(if(AccountEnvironment.forForecast(id)==AccountEnvironment.DEMO)demoMarkets else markets)[f.candidate.key.asset]?.candles.orEmpty(),initiallyExpanded=true,execution=execution[id],executionNow=executionNow,liveRules=markets[f.candidate.key.asset]?.displayRules,demoRules=demoMarkets[f.candidate.key.asset]?.displayRules,marked=id in marked,onMark={toggleMark(id)})}
                 else Text(if(loaded)"Запись не найдена" else "Загрузка")
             } else if (settings) {
                 if(settingsTab==4){
@@ -187,11 +203,11 @@ private enum class Screen(val title: String) {
                     CoreSegments(listOf("LIVE","DEMO"),forecastSource){forecastSource=it}
                     val open=records.filter { f->(AccountEnvironment.forForecast(f.candidate.id).name==forecastSource || (forecastSource=="DEMO"&&execution[f.candidate.id]?.demo!=null))&&(f.open || execution[f.candidate.id]?.demo?.optString("phase")?.let{p->p!="DONE"}==true) }
                     SectionHeading("Актуальные прогнозы","Рабочий поток и незавершённые DEMO-циклы")
-                    val forecastLabels=listOf("Все","Ожидают","Активные")
+                    val forecastLabels=listOf("Все","Ожидают","Активные","Отмеченные")
                     CoreSegments(forecastLabels,forecastLabels[forecastTab]){forecastTab=forecastLabels.indexOf(it)}
-                    val visible=open.filter { forecastTab==0 || (forecastTab==1 && it.status==ForecastStatus.WAITING) || (forecastTab==2 && (it.status==ForecastStatus.ACTIVE || execution[it.candidate.id]?.demo?.optString("phase")?.let{p->p!="DONE"}==true)) }
-                    if(visible.isEmpty()) InfoCard("Нет прогнозов","Система ожидает подходящие рыночные условия.")
-                    visible.forEach { f -> key(f.candidate.id){CompactForecastCard(f,execution[f.candidate.id],executionNow){detailId=f.candidate.id}} }
+                    val visible=if(forecastTab==3)records.filter{it.candidate.id in marked&&(AccountEnvironment.forForecast(it.candidate.id).name==forecastSource||(forecastSource=="DEMO"&&execution[it.candidate.id]?.demo!=null))}.sortedByDescending{it.publishedAt} else open.filter { forecastTab==0 || (forecastTab==1 && it.status==ForecastStatus.WAITING) || (forecastTab==2 && (it.status==ForecastStatus.ACTIVE || execution[it.candidate.id]?.demo?.optString("phase")?.let{p->p!="DONE"}==true)) }
+                    if(visible.isEmpty()) InfoCard(if(forecastTab==3)"Нет отмеченных" else "Нет прогнозов",if(forecastTab==3)"Нажми звёздочку рядом с названием прогноза." else "Система ожидает подходящие рыночные условия.")
+                    visible.forEach { f -> key(f.candidate.id){CompactForecastCard(f,execution[f.candidate.id],executionNow,marked=f.candidate.id in marked,onMark={toggleMark(f.candidate.id)}){detailId=f.candidate.id}} }
                     CoreDetails("Правила публикации","Заблокированные сигналы не публикуются.")
                 }
                 Screen.TRADING -> {
@@ -248,7 +264,7 @@ private enum class Screen(val title: String) {
                         ForecastStatisticsPanel(if(forecastSource=="DEMO")demoStats else stats)
                         val closed=records.filter{AccountEnvironment.forForecast(it.candidate.id).name==forecastSource}.filterNot { it.open || execution[it.candidate.id]?.demo?.optString("phase")?.let{p->p!="DONE"}==true }
                         if(closed.isEmpty()) InfoCard("История", "Нет завершённых рабочих прогнозов.")
-                        closed.forEach { f -> key(f.candidate.id){CompactForecastCard(f,execution[f.candidate.id],executionNow){detailId=f.candidate.id}} }
+                        closed.forEach { f -> key(f.candidate.id){CompactForecastCard(f,execution[f.candidate.id],executionNow,marked=f.candidate.id in marked,onMark={toggleMark(f.candidate.id)}){detailId=f.candidate.id}} }
                     }}}
                 }
             }
@@ -261,7 +277,7 @@ private enum class Screen(val title: String) {
 
 internal fun price(value: Double): String = java.text.DecimalFormat("0.#####",java.text.DecimalFormatSymbols(java.util.Locale.US)).format(value)
 private fun stamp(value: Long): String = java.text.SimpleDateFormat("dd.MM HH:mm:ss",java.util.Locale.getDefault()).format(java.util.Date(value))
-@Composable private fun ForecastCard(f: TrackedForecast,liveBars:List<Candle> = emptyList(),initiallyExpanded:Boolean=true,execution:ForecastExecution?=null,executionNow:Long=0,liveRules:VirtualSymbolRules?=null,demoRules:VirtualSymbolRules?=null) {
+@Composable private fun ForecastCard(f: TrackedForecast,liveBars:List<Candle> = emptyList(),initiallyExpanded:Boolean=true,execution:ForecastExecution?=null,executionNow:Long=0,liveRules:VirtualSymbolRules?=null,demoRules:VirtualSymbolRules?=null,marked:Boolean=false,onMark:(()->Unit)?=null) {
     val c=f.candidate
     var candleAudit by remember(c.id){mutableStateOf<TargetObservation.CandleAudit?>(null)}
     val conflict=candleAudit?.conflict==true
@@ -279,6 +295,7 @@ private fun stamp(value: Long): String = java.text.SimpleDateFormat("dd.MM HH:mm
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
                 Column(Modifier.weight(1f)) { Text(c.key.asset,style=MaterialTheme.typography.titleLarge); Text("${AccountEnvironment.forForecast(c.id).name} · M${c.key.timeframeMs/60000} · ${setupLabel(c.key.setup)}",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant) }
+                if(onMark!=null)ForecastStar(c.id,marked,onMark)
                 StatusPill(c.key.side.name,if(c.key.side==Side.LONG) Positive else Negative)
             }
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {

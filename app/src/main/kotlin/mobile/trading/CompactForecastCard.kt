@@ -13,10 +13,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import core.*
 
 /** List summary only: forecast levels and TP touches are not execution evidence. */
-@Composable internal fun CompactForecastCard(f:TrackedForecast,execution:ForecastExecution?,now:Long,onDetails:()->Unit){
+@Composable internal fun CompactForecastCard(f:TrackedForecast,execution:ForecastExecution?,now:Long,marked:Boolean=false,onMark:(()->Unit)?=null,onDetails:()->Unit){
     val c=f.candidate
     val source=AccountEnvironment.forForecast(c.id).name
     val status=when(f.status){
@@ -84,7 +88,10 @@ import core.*
         Column(Modifier.padding(horizontal=10.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
                 Column(Modifier.weight(1f)){
-                    Text(c.key.asset,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        Text(c.key.asset,modifier=Modifier.weight(1f,fill=false),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
+                        if(onMark!=null)ForecastStar(c.id,marked,onMark)
+                    }
                     Text(source+" · M"+c.key.timeframeMs/60000+" · "+setupLabel(c.key.setup),style=MaterialTheme.typography.labelSmall,color=muted,maxLines=1,overflow=TextOverflow.Ellipsis)
                 }
                 StatusPill(c.key.side.name,if(c.key.side==Side.LONG)Positive else Negative)
@@ -126,5 +133,15 @@ import core.*
     Row(modifier,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(3.dp)){
         Text(label,style=MaterialTheme.typography.labelSmall,color=color,maxLines=1)
         Text(price(value),style=MaterialTheme.typography.labelSmall,color=color,maxLines=1,overflow=TextOverflow.Ellipsis)
+    }
+}
+
+/** Independent click target inside the forecast card; it must not open details. */
+@Composable internal fun ForecastStar(id:String,marked:Boolean,onMark:()->Unit){
+    IconButton(onClick=onMark,modifier=Modifier.size(32.dp).testTag("forecast-star-"+id).semantics{
+        contentDescription=if(marked)"Снять отметку" else "Отметить прогноз"
+        selected=marked
+    }){
+        Text(if(marked)"★" else "☆",fontSize=24.sp,color=if(marked)Amber else MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
