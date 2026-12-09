@@ -5,7 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -78,13 +78,12 @@ internal fun signedStat(v:Double)=(if(v>0)"+" else "")+money(v)
         }
     }
 }
-@Composable private fun BalanceHistoryChart(points:List<BalancePoint>){
+@Composable private fun BalanceHistoryChart(points:List<BalancePoint>,ink:Color=CoreLightBlue){
     if(points.size<2){Text("Недостаточно данных для графика",style=MaterialTheme.typography.labelSmall);return}
     val low=points.minOf{it.balance};val high=points.maxOf{it.balance}
     val span=(high-low).coerceAtLeast(.01)
     val floor=low-span*.08;val ceiling=high+span*.08
     val range=ceiling-floor
-    val ink=CoreLightBlue
     val muted=MaterialTheme.colorScheme.onSurfaceVariant
     Row(Modifier.fillMaxWidth().height(156.dp).testTag("capital-history-chart"),horizontalArrangement=Arrangement.spacedBy(6.dp)){
         Canvas(Modifier.weight(1f).fillMaxHeight()){
@@ -134,4 +133,81 @@ internal fun signedStat(v:Double)=(if(v>0)"+" else "")+money(v)
             if(r.count>0)ResultDistribution(r.wins,r.losses,r.flat)
         }
     }
+}
+
+@Composable internal fun ClosedTradeReport(p:PaperPosition,detail:VirtualExecutionHistory?){
+    val muted=MaterialTheme.colorScheme.onSurfaceVariant
+    var show by remember(p.id){mutableStateOf(false)}
+    CoreFrame(Modifier.fillMaxWidth()){
+        Column(Modifier.padding(11.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                Text(p.asset,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
+                StatusPill(p.side.name,if(p.side==Side.LONG)Positive else Negative)
+                Text(signedStat(p.realized)+" $",style=MaterialTheme.typography.titleMedium,color=statTint(p.realized),fontWeight=FontWeight.Bold)
+            }
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                Text(p.closeReason?:"CLOSED",style=MaterialTheme.typography.labelSmall,color=muted)
+                Text(p.endedAt?.let{java.text.SimpleDateFormat("dd.MM.yy HH:mm",Locale.getDefault()).format(java.util.Date(it))}?:"—",style=MaterialTheme.typography.labelSmall,color=muted)
+            }
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                StatValue("Вход",price(p.entry),Modifier.weight(1f))
+                StatValue("Выход",p.exit?.let{price(it)}?:"—",Modifier.weight(1f))
+            }
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                for(i in 1..3)Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                    Box(Modifier.fillMaxWidth().height(5.dp).background(if(i<=p.hits)Positive else CoreBorder,RoundedCornerShape(3.dp)))
+                    Text("TP"+i+if(i>p.targetCount)" —" else if(i<=p.hits)" ✓" else "",style=MaterialTheme.typography.labelSmall,color=if(i<=p.hits)Positive else muted)
+                }
+            }
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                StatValue("Комиссии",money(p.fees)+" $",Modifier.weight(1f))
+                StatValue("Плечо",p.leverage.toString()+"×",Modifier.weight(1f))
+            }
+            Text(if(BookExecution.usesBook(p.id))"Модель стакана" else "Прежняя модель",style=MaterialTheme.typography.labelSmall,color=muted)
+            if(detail!=null){
+                Text(if(detail.state=="VERIFIED")"Funding: "+money(detail.funding?:0.0)+" USDT · сверено" else "Funding: "+detail.reason,color=if(detail.state=="VERIFIED")muted else Amber,style=MaterialTheme.typography.labelSmall)
+                if(detail.state=="PENDING")Text("P&L предварительный",style=MaterialTheme.typography.labelSmall,color=Amber)
+                TextButton(onClick={show=!show},modifier=Modifier.fillMaxWidth(),contentPadding=PaddingValues(0.dp)){
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("Исполнения · "+detail.fills.size);Text(if(show)"−" else "›")}
+                }
+                if(show){
+                    detail.fills.forEach{f->
+                        HorizontalDivider(color=CoreBorder)
+                        Text(f.kind+" · "+java.text.SimpleDateFormat("dd.MM HH:mm:ss",Locale.getDefault()).format(java.util.Date(f.time)),style=MaterialTheme.typography.labelMedium)
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                            StatValue("Объём / цена",f.quantity.toString()+" @ "+f.price,Modifier.weight(1.5f))
+                            StatValue("Комиссия",f.fee.toString(),Modifier.weight(1f))
+                        }
+                    }
+                    detail.charges.forEach{r->Text("Funding · "+java.util.Date(r.time)+" · объём "+r.quantity+" · "+r.amount+" USDT",style=MaterialTheme.typography.labelSmall)}
+                }
+            }else if(BookExecution.usesBook(p.id))Text("Прежняя модель · funding не учитывался",style=MaterialTheme.typography.labelSmall,color=muted)
+        }
+    }
+}
+@Composable internal fun ReportBar(label:String,value:Double?,scale:Double,tint:Color,unit:String=""){
+    val muted=MaterialTheme.colorScheme.onSurfaceVariant
+    Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+            Text(label,Modifier.weight(1f),style=MaterialTheme.typography.labelMedium,color=muted)
+            Text(value?.let{signedStat(it)+unit}?:"—",color=tint,style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.SemiBold)
+        }
+        Box(Modifier.fillMaxWidth().height(6.dp).background(CoreBorder,RoundedCornerShape(4.dp))){
+            val fraction=if(value==null||scale<=0)0f else (kotlin.math.abs(value)/scale).coerceIn(0.0,1.0).toFloat()
+            if(fraction>0)Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(tint,RoundedCornerShape(4.dp)))
+        }
+    }
+}
+@Composable internal fun ReportComparison(aLabel:String,a:Double?,bLabel:String,b:Double?,unit:String=" R"){
+    val scale=maxOf(kotlin.math.abs(a?:0.0),kotlin.math.abs(b?:0.0))
+    ReportBar(aLabel,a,scale,a?.let{statTint(it)}?:MaterialTheme.colorScheme.onSurfaceVariant,unit)
+    ReportBar(bLabel,b,scale,CoreLightBlue,unit)
+}
+@Composable internal fun ReportCurve(values:List<Pair<Long,Double>>,label:String,tint:Color=CoreLightBlue){
+    if(values.isEmpty())return
+    val ordered=values.sortedBy{it.first}
+    var net=0.0
+    val points=listOf(BalancePoint(ordered.first().first,0.0))+ordered.map{(time,value)->net+=value;BalancePoint(time,net)}
+    Text(label,style=MaterialTheme.typography.labelMedium)
+    BalanceHistoryChart(points,tint)
 }
