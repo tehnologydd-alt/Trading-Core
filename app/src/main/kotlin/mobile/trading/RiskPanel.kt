@@ -26,7 +26,7 @@ import java.math.BigDecimal
         if(showWallet){TextButton(onClick={wallet=!wallet}){Text(if(wallet)"Скрыть кошелёк" else "Изменить капитал")}
         if(wallet)WalletPanel(manager,account,onChanged)}
     }
-    TradeProtectionDetails(p,busy,{draft=it},false)
+
     val m=tradeInput(amount,1.0);val l=tradeInput(loss,0.01)
     val next=if(m!=null&&l!=null)p.copy(maxNotional=m,maxTradeLoss=l)else null
     if(saved?.maxTradeLoss==0.0)Text("Укажите лимит убытка и сохраните новые настройки. До сохранения действует прежний профиль.",color=Amber,style=MaterialTheme.typography.bodySmall)
