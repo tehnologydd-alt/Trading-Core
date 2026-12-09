@@ -678,7 +678,7 @@ class LedgerIntegrationTest {
             assertEquals(12,store.read().leverage)
             val saved=store.read().copy(leverage=20,maxNotional=30.5,riskPercent=0.5,dailyLoss=12.0,maxPositions=2,breakEven=true,targetCount=2,sizing=PositionSizing.FIXED_MARGIN,minNetRR=2.0)
             store.save(saved)
-            assertEquals(saved,DemoRiskStore(context,{virtual},name).read())
+            assertEquals(saved.copy(minNetRR=0.0),DemoRiskStore(context,{virtual},name).read())
             assertEquals(3,virtual.leverage)
         }finally{prefs.edit().clear().commit()}
     }
@@ -728,6 +728,9 @@ class LedgerIntegrationTest {
         try{
             val manager=PaperManager(ledger)
             manager.newAccount(100.0);manager.deposit(25.0);manager.configureRisk(RiskPolicy(leverage=17,targetCount=1,maxNotional=50.0,sizing=PositionSizing.AMOUNT,minNetRR=3.0,maxTradeLoss=2.5))
+            // A pre-upgrade saved threshold must not be reactivated by backup restoration.
+            ledger.writableDatabase.execSQL("INSERT OR REPLACE INTO risk_net_rr(id,minimum) VALUES(1,5.0)")
+            assertEquals(0.0,manager.risk().minNetRR,0.0)
             manager.setEnabled(true);ledger.snapshotTo(copy)
             manager.deposit(500.0)
             assertEquals(625.0,manager.snapshot().first.balance,0.000001)
@@ -735,7 +738,7 @@ class LedgerIntegrationTest {
             assertEquals(125.0,manager.snapshot().first.balance,0.000001)
             assertEquals(17,manager.risk().leverage)
             assertEquals(PositionSizing.AMOUNT,manager.risk().sizing)
-            assertEquals(3.0,manager.risk().minNetRR,0.0)
+            assertEquals(0.0,manager.risk().minNetRR,0.0)
             assertEquals(2.5,manager.risk().maxTradeLoss,0.0)
             assertEquals(50.0,manager.risk().maxNotional,0.00001)
             assertEquals(1,manager.risk().targetCount)
