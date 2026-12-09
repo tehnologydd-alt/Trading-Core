@@ -40,10 +40,10 @@ internal class LiveSettlementWorker(private val context:Context){
         }
     }
 }
-@Composable internal fun LiveVerifiedResults(context:Context){
+@Composable internal fun LiveVerifiedResults(context:Context,historyRefresh:Int=0){
     var results by remember{mutableStateOf<List<JSONObject>>(emptyList())}
     var quality by remember{mutableStateOf<Map<Int,List<BigDecimal>>>(emptyMap())}
-    LaunchedEffect(context){
+    LaunchedEffect(context,historyRefresh){
         while(true){
             val loaded=withContext(Dispatchers.IO){
                 try{
