@@ -71,7 +71,7 @@ import core.LiveCycleRecord
     val displayed=if(configured&&accountFingerprint.isNotBlank()&&observed.account==accountFingerprint&&(observed.snapshot?.received?:0)>(snapshot?.received?:0))observed.snapshot else snapshot
     val visualStale=stale||(displayed?.let{System.currentTimeMillis()-it.received !in 0..30_000}?:true)
     val riskStore=remember(environment){if(live)LivePreparationStore(context).risk else DemoRiskStore(context.applicationContext,{core.PaperManager(runtime.ledger).risk()})}
-    val (profile,minimum)=rememberTradingProfile(mode,runtime.ledger){riskStore.read()}
+    val (profile,minimum)=rememberTradingProfile(mode,runtime.ledger){check(live||configured);riskStore.read()}
     val useServiceBook=monitor.running&&observed.account==accountFingerprint&&accountFingerprint.isNotBlank()
     val bookSymbols=if(configured&&autoRefresh&&!useServiceBook)displayed?.positions.orEmpty().map{it.symbol}.distinct().sorted().take(20).toSet()else emptySet()
     LaunchedEffect(environment,bookSymbols){screenBook.run(bookSymbols)}
@@ -91,7 +91,7 @@ import core.LiveCycleRecord
         TradingProfile(mode,profile,a?.positions?.size,minimum){onPage("settings")}
         TradingCard("Открытые позиции","wallet"){
             if(a==null||a.positions.isEmpty())Text(if(a==null)"Нет снимка счёта" else "Нет открытых позиций",style=MaterialTheme.typography.bodySmall)
-            a?.positions.orEmpty().forEach{p->TradingPositionSummary(p.symbol,p.side,p.leverage.ifBlank{"—"},p.initialMargin.toDoubleOrNull(),p.pnl.toDoubleOrNull(),null,null){selectedPosition=p.symbol;orderTab="positions";onPage("positions")}}
+            a?.positions.orEmpty().forEach{p->TradingPositionSummary(p.symbol,p.side,p.leverage.ifBlank{"—"},p.initialMargin.toDoubleOrNull(),p.pnl.toDoubleOrNull()?.takeUnless{visualStale},null,null){selectedPosition=p.symbol;orderTab="positions";onPage("positions")}}
             OutlinedButton(onClick={orderTab="positions";onPage("positions")},modifier=Modifier.fillMaxWidth()){Text("Все позиции и ордера  ›")}
         }
         if(visualStale&&error!=null)Text(error.orEmpty(),color=Amber,style=MaterialTheme.typography.labelSmall)
@@ -102,7 +102,7 @@ import core.LiveCycleRecord
         else Text("Подключите DEMO для настройки сделок",color=Amber)
     }
     if(page=="system"){
-        TradingReadiness(listOf("Фоновое наблюдение" to monitor.running,"Локальное хранилище" to (runtime.status.value.detail.isNotBlank()),"Рыночные цены" to (if(live)runtime.portfolio else runtime.demoPortfolio).status.value.values.any{it.price!=null},"Стакан" to bookState.quotes.isNotEmpty(),"Авторизация Binance" to (configured&&a!=null&&!visualStale),"Сверка позиций" to a?.let{!visualStale&&it.conditionalOrders!=null}))
+        TradingReadiness(listOf("Фоновое наблюдение" to monitor.running,"Локальное хранилище" to (profile!=null),"Рыночные цены" to (if(live)runtime.portfolio else runtime.demoPortfolio).status.value.values.any{it.price!=null},"Стакан" to bookState.quotes.isNotEmpty(),"Авторизация Binance" to (configured&&a!=null&&!visualStale),"Сверка позиций" to a?.let{!visualStale&&it.conditionalOrders!=null}))
     SectionHeading("Binance $mode",if(live)"USDⓈ-M Futures · реальный счёт" else "USDⓈ-M Futures · тестовое исполнение")
     CoreFrame(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
