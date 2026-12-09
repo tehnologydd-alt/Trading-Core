@@ -42,6 +42,7 @@ private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжен
             Text("${if(m.net>0) "+" else ""}${fmt(m.net)} USDT",color=if(m.net<0) Negative else if(m.net>0)Positive else MaterialTheme.colorScheme.onSurface,style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.SemiBold)
             Text("Закрытые сделки: ${m.count} · без контрольного P&L",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                StatValue("Сделки",m.count.toString(),Modifier.weight(1f))
                 MetricTile("Win rate",m.winRate?.let { fmt(it)+"%" }?:"—",Modifier.weight(1f))
                 MetricTile("Profit factor",m.profitFactor?.let(::fmt)?:"—",Modifier.weight(1f))
             }
@@ -53,10 +54,10 @@ private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжен
             Text("Итог включает предварительные результаты до сверки funding.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         } }
     }
+    snapshot?.let{CapitalDynamicsCard(it)}
     filterContent(refresh)
     snapshot?.let{s->
         val t=s.trading;val m=t.totals
-        CapitalDynamicsCard(s)
         CoreListSection("Методики","Закрытые сделки",t.byMethod.size,"target")
         MethodRows(t.byMethod,"USDT")
         CoreListSection("История закрытых сделок","Страница "+(page+1),records.size,"timeline",if(records.isEmpty())"Нет записей на странице" else null)
@@ -72,12 +73,13 @@ private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжен
     }
 }
 
-@Composable internal fun ForecastStatisticsPanel(manager:StatisticsManager){
+@Composable internal fun ForecastStatisticsPanel(manager:StatisticsManager,ledger:SqlLedger){
     var result by remember{mutableStateOf<ForecastMethodStats?>(null)}
+    var targets by remember{mutableStateOf<ForecastReportCounts?>(null)}
     var error by remember{mutableStateOf<String?>(null)}
     var refresh by remember{mutableIntStateOf(0)}
     LaunchedEffect(manager,refresh){
-        try{result=withContext(Dispatchers.IO){manager.snapshot().forecasts};error=null}
+        try{val loaded=withContext(Dispatchers.IO){manager.snapshot().forecasts to ledger.forecastReportCounts()};result=loaded.first;targets=loaded.second;error=null}
         catch(e:kotlinx.coroutines.CancellationException){throw e}
         catch(e:Exception){error=e.message?:"Статистика недоступна"}
     }
@@ -88,6 +90,26 @@ private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжен
     Text("Результаты в R, не биржевая прибыль и не сделки VIRTUAL.",style=MaterialTheme.typography.bodySmall)
     error?.let{Text(it,color=Amber)}
     result?.let{s->
+        TradeVisualCard("Результаты прогнозов"){
+            val all=s.working.values+s.shadow.values
+            val n=all.sumOf{it.count}
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                StatValue("Завершено",n.toString(),Modifier.weight(1f))
+                StatValue("Итог модели",signedStat(all.sumOf{it.net})+" R",Modifier.weight(1f),statTint(all.sumOf{it.net}))
+            }
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                StatValue("Рабочие",s.working.values.sumOf{it.count}.toString(),Modifier.weight(1f))
+                StatValue("Контрольные",s.shadow.values.sumOf{it.count}.toString(),Modifier.weight(1f),CoreLightBlue)
+            }
+            targets?.let{c->
+                Text("Достижение целей · "+c.total+" подтверждённых исходов с tracking",style=MaterialTheme.typography.labelMedium)
+                if(c.total>0){
+                    c.hits.forEachIndexed{i,h->ReportBar("TP"+(i+1),100.0*h/c.total,100.0,Positive,"%")}
+                    ReportBar("SL",100.0*c.stops/c.total,100.0,Negative,"%")
+                }else Text("Нет подтверждённых наблюдений",style=MaterialTheme.typography.labelSmall)
+            }
+            Text("Наблюдения модели, не прибыль торгового счёта.",style=MaterialTheme.typography.labelSmall)
+        }
         CoreListSection("Рабочие прогнозы","Результаты модели",s.working.size,"target")
         MethodRows(s.working,"R")
         CoreListSection("Контроль фильтра","Скрытые прогнозы",s.shadow.size,"target")
