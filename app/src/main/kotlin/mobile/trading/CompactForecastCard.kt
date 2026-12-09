@@ -63,7 +63,7 @@ import core.*
         live?.phase==LiveCyclePhase.READY->"Не отправлен" to muted
         live?.phase==LiveCyclePhase.ENTRY_PENDING->"Сверка входа" to Amber
         live?.phase==LiveCyclePhase.CLEANUP->"Сверка выхода" to Amber
-        live!=null&&live.filled.signum()>0->"Вход исполнен" to Positive
+        live!=null&&live.filled.signum()>0->"Исполнен" to Positive
         live!=null->"Сверка" to Amber
         decision?.liveAllowed==false->"Авто: отказ" to Amber
         else->"Нет входа" to muted
@@ -77,7 +77,7 @@ import core.*
         demo==null->"Нет входа" to muted
         demo.optString("phase")=="DONE"->if(demoFilled)"Цикл завершён" to muted else "Без сделки" to muted
         demoOpen->"Открыта" to Positive
-        demoFilled->"Вход исполнен" to Amber
+        demoFilled->"Исполнен" to Amber
         else->"Сверка" to Amber
     }
     CoreFrame(Modifier.fillMaxWidth().testTag("forecast-"+c.id).clickable(onClick=onDetails)){
