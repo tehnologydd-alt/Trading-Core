@@ -165,10 +165,10 @@ private suspend fun selectedAccount(context:Context):String=withContext(Dispatch
     Text(control.detail,style=MaterialTheme.typography.bodySmall)
     Text("Сопровождение: "+health.detail,style=MaterialTheme.typography.bodySmall,color=if(health.requiresReview)Amber else MaterialTheme.colorScheme.onSurfaceVariant)
     if(health.lastChecked>0)Text("Последняя подтверждённая сверка: "+java.util.Date(health.lastChecked),style=MaterialTheme.typography.labelSmall)
-    if(auto)Button(onClick={if(control.armedAt>0)LiveEntryControl.disarm()else confirm=true},enabled=monitor.running&&runtime.wantsMonitoring()&&DemoVault(context,AccountEnvironment.LIVE).exists()){Text(if(control.armedAt>0)"Остановить новые входы" else "Включить автоторговлю LIVE")}
+    if(auto)Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Разрешение реальных автовходов",style=MaterialTheme.typography.titleSmall);Text(if(control.armedAt>0)"Новые входы разрешены" else "Новые входы заблокированы",style=MaterialTheme.typography.labelSmall,color=if(control.armedAt>0)Positive else Amber)};Switch(checked=control.armedAt>0,onCheckedChange={v->if(!v)LiveEntryControl.disarm() else confirm=true},enabled=monitor.running&&runtime.wantsMonitoring()&&DemoVault(context,AccountEnvironment.LIVE).exists())}
     if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("Включить реальные сделки LIVE?")},text={Text("Приложение будет открывать реальные позиции Binance по новым рабочим прогнозам с текущим профилем риска. Плечо актива может быть изменено на выбранное в приложении до входа. Одна управляемая позиция за раз. Остановка новых входов не прекращает сопровождение.")},confirmButton={TextButton(onClick={confirm=false;scope.launch{try{val a=selectedAccount(context);check(runtime.status.value.running&&runtime.wantsMonitoring()&&LivePreparationStore(context).mode()=="AUTO");LiveEntryControl.auto(a);error=null}catch(e:CancellationException){throw e}catch(e:Exception){error=e.message}}}){Text("Включить LIVE")}},dismissButton={TextButton(onClick={confirm=false}){Text("Отмена")}})
     error?.let{Text(it,color=Amber)}
-    rows.take(5).forEach{r->Text(r.mode+" · "+r.state.name+" · "+r.detail,style=MaterialTheme.typography.labelSmall)}
+    if(rows.isNotEmpty())CoreDetails("Последние запросы LIVE",rows.take(5).joinToString("\n"){r->r.mode+" · "+r.state.name+" · "+r.detail})
 }
 @Composable internal fun LiveManualEntryPanel(f:TrackedForecast){
     val context=LocalContext.current.applicationContext
