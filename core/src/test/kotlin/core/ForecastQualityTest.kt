@@ -1,6 +1,14 @@
 package core
 
 fun main(){
+    check(QualityEntryFilter.allows(null,0))
+    check(!QualityEntryFilter.allows(null,60))
+    check(!QualityEntryFilter.allows(59,60))
+    check(QualityEntryFilter.allows(60,60))
+    check(QualityEntryFilter.displayScore(69.5)==70)
+    check(QualityEntryFilter.displayScore(Double.NaN)==null)
+    val decision=EntryQualityDecision(65,100L,60,70)
+    check(decision.virtualAllowed&&!decision.liveAllowed)
     val now=200_000_000L
     val q=ForecastQuality(now,List(5){80.0}+null)
     check(q.score==null&&q.coverage==5)
