@@ -63,6 +63,8 @@ private enum class Screen(val title: String) {
     val demoMarkets by runtime.demoPortfolio.status.collectAsState()
     val demoFavorites by runtime.demoPortfolio.favorites.collectAsState()
     var marketSource by rememberSaveable{mutableStateOf("LIVE")}
+    var overviewPage by rememberSaveable{mutableStateOf("market")}
+    val shellContext=androidx.compose.ui.platform.LocalContext.current
     var forecastSource by rememberSaveable{mutableStateOf("LIVE")}
     val demoStats=remember(runtime){StatisticsManager(runtime.demoLedger)}
     val overviewFeed=if(marketSource=="DEMO")runtime.demoPortfolio else feed
@@ -145,15 +147,15 @@ private enum class Screen(val title: String) {
             }
         },confirmButton={TextButton(onClick={target.value=null}){Text("Закрыть")}})
     }
-    BackHandler(detailId!=null || settings || tab != Screen.OVERVIEW.name) { if(detailId!=null)detailId=null else if (settings&&settingsTab!=4) settingsTab=4 else if(settings) settings=false else if(tab==Screen.TRADING.name&&tradingPage!="control"){tradingPage="control";tradeSelected=null}else tab=Screen.OVERVIEW.name }
+    BackHandler(detailId!=null || settings || tab != Screen.OVERVIEW.name || overviewPage!="market") { if(detailId!=null)detailId=null else if (settings&&settingsTab!=4) settingsTab=4 else if(settings) settings=false else if(tab==Screen.TRADING.name&&tradingPage!="control"){tradingPage="control";tradeSelected=null}else if(tab==Screen.OVERVIEW.name)overviewPage="market" else tab=Screen.OVERVIEW.name }
     Scaffold(containerColor = MaterialTheme.colorScheme.background, bottomBar = {
         if(!settings) CoreNavigation(Screen.entries.map{it.title},Screen.entries.indexOf(Screen.valueOf(tab))){i->detailId=null;tab=Screen.entries[i].name;refresh++}
     }) { padding ->
-        val listScroll = remember(tab,settings,settingsTab,accountView,if(tab==Screen.TRADING.name)tradingPage else "") { ScrollState(0) }
+        val listScroll = remember(tab,settings,settingsTab,accountView,if(tab==Screen.TRADING.name)tradingPage else "",if(tab==Screen.OVERVIEW.name)overviewPage else "") { ScrollState(0) }
         val detailScroll=remember(detailId){ScrollState(0)}
         val scroll=if(detailId==null)listScroll else detailScroll
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(scroll).padding(horizontal=10.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            CoreHeader(if(detailId!=null)"Карточка прогноза" else if(settings)"Настройки" else Screen.valueOf(tab).title,settings||detailId!=null){
+            CoreHeader(if(detailId!=null)"Карточка прогноза" else if(settings)"Настройки" else Screen.valueOf(tab).title,settings||detailId!=null,onRefresh=if(!settings&&detailId==null&&tab==Screen.OVERVIEW.name){{refresh++}} else null){
                 if(detailId!=null){detailId=null;return@CoreHeader}
                 if(!settings){settingsTab=4;settings=true}else if(settingsTab!=4)settingsTab=4 else settings=false
             }
@@ -185,25 +187,22 @@ private enum class Screen(val title: String) {
                 }
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
-                    CoreSegments(listOf("LIVE","DEMO"),marketSource){marketSource=it}
-                    MonitorPanel(runtime)
-                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){ Text("Избранное · ${overviewFavorites.size}/3",style=MaterialTheme.typography.titleMedium); TextButton(onClick={selectAssets=true}){Text("Выбрать активы")} }
-                    overviewFavorites.forEach { asset -> AssetTile(asset,overviewMarkets[asset],market.symbol==asset){ selected=asset } }
-                    if(selectAssets) key(marketSource){AssetPicker(overviewFeed,onClose={selectAssets=false})}
-                    MarketDashboard(market,runtime,quoteClock)
-                    if(marketSource=="LIVE")AccountDashboard(account?.first,account?.third)
-                    val sourceSummary=if(marketSource=="DEMO")demoSummary else summary
-                    SectionHeading("Прогнозы · "+marketSource,"Независимый журнал")
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        MetricTile("Рабочие",sourceSummary?.working?.toString() ?: "—",Modifier.weight(1f))
-                        MetricTile("Контроль",sourceSummary?.shadow?.toString() ?: "—",Modifier.weight(1f))
-                        MetricTile("Результаты",sourceSummary?.completed?.toString() ?: "—",Modifier.weight(1f))
+                    val monitor by runtime.status.collectAsState()
+                    CoreSegments(listOf("LIVE","DEMO"),marketSource){marketSource=it;selectAssets=false}
+                    OverviewMonitorCard(monitor,marketSource,overviewFavorites,overviewMarkets,quoteClock){overviewPage="system"}
+                    CoreSegments(listOf("market","system"),overviewPage,listOf("Рынок","Система")){overviewPage=it;selectAssets=false}
+                    if(overviewPage=="market"){
+                        val sourceSummary=if(marketSource=="DEMO")demoSummary else summary
+                        OverviewForecasts(marketSource,sourceSummary){forecastSource=marketSource;tab=Screen.FORECASTS.name}
+                        if(marketSource=="LIVE")OverviewWallet(account?.first,account?.third){accountView="VIRTUAL";tradingPage="control";tab=Screen.TRADING.name}
+                        key(marketSource){OverviewFavorites(overviewFavorites,overviewMarkets,overviewAsset,monitor.running,quoteClock,{selected=it},{selectAssets=true})}
+                        if(selectAssets)key(marketSource){AssetPicker(overviewFeed,onClose={selectAssets=false})}
+                        key(marketSource,overviewAsset){OverviewMarketCards(market,monitor.running,quoteClock){overviewPage="system"}}
+                    }else{
+                        OverviewSystem(monitor,marketSource,overviewFavorites,overviewMarkets,quoteClock,runtime.lastStopReason(),runtime.lastStopTime(),
+                            onToggle={if(monitor.running)runtime.stop() else shellContext.monitorActivity()?.let{runtime.startIfIdle(it)}},
+                            onReturn={overviewPage="market"})
                     }
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        Button(onClick={tab=Screen.FORECASTS.name},modifier=Modifier.weight(1f)){Text("Прогнозы")}
-                        OutlinedButton(onClick={tab=Screen.TRADING.name},modifier=Modifier.weight(1f)){Text("Торговля")}
-                    }
-                    OutlinedButton(onClick = { refresh++ }) { Text("Обновить данные") }
                 }
                 Screen.FORECASTS -> {
                     CoreSegments(listOf("LIVE","DEMO"),forecastSource){forecastSource=it}
