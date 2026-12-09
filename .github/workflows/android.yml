@@ -118,6 +118,10 @@ jobs:
           grep -Eq 'OK \([0-9]+ tests?\)' instrumentation.log
           # Capture real debug app screens on the same isolated emulator, without exchange credentials.
           mkdir -p visual-check
+          adb pull /sdcard/Android/data/mobile.trading.core/files/overview-visual visual-check/overview-fixtures || echo "Overview fixture screenshots unavailable" >> visual-check/status.txt
+          adb pull /sdcard/Android/data/mobile.trading.core/files/trading-visual visual-check/trading-fixtures || echo "Trading fixture screenshots unavailable" >> visual-check/status.txt
+          # Screens rendered by real Compose components with deterministic test fixtures.
+          adb pull /sdcard/Android/data/mobile.trading.core/files/history-visual visual-check/history-fixtures || echo "History fixture screenshots unavailable" >> visual-check/status.txt
           adb shell am force-stop mobile.trading.core
           adb shell pm grant mobile.trading.core android.permission.POST_NOTIFICATIONS || true
           adb shell am start -W -n mobile.trading.core/mobile.trading.MainActivity
@@ -133,16 +137,29 @@ jobs:
           root=E.parse("visual-check/layout.xml").getroot()
           candidates=[n for n in root.iter("node") if n.get("text")==sys.argv[1] or n.get("content-desc")==sys.argv[1]]
           if not candidates: sys.exit(1)
-          node=candidates[-1]
+          node=candidates[0] if len(sys.argv)>2 and sys.argv[2]=="first" else candidates[-1]
           a,b,c,d=map(int,re.findall(r"\d+",node.get("bounds","")))
-          print((a+c)//2,(b+d)//2)' "$1") || return 1
+          print((a+c)//2,(b+d)//2)' "$1" "${2:-last}") || return 1
             adb shell input tap $xy
             sleep 2
           }
           capture 01-overview
+          if tap_label "Система" first; then capture 01-overview-system; fi
+          if tap_label "Рынок" first; then :; fi
+          if tap_label "DEMO" first; then capture 01-overview-demo; fi
+          if tap_label "LIVE" first; then :; fi
           if tap_label 'Прогнозы'; then capture 02-forecasts; else echo 'Could not open forecasts' >> visual-check/status.txt; fi
           if tap_label 'Торговля'; then
             capture 03-trading
+            for mode in VIRTUAL DEMO LIVE; do
+              if tap_label "$mode" first; then
+                capture "03-$mode-control"
+                if tap_label "Позиции" first; then capture "03-$mode-positions"; fi
+                if tap_label "Параметры" first; then capture "03-$mode-parameters"; fi
+                if tap_label "Система" first; then capture "03-$mode-system"; fi
+                if tap_label "Управление" first; then :; fi
+              fi
+            done
             if tap_label 'LIVE'; then
               capture 04-live-top
               adb shell input swipe 250 700 250 300 400
@@ -150,7 +167,13 @@ jobs:
               capture 05-live-lower
             else echo 'Could not open LIVE' >> visual-check/status.txt; fi
           else echo 'Could not open trading' >> visual-check/status.txt; fi
-          if tap_label 'История'; then capture 06-history; else echo 'Could not open history' >> visual-check/status.txt; fi
+          if tap_label 'История'; then
+            capture 06-history
+            if tap_label 'Качество стратегий'; then capture 06-history-quality; fi
+            if tap_label 'DEMO'; then capture 06-history-demo; fi
+            if tap_label 'LIVE'; then capture 06-history-live; fi
+            if tap_label 'Прогнозы' first; then capture 06-history-forecasts; fi
+          else echo 'Could not open history' >> visual-check/status.txt; fi
           if tap_label 'Настройки'; then capture 07-settings; else echo 'Could not open settings' >> visual-check/status.txt; fi
           rm -f visual-check/layout.xml
       - uses: actions/upload-artifact@v4

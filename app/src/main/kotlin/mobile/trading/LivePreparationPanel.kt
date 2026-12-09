@@ -10,33 +10,35 @@ import core.*
 import kotlinx.coroutines.*
 import java.math.BigDecimal
 
-@Composable internal fun LivePreparationPanel(snapshot:DemoSnapshot?=null,stale:Boolean=false,account:String=""){
+@Composable internal fun LivePreparationPanel(snapshot:DemoSnapshot?=null,stale:Boolean=false,account:String="",page:String="control",onSettings:()->Unit={}){
     val context=LocalContext.current.applicationContext
     val store=remember{LivePreparationStore(context)}
     var mode by remember{mutableStateOf(store.mode())}
     var error by remember{mutableStateOf<String?>(null)}
-    var technical by remember{mutableStateOf(false)}
     val (visual,visualError)=rememberLiveVisualCycle(context,account)
-    DemoRiskPanel(store.risk,"LIVE",snapshot,stale,visual){count->
-        LiveVisualCyclePanel(visual,visualError,count)
-    }
-    QualityEntryPanel(TradingRuntime.get(context).ledger,"LIVE")
-    LiveEntryControlPanel(context)
-    TradeVisualCard("Режим входа LIVE"){
-        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-            listOf("MANUAL" to "Ручной","AUTO" to "Авто").forEach{(v,label)->
-                FilterChip(selected=mode==v,onClick={try{store.saveMode(v);mode=v;error=null}catch(e:Exception){error=e.message}},label={Text(label)})
+    when(page){
+        "control"->{
+            TradingCard("Управление торговлей","target"){
+                Text("Режим новых входов",style=MaterialTheme.typography.labelMedium)
+                CoreSegments(listOf("MANUAL","AUTO"),mode,listOf("Ручной","Автоматический")){v->try{store.saveMode(v);mode=v;error=null}catch(e:Exception){error=e.message}}
+                key(mode){LiveEntryControlPanel(context)}
+                Text("Сопровождение автоматически. Остановка новых входов не прекращает сопровождение.",style=MaterialTheme.typography.labelSmall)
+                if(mode=="MANUAL")Text("Ручной вход — из карточки рабочего прогноза.",style=MaterialTheme.typography.labelSmall)
+                error?.let{Text(it,color=Amber)}
             }
         }
-        Text("Сопровождение автоматически. Реальные входы требуют разрешения.",style=MaterialTheme.typography.labelSmall,color=Amber)
-        error?.let{Text(it,color=Amber)}
-    }
-    OutlinedButton(onClick={technical=!technical},modifier=Modifier.fillMaxWidth()){Text(if(technical)"Скрыть диагностику LIVE" else "Диагностика и журналы LIVE")}
-    if(technical){
-        Text("Тест API не создаёт ордер и не меняет плечо.",style=MaterialTheme.typography.labelSmall)
-        if(DemoVault(context,AccountEnvironment.LIVE).exists())LiveApiDiagnostic("BTCUSDT","BUY")
-        LiveCycleStatusPanel(context)
-        LiveValidationJournalPanel(context)
+        "settings"->{DemoRiskPanel(store.risk,"LIVE",snapshot,stale);QualityEntryPanel(TradingRuntime.get(context).ledger,"LIVE")}
+        "positions"->{val count=rememberTradingProfile("LIVE",TradingRuntime.get(context).ledger){store.risk.read()}.first?.targetCount
+            if(count!=null)LiveVisualCyclePanel(visual,visualError,count)
+        }
+        else->{
+            TradingCard("Диагностика LIVE","timeline"){
+                Text("Тест API не создаёт ордер и не меняет плечо.",style=MaterialTheme.typography.labelSmall)
+                if(DemoVault(context,AccountEnvironment.LIVE).exists())LiveApiDiagnostic("BTCUSDT","BUY")
+            }
+            LiveCycleStatusPanel(context)
+            LiveValidationJournalPanel(context)
+        }
     }
 }
 @Composable internal fun LiveForecastCheck(f:TrackedForecast){

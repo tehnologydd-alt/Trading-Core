@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import core.AccountEnvironment
 import core.DemoProtocol
@@ -34,11 +36,11 @@ private suspend fun closedDemo(context:Context)=withContext(Dispatchers.IO){
         }
     }finally{secret.fill(0)}
 }
-@Composable internal fun DemoClosedHistory(context:Context){
+@Composable internal fun DemoClosedHistory(context:Context,historyRefresh:Int=0){
     var rows by remember{mutableStateOf<List<DemoClosed>?>(null)}
     var error by remember{mutableStateOf<String?>(null)}
     var count by remember{mutableIntStateOf(30)}
-    LaunchedEffect(context){
+    LaunchedEffect(context,historyRefresh){
         while(true){
             try{rows=closedDemo(context);error=null}
             catch(e:CancellationException){throw e}
@@ -56,28 +58,44 @@ private suspend fun closedDemo(context:Context)=withContext(Dispatchers.IO){
         val gain=nets.filter{it.signum()>0}.sumOf{it};val loss=nets.filter{it.signum()<0}.sumOf{it}.abs()
         CoreFrame(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text(if(verified.isEmpty())"—" else money(net)+" USDT",style=MaterialTheme.typography.headlineMedium,color=if(net.signum()<0)Negative else Positive)
-            Text("Сверено "+verified.size+" · ожидают "+(all.size-verified.size))
+            Text("Сверенные торговые циклы · DEMO",style=MaterialTheme.typography.labelMedium)
+            Text("Ожидают сверки "+(all.size-verified.size),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                StatValue("Сверено",verified.size.toString(),Modifier.weight(1f))
                 MetricTile("Win rate",if(nets.isEmpty())"—" else money(BigDecimal(wins*100).divide(BigDecimal(nets.size),2,RoundingMode.HALF_UP))+"%",Modifier.weight(1f))
                 MetricTile("Profit factor",if(loss.signum()==0)"—" else money(gain.divide(loss,4,RoundingMode.HALF_UP)),Modifier.weight(1f))
             }
             ResultDistribution(wins,losses,nets.size-wins-losses)
-            if(verified.isNotEmpty())CumulativeNetChart(verified.sortedBy{it.optLong("closed")}.map{amount(it,"net").toDouble()},"Сверенный накопленный P&L · DEMO")
+            if(verified.isNotEmpty())ReportCurve(verified.map{it.optLong("closed") to amount(it,"net").toDouble()},"Сверенный накопленный P&L · DEMO",statTint(net.toDouble()))
             if(verified.isNotEmpty()){
-                Text("Реализованный P&L "+money(verified.sumOf{amount(it,"pnl")})+" USDT")
-                Text("Комиссии "+money(verified.sumOf{amount(it,"fees")})+" USDT")
-                Text("Funding "+money(verified.sumOf{amount(it,"funding")})+" USDT")
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                    listOf("P&L" to "pnl","Комиссии" to "fees","Funding" to "funding").forEach{(label,k)->
+                        val v=verified.sumOf{amount(it,k)}
+                        StatValue(label,money(v),Modifier.weight(1f),statTint(v.toDouble()))
+                    }
+                }
             }
         }}
         all.take(count).forEach{row->
             val s=row.cycle;val result=row.result
             CoreFrame(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
-                Text(s.optString("symbol")+" · "+(if(s.optString("side")=="BUY")"LONG" else "SHORT")+" · DEMO",style=MaterialTheme.typography.titleMedium)
-                Text("Вход "+s.optString("avgPrice","—")+" · объём "+s.optString("filled","—")+" · "+s.optString("actualLeverage","—")+"×")
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                    Text(s.optString("symbol"),Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
+                    val long=s.optString("side")=="BUY"
+                    StatusPill(if(long)"LONG" else "SHORT",if(long)Positive else Negative)
+                    if(result?.optString("status")=="VERIFIED")Text(money(amount(result,"net"))+" $",style=MaterialTheme.typography.titleMedium,color=statTint(amount(result,"net").toDouble()))
+                }
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                    StatValue("Вход",s.optString("avgPrice","—"),Modifier.weight(1f))
+                    StatValue("Объём",s.optString("filled","—"),Modifier.weight(1f))
+                    StatValue("Плечо",s.optString("actualLeverage","—")+"×",Modifier.weight(.7f))
+                }
                 if(result?.optString("status")=="VERIFIED"){
                     val n=amount(result,"net")
-                    Text("Чистый результат "+money(n)+" USDT",color=if(n.signum()<0)Negative else Positive,style=MaterialTheme.typography.titleMedium)
-                    Text("Комиссии "+money(amount(result,"fees"))+" · funding "+money(amount(result,"funding"))+" USDT")
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                        StatValue("Комиссии",money(amount(result,"fees")),Modifier.weight(1f))
+                        StatValue("Funding",money(amount(result,"funding")),Modifier.weight(1f))
+                    }
                     Text("Закрытие "+Date(result.getLong("closed")),style=MaterialTheme.typography.labelSmall)
                 }else Text("Ожидается сверка: "+(result?.optString("reason")?.ifBlank{"ожидание"}?:"ожидание"),color=Amber)
                 DemoGoalEvidence(s,System.currentTimeMillis())
@@ -119,13 +137,13 @@ private suspend fun liveIncome(context:Context)=withContext(Dispatchers.IO){
         LiveIncomeSnapshot(unique.sortedByDescending{it.time},raw.length()<1000,start,end)
     }finally{key.fill(0)}
 }
-@Composable internal fun LiveIncomeHistory(context:Context){
+@Composable internal fun LiveIncomeHistory(context:Context,historyRefresh:Int=0){
     var snapshot by remember{mutableStateOf<LiveIncomeSnapshot?>(null)}
     var error by remember{mutableStateOf<String?>(null)}
     var refresh by remember{mutableIntStateOf(0)}
     var busy by remember{mutableStateOf(false)}
     var count by remember{mutableIntStateOf(30)}
-    LaunchedEffect(context,refresh){
+    LaunchedEffect(context,refresh,historyRefresh){
         busy=true
         try{snapshot=liveIncome(context);error=null}
         catch(e:CancellationException){throw e}
@@ -145,9 +163,14 @@ private suspend fun liveIncome(context:Context)=withContext(Dispatchers.IO){
         if(s.complete){
             s.rows.groupBy{it.asset}.forEach{(asset,rows)->
                 CoreFrame(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-                    Text("Итог торговых операций "+money(rows.sumOf{it.income})+" "+asset,style=MaterialTheme.typography.titleLarge)
+                    val total=rows.sumOf{it.income}
+                    Text("Итог торговых операций · "+asset,style=MaterialTheme.typography.labelMedium)
+                    Text(money(total)+" "+asset,style=MaterialTheme.typography.headlineMedium,color=statTint(total.toDouble()))
+                    ReportCurve(rows.map{it.time to it.income.toDouble()},"Накопленные операции · "+asset,statTint(total.toDouble()))
+                    val scale=rows.groupBy{it.type}.values.maxOfOrNull{g->g.sumOf{it.income}.abs().toDouble()}?:0.0
                     listOf("REALIZED_PNL" to "Реализованный P&L","COMMISSION" to "Комиссии (со знаком)","FUNDING_FEE" to "Funding","INSURANCE_CLEAR" to "Страховое списание").forEach{(type,label)->
-                        Text(label+": "+money(rows.filter{it.type==type}.sumOf{it.income})+" "+asset)
+                        val v=rows.filter{it.type==type}.sumOf{it.income}.toDouble()
+                        ReportBar(label,v,scale,statTint(v)," "+asset)
                     }
                 }}
             }

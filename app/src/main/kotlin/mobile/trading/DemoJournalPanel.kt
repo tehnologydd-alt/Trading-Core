@@ -47,9 +47,9 @@ import core.AccountEnvironment
                 fun sum(values:List<String>)=values.fold(BigDecimal.ZERO){a,b->a+b.toBigDecimal()}.stripTrailingZeros().toPlainString()
                 val fees=s.fills.groupBy{it.commissionAsset}
                 val funding=s.funding.groupBy{it.asset}
-                Text("Реализованный P&L: "+sum(s.fills.map{it.pnl})+" USDT")
-                fees.forEach{(asset,fs)->Text("Комиссии: "+sum(fs.map{it.commission})+" "+asset)}
-                funding.forEach{(asset,fs)->Text("Funding: "+sum(fs.map{it.amount})+" "+asset)}
+                StatValue("Реализованный P&L",sum(s.fills.map{it.pnl})+" USDT",Modifier.fillMaxWidth(),statTint(sum(s.fills.map{it.pnl}).toDouble()))
+                fees.forEach{(asset,fs)->StatValue("Комиссии",sum(fs.map{it.commission})+" "+asset,Modifier.fillMaxWidth())}
+                funding.forEach{(asset,fs)->StatValue("Funding",sum(fs.map{it.amount})+" "+asset,Modifier.fillMaxWidth())}
                 if((environment==AccountEnvironment.DEMO||!s.truncated)&&fees.keys.all{it=="USDT"}&&funding.keys.all{it=="USDT"}){
                     val net=s.fills.sumOf{it.pnl.toBigDecimal()}-s.fills.sumOf{it.commission.toBigDecimal()}+s.funding.sumOf{it.amount.toBigDecimal()}
                     Text("Итог по полученным записям: "+net.stripTrailingZeros().toPlainString()+" USDT",color=if(net.signum()>=0)Positive else Negative,style=MaterialTheme.typography.titleMedium)
@@ -58,8 +58,14 @@ import core.AccountEnvironment
                 s.fills.take(show).forEach{f->
                     HorizontalDivider()
                     Text(f.symbol+" · "+f.side+" · "+if(f.maker)"Maker" else "Taker",style=MaterialTheme.typography.titleSmall)
-                    Text("Цена "+f.price+" · объём "+f.qty+" "+f.symbol.removeSuffix("USDT"))
-                    Text("P&L "+f.pnl+" USDT · комиссия "+f.commission+" "+f.commissionAsset)
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                        StatValue("Цена",f.price,Modifier.weight(1f))
+                        StatValue("Объём",f.qty,Modifier.weight(1f))
+                    }
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                        StatValue("P&L",f.pnl+" USDT",Modifier.weight(1f),statTint(f.pnl.toDouble()))
+                        StatValue("Комиссия",f.commission+" "+f.commissionAsset,Modifier.weight(1f))
+                    }
                     Text("Trade "+f.id+" · Order "+f.orderId+" · "+java.util.Date(f.time),style=MaterialTheme.typography.labelSmall)
                 }
                 if(show<s.fills.size)TextButton(onClick={show+=20}){Text("Ещё исполнения")}

@@ -23,7 +23,7 @@ import kotlinx.coroutines.*
         error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
         val p=draft?:return@Column
         SimpleTradeSettings(mode,p,amount,loss,snapshot?.wallet?.toBigDecimalOrNull(),snapshot?.available?.toBigDecimalOrNull(),stale,busy,{amount=it},{loss=it},{draft=it})
-        TradeProtectionDetails(p,busy,{draft=it},true)
+
         val m=tradeInput(amount,1.0);val l=tradeInput(loss,0.01)
         val next=if(m!=null&&l!=null)p.copy(maxNotional=m,maxTradeLoss=l)else null
         if(saved?.maxTradeLoss==0.0)Text("Укажите лимит убытка и сохраните новые настройки. До сохранения действует прежний профиль.",color=Amber,style=MaterialTheme.typography.bodySmall)

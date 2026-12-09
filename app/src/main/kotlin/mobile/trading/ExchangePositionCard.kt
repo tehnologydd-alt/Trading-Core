@@ -24,6 +24,7 @@ private fun decimal(v:String?)=v?.toBigDecimalOrNull()
     }
 }
 @Composable internal fun ExchangePositionCard(p:DemoPosition,s:DemoSnapshot,mode:String,owner:JSONObject?,stale:Boolean,streamQuote:core.TimedTopQuote?=null,liveCycle:core.LiveCycleState?=null){
+    var expanded by remember(p.symbol,p.positionSide){mutableStateOf(false)}
     val qty=decimal(p.amount)?.abs()?:BigDecimal.ZERO
     val asset=p.symbol.removeSuffix("USDT")
     val entry=decimal(p.entry)
@@ -75,6 +76,8 @@ private fun decimal(v:String?)=v?.toBigDecimalOrNull()
             Text(displayDecimal(decimal(o.price),5)+" USDT",style=MaterialTheme.typography.titleSmall)
         }
         Text(allocation(o),style=MaterialTheme.typography.bodySmall)
+        val fraction=remainder(o)?.let{if(qty.signum()>0)it.divide(qty,8,RoundingMode.HALF_UP).toDouble() else null}
+        fraction?.let{TradingBar(it,if(isStop)Negative else Positive)}
         val q=remainder(o);val px=decimal(o.price)
         val gross=if(q!=null&&px!=null&&entry!=null&&q<=qty)ExchangePositionMath.grossAtExit(p.side=="LONG",entry,px,q)else null
         if(gross!=null){
@@ -97,17 +100,12 @@ private fun decimal(v:String?)=v?.toBigDecimalOrNull()
             Text(if(stale)"Снимок устарел · требуется обновление" else "Снимок счёта получен",color=if(stale)Amber else MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall,maxLines=1,overflow=TextOverflow.Ellipsis)
             if(mode=="LIVE"&&liveCycle!=null)Text("Связанный цикл LIVE · "+liveCycle.phase.name+" · плечо плана "+liveCycle.plan.leverage+"×",style=MaterialTheme.typography.labelSmall)
             if(mode=="DEMO")Text(if(owner!=null)"Связанный цикл · "+owner.optString("phase") else "Связь с прогнозом не подтверждена",color=if(owner!=null&&!stale)Positive else Amber,style=MaterialTheme.typography.labelSmall)
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                MetricTile("Маржа позиции, USDT",displayDecimal(decimal(p.initialMargin)),Modifier.weight(1f))
-                MetricTile("P&L, USDT",displayDecimal(decimal(p.pnl)),Modifier.weight(1f))
+            Text("Плавающий результат",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(tradeSigned(p.pnl.toDoubleOrNull()),style=MaterialTheme.typography.headlineMedium,color=if(stale)Amber else p.pnl.toDoubleOrNull()?.let{statTint(it)}?:MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                TradingValue("Цена входа",displayDecimal(entry,8),Modifier.weight(1f))
+                TradingValue("Mark price",displayDecimal(decimal(p.mark),8),Modifier.weight(1f))
             }
-            PositionLine("Номинал остатка по входу",displayDecimal(ExchangePositionMath.entryNotional(p.amount,p.entry))+" USDT")
-            PositionLine("Номинал по mark",displayDecimal(decimal(p.notional)?.abs())+" USDT")
-            PositionLine("Исходный объём",displayDecimal(actualInitial,12)+" "+asset)
-            PositionLine("Исходный номинал",displayDecimal(initialNotional)+" USDT")
-            PositionLine("Открытый остаток",displayDecimal(qty,12)+" "+asset)
-            PositionLine("Цена входа",displayDecimal(entry,5))
-            PositionLine("Mark price",displayDecimal(decimal(p.mark),5))
             var clock by remember{mutableLongStateOf(android.os.SystemClock.elapsedRealtime())}
             LaunchedEffect(Unit){while(true){kotlinx.coroutines.delay(500);clock=android.os.SystemClock.elapsedRealtime()}}
             val now=maxOf(clock,android.os.SystemClock.elapsedRealtime())
@@ -121,9 +119,26 @@ private fun decimal(v:String?)=v?.toBigDecimalOrNull()
             HorizontalDivider()
             Text("Стакан "+mode+" · BID / ASK · "+source,style=MaterialTheme.typography.titleSmall)
             Text(if(quoteFresh)"Котировка актуальна" else if(quote!=null)"Последний стакан · устарел" else "Ожидаем стакан",color=if(quoteFresh)Positive else Amber,style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
-            PositionLine("BID · продажа",quote?.let{displayDecimal(it.bid,8)+" USDT"}?:"—")
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                TradingValue("BID",quote?.let{displayDecimal(it.bid,8)}?:"—",Modifier.weight(1f))
+                TradingValue("ASK",quote?.let{displayDecimal(it.ask,8)}?:"—",Modifier.weight(1f))
+            }
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                TradingValue("Маржа",displayDecimal(decimal(p.initialMargin))+" $",Modifier.weight(1f))
+                TradingValue("Защитный SL",if(stops.size==1)displayDecimal(decimal(stops.single().price),8) else if(stops.isEmpty())"Не подтверждён" else "Несколько",Modifier.weight(1f),if(stale||stops.isEmpty())Amber else Negative)
+            }
+            Text("Открытых целей: "+goals.size+" · защитных ордеров: "+stops.size,style=MaterialTheme.typography.labelMedium)
+            Text("Движение по торговому плану",style=MaterialTheme.typography.titleSmall)
+            if(stale)Text("Состояние защиты требует обновления",color=Amber,style=MaterialTheme.typography.labelSmall)
+            else Text(if(liveCycle!=null||owner!=null)"Связанный цикл подтверждён; исполнение целей — по сверке ордеров" else "Связь с планом не подтверждена",color=if(liveCycle!=null||owner!=null)Positive else Amber,style=MaterialTheme.typography.labelSmall)
+            OutlinedButton(onClick={expanded=!expanded},modifier=Modifier.fillMaxWidth()){Text(if(expanded)"Скрыть подробности" else "Распределение TP и исполнение  ›")}
+            if(expanded){
+            PositionLine("Номинал остатка по входу",displayDecimal(ExchangePositionMath.entryNotional(p.amount,p.entry))+" USDT")
+            PositionLine("Номинал по mark",displayDecimal(decimal(p.notional)?.abs())+" USDT")
+            PositionLine("Исходный объём",displayDecimal(actualInitial,12)+" "+asset)
+            PositionLine("Исходный номинал",displayDecimal(initialNotional)+" USDT")
+            PositionLine("Открытый остаток",displayDecimal(qty,12)+" "+asset)
             PositionLine("Объём BID",quote?.let{displayDecimal(it.bidQty,12)+" "+asset}?:"—")
-            PositionLine("ASK · покупка",quote?.let{displayDecimal(it.ask,8)+" USDT"}?:"—")
             PositionLine("Объём ASK",quote?.let{displayDecimal(it.askQty,12)+" "+asset}?:"—")
             PositionLine("Спред",quote?.let{displayDecimal(it.spread,8)+" USDT"}?:"—")
             val long=p.side=="LONG"
@@ -151,6 +166,7 @@ private fun decimal(v:String?)=v?.toBigDecimalOrNull()
             if(stops.isEmpty())Text("SL не подтверждён в снимке",color=Amber,style=MaterialTheme.typography.bodySmall)
             stops.forEach{o->ExitRow(if(o.type=="TRAILING_STOP_MARKET")"Trailing SL" else "SL",o,true)}
             Text("Доля от текущего остатка. Стоп и цели — альтернативные выходы; их проценты не складываются. P&L по уровням — оценка на текущий остаток, не фактический итог всей сделки.",style=MaterialTheme.typography.labelSmall)
+            }
             if(mode=="DEMO"&&owner==null)Text("Непривязанная позиция только наблюдается. Новые автоматические входы блокируются до сверки.",color=Amber,style=MaterialTheme.typography.bodySmall)
         }
     }

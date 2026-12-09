@@ -191,7 +191,10 @@ internal class LiveOrderObserver(private val runtime:TradingRuntime){
                 val v=r.value
                 HorizontalDivider()
                 Text(v.symbol+" · "+v.type+" · "+v.status,style=MaterialTheme.typography.titleSmall)
-                Text("Триггер "+v.triggerPrice.toPlainString()+" · "+if(v.closePosition)"Вся позиция" else if(v.reduceOnly)"Reduce-only" else "Обычный")
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    StatValue("Триггер",v.triggerPrice.toPlainString(),Modifier.weight(1f))
+                    StatValue("Режим",if(v.closePosition)"Вся позиция" else if(v.reduceOnly)"Reduce-only" else "Обычный",Modifier.weight(1f))
+                }
                 Text("Algo "+v.algoId+" · "+java.util.Date(r.checked),style=MaterialTheme.typography.labelSmall)
                 val child=r.child
                 if(child!=null)Text("Исполнение: "+child.status+" · "+child.executed.toPlainString()+" / "+child.quantity.toPlainString())
@@ -203,7 +206,11 @@ internal class LiveOrderObserver(private val runtime:TradingRuntime){
                 val v=r.value
                 HorizontalDivider()
                 Text(v.symbol+" · "+v.side+" · "+v.status,style=MaterialTheme.typography.titleSmall)
-                Text("Исполнено "+v.executed.toPlainString()+" / "+v.quantity.toPlainString())
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    StatValue("Исполнено",v.executed.toPlainString(),Modifier.weight(1f))
+                    StatValue("Объём",v.quantity.toPlainString(),Modifier.weight(1f))
+                }
+                if(v.quantity.signum()>0)LinearProgressIndicator(progress={ (v.executed.toDouble()/v.quantity.toDouble()).toFloat().coerceIn(0f,1f) },modifier=Modifier.fillMaxWidth().height(5.dp),color=CoreLightBlue,trackColor=CoreBorder)
                 Text("Order "+v.orderId+" · "+java.util.Date(r.checked),style=MaterialTheme.typography.labelSmall)
                 if(!v.terminal)Text("Состояние требует актуальной сверки.",color=Amber,style=MaterialTheme.typography.labelSmall)
             }

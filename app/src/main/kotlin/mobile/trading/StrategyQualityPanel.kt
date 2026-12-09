@@ -281,7 +281,7 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
         }
     }
 }
-@Composable internal fun StrategyQualityPanel(ledger:SqlLedger){
+@Composable internal fun StrategyQualityPanel(ledger:SqlLedger,historyRefresh:Int=0){
     var period by rememberSaveable{mutableStateOf("7д")}
     var modelLabel by rememberSaveable{mutableStateOf("Все")}
     val model=when(modelLabel){"v1"->1;"v2"->2;else->null}
@@ -299,7 +299,7 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
     var executionRows by remember{mutableStateOf<Map<String,List<ExecutionPairStats>>>(emptyMap())}
     var error by remember{mutableStateOf<String?>(null)}
     var loading by remember{mutableStateOf(true)}
-    LaunchedEffect(ledger,period,selected,model){
+    LaunchedEffect(ledger,period,selected,model,historyRefresh){
         loading=true;preEntry=emptyMap();progress=emptyMap();pairReviews=emptyMap();rows=emptyList();details=emptyMap();trials=emptyList();stopRows=emptyList();expectancy=emptyMap();adaptiveRows=emptyMap();forwardRows=emptyMap();executionRows=emptyMap()
         while(isActive){
             try{
@@ -327,7 +327,14 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
         val preliminary=if(p==0)null else rows.sumOf{(it.partialScore?:0.0)*it.partial}/p
         QualityGauge(total?:preliminary,if(total!=null)"Средний полный балл" else if(preliminary!=null)"Средний предварительный балл" else "Нет сохранённых баллов", "VIRTUAL · полных: "+n+" · предварительных: "+p+" / "+rows.sumOf{it.forecasts},total==null&&preliminary!=null)
         if(total!=null&&preliminary!=null)Text("Предварительный балл отдельно: "+fmtScore(preliminary)+"/100",style=MaterialTheme.typography.labelSmall,color=Amber)
-        Text("Рабочих: "+rows.sumOf{it.working}+" · измерено: "+rows.sumOf{it.measured},style=MaterialTheme.typography.bodySmall)
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            StatValue("Рабочие",rows.sumOf{it.working}.toString(),Modifier.weight(1f))
+            StatValue("Измерено",rows.sumOf{it.measured}.toString(),Modifier.weight(1f))
+        }
+        QualityBars((0..5).map{i->
+            val count=rows.sumOf{it.coverage[i]}
+            if(count==0)null else rows.sumOf{(it.parts[i]?:0.0)*it.coverage[i]}/count
+        },(0..5).map{i->rows.sumOf{it.coverage[i]}})
         Text("Измерения v1: "+rows.sumOf{it.v1}+" · v2: "+rows.sumOf{it.v2}+" · обновлено до входа: "+rows.sumOf{it.refreshed},style=MaterialTheme.typography.labelSmall)
         if(model==null)Text("Без сохранённого измерения: "+(rows.sumOf{it.forecasts}-rows.sumOf{it.measured}),style=MaterialTheme.typography.labelSmall)
         Text("Период по дате публикации. Результаты только рабочих виртуальных исполнений из журнала фильтра; не касания TP.",style=MaterialTheme.typography.labelSmall)
@@ -340,7 +347,17 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
         TradeVisualCard(setupLabel(setup)){
             val full=row?.score
             val preliminary=row?.partialScore
-            QualityGauge(full?:preliminary,if(full!=null)"Среднее полное качество" else if(preliminary!=null)"Предварительная оценка" else "Нет сохранённых баллов","Прогнозов: "+(row?.forecasts?:0)+" · полных: "+(row?.complete?:0)+" · предварительных: "+(row?.partial?:0),full==null&&preliminary!=null)
+            val score=full?:preliminary
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                Text(if(full!=null)"Среднее полное качество" else if(preliminary!=null)"Предварительная оценка" else "Нет сохранённых баллов",Modifier.weight(1f),style=MaterialTheme.typography.labelMedium)
+                Text(fmtScore(score)+"/100",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold,color=if(full==null)Amber else CoreLightBlue)
+            }
+            if(score!=null)LinearProgressIndicator(progress={(score/100.0).toFloat().coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth().height(6.dp),color=if(full==null)Amber else CoreLightBlue,trackColor=CoreBorder)
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                StatValue("Прогнозы",(row?.forecasts?:0).toString(),Modifier.weight(1f))
+                StatValue("Полные",(row?.complete?:0).toString(),Modifier.weight(1f))
+                StatValue("Предварит.",(row?.partial?:0).toString(),Modifier.weight(1f))
+            }
             if(full!=null&&preliminary!=null)Text("Предварительный балл отдельно: "+fmtScore(preliminary)+"/100",style=MaterialTheme.typography.labelSmall,color=Amber)
             Text("Измерено: "+(row?.measured?:0)+" · v1: "+(row?.v1?:0)+" · v2: "+(row?.v2?:0),style=MaterialTheme.typography.labelSmall)
             Text("Среднее покрытие: "+(row?.weightCoverage?.let{fmtScore(it)+"%"}?:"—")+" · обновлено до входа: "+(row?.refreshed?:0),style=MaterialTheme.typography.labelSmall)
@@ -364,18 +381,12 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
             PreEntryReadiness(preEntry[setup.name].orEmpty())
             val t=trials.firstOrNull{it.key==setup.name}
             Text("Сравнение целей · по тикам",style=MaterialTheme.typography.titleSmall)
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                MetricTile("Старые TP, R",t?.baseline?.let{price(it)}?:"—",Modifier.weight(1f))
-                MetricTile("Структурные, R",t?.alternative?.let{price(it)}?:"—",Modifier.weight(1f))
-            }
+            ReportComparison("Исходные TP",t?.baseline,"Структурные TP",t?.alternative)
             Text("Парных завершений: "+(t?.paired?:0)+" / "+(t?.proposed?:0)+" · лучше: "+(t?.better?:0)+" · прерываний: "+(t?.unverified?:0),style=MaterialTheme.typography.labelSmall)
             Text("Одинаковые входы · 3 равные части · модельное R с комиссиями; не результат VIRTUAL-сделок.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             val st=stopRows.firstOrNull{it.key==setup.name}
             Text("Сравнение SL · одинаковые TP",style=MaterialTheme.typography.titleSmall)
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                MetricTile("Исходный SL, R",st?.baseline?.let{price(it)}?:"—",Modifier.weight(1f))
-                MetricTile("Структурный SL, R",st?.alternative?.let{price(it)}?:"—",Modifier.weight(1f))
-            }
+            ReportComparison("Исходный SL",st?.baseline,"Структурный SL",st?.alternative)
             Text("Парных завершений: "+(st?.paired?:0)+" / "+(st?.proposed?:0)+" · лучше: "+(st?.better?:0)+" · прерываний: "+(st?.unverified?:0),style=MaterialTheme.typography.labelSmall)
             Text("Общий знаменатель — исходный риск цены. Модель по тикам, не исполнение.",style=MaterialTheme.typography.labelSmall)
             HorizontalDivider()
@@ -384,10 +395,7 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
             if(comparisons.isEmpty())Text("Ожидание двух допустимых входов по одному стакану",style=MaterialTheme.typography.labelSmall,color=Amber)
             comparisons.forEach{p->
                 Text(p.variant+" · "+p.verified+" / "+p.total+" подтверждено",style=MaterialTheme.typography.bodyMedium)
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                    MetricTile("Исходный R",p.baseR?.let{price(it)}?:"—",Modifier.weight(1f))
-                    MetricTile("Новый R",p.altR?.let{price(it)}?:"—",Modifier.weight(1f))
-                }
+                ReportComparison("Исходный",p.baseR,"Контроль",p.altR)
                 Text("Лучше: "+p.better+" · funding ожидается: "+p.pending+" · неполных: "+p.unverified,style=MaterialTheme.typography.labelSmall)
             }
             Text("Один снимок, одинаковый бюджет риска; R относительно этого бюджета. Комиссии и funding. Не баланс счёта.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -420,5 +428,5 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
             }
         }
     }
-    CoreDetails("Методика оценки","Веса: структура 20%, старшие ТФ 15%, ликвидность 20%, импульс 15%, вход 15%, опыт 15%. Компоненты — эвристические измерения; полный балл только при всех шести. Средние компонентов могут иметь разные выборки. Архив v1 и v2 доступен в режиме «Все»; смешанные средние только описательные. Предварительные баллы рассчитываются по сохранённым компонентам каждого прогноза (3 и более, покрытие от 50%) и усредняются отдельно от полных. Шкалы отражают снимки при публикации, обновления до входа считаются отдельно. Старые прогнозы без измерений не оцениваются задним числом. Контрольные адаптивные веса рассчитываются только из ранее завершённых VIRTUAL-сделок, после временного разделения обучения и проверки. Качество пока не влияет на допуск и порядок входов. DEMO и LIVE не смешиваются с VIRTUAL.")
+    CoreDetails("Методика оценки","Веса: структура 20%, старшие ТФ 15%, ликвидность 20%, импульс 15%, вход 15%, опыт 15%. Компоненты — эвристические измерения; полный балл только при всех шести. Средние компонентов могут иметь разные выборки. Архив v1 и v2 доступен в режиме «Все»; смешанные средние только описательные. Предварительные баллы рассчитываются по сохранённым компонентам каждого прогноза (3 и более, покрытие от 50%) и усредняются отдельно от полных. Шкалы отражают снимки при публикации, обновления до входа считаются отдельно. Старые прогнозы без измерений не оцениваются задним числом. Контрольные адаптивные веса рассчитываются только из ранее завершённых VIRTUAL-сделок, после временного разделения обучения и проверки. Фильтр автовходов использует зафиксированную полную оценку при включённом пороге; статистика не меняет настройки допуска. DEMO и LIVE не смешиваются с VIRTUAL.")
 }

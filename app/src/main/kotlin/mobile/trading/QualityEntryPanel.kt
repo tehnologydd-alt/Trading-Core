@@ -83,9 +83,9 @@ private fun signedQuality(n:Double)=(if(n>0)"+" else "")+qualityNumber(n)
                     Text("VIRTUAL · "+(current?.let{if(it==0)"фильтр выключен" else "действует от "+it+"/100"}?:"порог неизвестен"),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if(minimum!=null)Box{
-                    OutlinedButton(onClick={menu=true},modifier=Modifier.testTag("quality-threshold-selector"),contentPadding=PaddingValues(horizontal=10.dp,vertical=4.dp),enabled=thresholds.size>1){
+                    OutlinedButton(onClick={menu=true},modifier=Modifier.testTag("quality-threshold-selector"),contentPadding=PaddingValues(horizontal=10.dp,vertical=4.dp),enabled=true,colors=ButtonDefaults.outlinedButtonColors(contentColor=CoreLightBlue)){
                         Text(if(minimum==0)"Без порога" else "$minimum/100")
-                        if(thresholds.size>1)Text(" ▾")
+                        Text(" ▾")
                     }
                     DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
                         thresholds.forEach{value->DropdownMenuItem(text={Text((if(value==0)"Без порога" else "От $value/100")+(if(value==current)" · текущий" else ""))},onClick={selected=value;menu=false})}
@@ -110,7 +110,20 @@ private fun signedQuality(n:Double)=(if(n>0)"+" else "")+qualityNumber(n)
                         if(n>0)Box(Modifier.weight(n.toFloat()).fillMaxHeight().background(tint,RoundedCornerShape(4.dp)))
                     }
                 }
-                groups.forEach{FilterCohortCard(it)}
+                val scale=groups.maxOfOrNull{kotlin.math.abs(if(it.cohort=="PASS"||it.cohort=="OFF")it.walletNet else it.controlNet)}?:0.0
+                groups.forEach{r->
+                    val wallet=r.cohort=="PASS"||r.cohort=="OFF"
+                    val amount=if(wallet)r.walletNet else r.controlNet
+                    val label=when(r.cohort){"PASS"->"Прошли порог";"CONTROL"->"Ниже порога";"UNKNOWN"->"Нет полной оценки";else->"Фильтр выключен"}
+                    ReportBar(label,amount.takeIf{r.verified>0},scale,if(wallet)statTint(amount) else CoreLightBlue," USDT")
+                }
+                HorizontalDivider(color=CoreBorder)
+                FilterComparisonTable(groups)
+                Text("Синий P&L — контрольные сделки вне капитала.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                groups.forEach{r->
+                    val label=when(r.cohort){"PASS"->"Капитал";"CONTROL"->"Контроль";"UNKNOWN"->"Без оценки";else->"Без порога"}
+                    Text(label+" · "+r.signals+" сигналов · "+(r.wallet+r.control)+" открыто · "+r.verified+" сверено · "+r.wins+" в плюс · "+signedQuality(r.netR)+" R",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             CoreDetails("Как читать результаты","Группы фиксируются на момент наблюдаемого входа. Капитал — сделки виртуального счёта; контроль — изолированная симуляция, не баланс. P&L и R в этих группах относятся к сверенным результатам. TP — количество подтверждённых достижений, а не доля от всех сигналов. Контроль использует тот же профиль сделки и отдельный расчётный бюджет. Без допустимой цены или ликвидности остаётся наблюдение прогноза.")
         }
@@ -122,38 +135,19 @@ private fun signedQuality(n:Double)=(if(n>0)"+" else "")+qualityNumber(n)
         Text(value,style=MaterialTheme.typography.titleMedium,color=tint,fontWeight=FontWeight.SemiBold)
     }
 }
-@Composable private fun FilterCohortCard(r:QualityCohort){
-    val wallet=r.cohort=="PASS"||r.cohort=="OFF"
-    val label=when(r.cohort){"PASS"->"Прошли порог";"CONTROL"->"Ниже порога";"UNKNOWN"->"Нет полной оценки";else->"Фильтр выключен"}
-    val accent=if(wallet)Positive else if(r.cohort=="UNKNOWN")Amber else CoreLightBlue
+@Composable private fun FilterComparisonTable(groups:List<QualityCohort>){
     val muted=MaterialTheme.colorScheme.onSurfaceVariant
-    val amount=if(wallet)r.walletNet else r.controlNet
-    val amountLabel=if(wallet)"P&L счёта" else "Контрольный P&L"
-    val winRate=if(r.verified>0)r.wins.toDouble()/r.verified else null
-    Surface(shape=RoundedCornerShape(10.dp),color=CoreBackground.copy(alpha=.5f),border=BorderStroke(1.dp,CoreBorder)){
-        Column(Modifier.fillMaxWidth().padding(10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                Box(Modifier.size(8.dp).background(accent,RoundedCornerShape(4.dp)))
-                Text(label,Modifier.weight(1f),style=MaterialTheme.typography.titleSmall,fontWeight=FontWeight.SemiBold)
-                StatusPill(if(wallet)"Капитал" else "Контроль",if(wallet)Positive else CoreLightBlue)
-            }
-            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                Column(Modifier.weight(1f)){
-                    Text(amountLabel,style=MaterialTheme.typography.labelSmall,color=muted)
-                    Text(if(r.verified>0)signedQuality(amount)+" USDT" else "—",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold,color=if(!wallet)CoreLightBlue else if(r.verified==0)muted else if(amount<0)Negative else Positive)
-                    if(!wallet)Text("Не влияет на баланс",style=MaterialTheme.typography.labelSmall,color=muted)
-                }
-                Column(horizontalAlignment=Alignment.End){
-                    Text("Win rate",style=MaterialTheme.typography.labelSmall,color=muted)
-                    Text(winRate?.let{qualityNumber(it*100)+"%"}?:"—",style=MaterialTheme.typography.titleMedium)
-                    Text("Итог "+signedQuality(r.netR)+" R",style=MaterialTheme.typography.labelSmall,color=if(r.netR<0)Negative else if(r.netR>0)Positive else muted)
-                }
-            }
-            if(winRate!=null)LinearProgressIndicator(progress={winRate.toFloat().coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth().height(4.dp),color=Positive,trackColor=CoreBorder)
-            Text("Сигналов "+r.signals+" · открыто "+(r.wallet+r.control)+" · сверено "+r.verified+" · в плюс "+r.wins,style=MaterialTheme.typography.labelSmall,color=muted)
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)){
-                r.hits.forEachIndexed{i,n->FilterMetric("TP"+(i+1),n.toString(),Modifier.weight(1f),if(n>0)Positive else muted)}
-            }
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+        Text("Группа",Modifier.weight(1.7f),style=MaterialTheme.typography.labelSmall,color=muted)
+        listOf("Win rate","TP1","TP2","TP3").forEach{label->Text(label,Modifier.weight(if(label=="Win rate")1.35f else .72f),style=MaterialTheme.typography.labelSmall,color=muted)}
+    }
+    groups.forEach{r->
+        HorizontalDivider(color=CoreBorder.copy(alpha=.65f))
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
+            val label=when(r.cohort){"PASS"->"Капитал";"CONTROL"->"Контроль";"UNKNOWN"->"Без оценки";else->"Без порога"}
+            Text(label,Modifier.weight(1.7f),style=MaterialTheme.typography.labelSmall)
+            Text(if(r.verified>0)String.format(Locale.US,"%.1f%%",100.0*r.wins/r.verified) else "—",Modifier.weight(1.35f),style=MaterialTheme.typography.labelSmall)
+            r.hits.forEach{n->Text(n.toString(),Modifier.weight(.72f),style=MaterialTheme.typography.labelMedium,color=if(n>0)Positive else muted)}
         }
     }
 }

@@ -175,16 +175,32 @@ private fun moneyText(value:Double):String=String.format(java.util.Locale.US,"%.
     val valuation=retainedDisplay(p.valuation(quote),p.id,p.remaining,p.realized,p.feeRate,p.entry,p.side,p.status)
     val v=valuation.value
     val activeStop=f?.candidate?.let{virtualProtectiveStop(p,it)}
+    var expanded by remember(p.id){mutableStateOf(false)}
     CoreFrame(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
                 Column(Modifier.weight(1f)){Text(p.asset,style=MaterialTheme.typography.titleLarge);Text(if(p.status==PaperStatus.UNVERIFIED)"Остаток требует исполнения / сверки" else "Открыта · Virtual",style=MaterialTheme.typography.labelMedium,color=if(p.status==PaperStatus.UNVERIFIED)Amber else Positive)}
                 StatusPill(p.side.name,if(p.side==Side.LONG)Positive else Negative)
             }
+            Text("Плавающий результат",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(tradeSigned(v?.floatingGross),style=MaterialTheme.typography.headlineMedium,color=if(!valuation.fresh||v==null)Amber else statTint(v.floatingGross))
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 MetricTile("Вход · USDT",price(p.entry),Modifier.weight(1f))
                 MetricTile("Текущая · USDT",shownQuote.value?.let(::price)?:"—",Modifier.weight(1f))
             }
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                TradingValue("Плечо",p.leverage.toString()+"×",Modifier.weight(1f))
+                TradingValue("Маржа",tradeMoney(p.margin)+" $",Modifier.weight(1f))
+            }
+            Text("Движение по торговому плану",style=MaterialTheme.typography.labelMedium)
+            PositionPlanTrack(p.hits,p.targetCount,p.stopStage)
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                TradingValue("Защитный SL",activeStop?.let(::price)?:"—",Modifier.weight(1f),Negative)
+                TradingValue("Стадия защиты",when{p.stopStage>=2->"SL на TP1";p.stopStage>=1->"Безубыток";else->"Исходный SL"},Modifier.weight(1f))
+            }
+            Text(when{p.status!=PaperStatus.OPEN->"Позиция требует сверки";valuation.fresh->"Котировка актуальна";v!=null->"Последняя оценка · устарела";else->"Ожидаем котировку"},color=if(valuation.fresh)Positive else Amber,style=MaterialTheme.typography.labelSmall)
+            OutlinedButton(onClick={expanded=!expanded},modifier=Modifier.fillMaxWidth()){Text(if(expanded)"Скрыть подробности" else "Распределение TP и исполнение  ›")}
+            if(expanded){
             Text("Объём при открытии: ${quantityText(p.quantity)} $asset",style=MaterialTheme.typography.bodyMedium)
             Text("Открытый объём: ${quantityText(p.remaining)} $asset",style=MaterialTheme.typography.titleMedium)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
@@ -223,6 +239,7 @@ private fun moneyText(value:Double):String=String.format(java.util.Locale.US,"%.
             Text("Исполнено целей: "+p.hits+" / "+p.targetCount,style=MaterialTheme.typography.labelMedium)
             Text(when{p.stopStage>=2->"Ступенчатый SL · уровень TP1";p.stopStage>=1->"Ступенчатый SL · безубыток";else->"Исходный SL · после TP1 безубыток"},style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
             if(p.leverage>1) Text("Модельная ликвидация: ${price(modelLiquidationPrice(p.entry,p.leverage,p.side,p.feeRate))} USDT",style=MaterialTheme.typography.bodySmall,color=Amber)
+            }
         }
     }
 }

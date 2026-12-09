@@ -54,7 +54,7 @@ import java.util.Locale
     },confirmButton={TextButton(enabled=draft.isNotEmpty()&&!saving&&draft!=favorites,onClick={saving=true;scope.launch{try{portfolio.save(draft);onClose()}catch(e:CancellationException){throw e}catch(e:Exception){error=e.message?:"Ошибка сохранения"}finally{saving=false}}}){Text("Сохранить")}},dismissButton={TextButton(enabled=!saving,onClick=onClose){Text("Отмена")}})
 }
 
-@Composable internal fun WalletPanel(manager:PaperManager,account:PaperAccount?,onChanged:()->Unit){
+@Composable internal fun WalletPanel(manager:PaperManager,account:PaperAccount?,onChanged:()->Unit,section:String="all"){
     var action by remember { mutableIntStateOf(0) }
     var amount by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -74,14 +74,15 @@ import java.util.Locale
             if(policy!=result.second){policy=result.second;enabled=result.second.enabled;threshold=result.second.threshold.toString();autoAmount=result.second.amount.toString()}
         }catch(e:CancellationException){throw e}catch(e:Exception){error=e.message?:"Ошибка кошелька"}
     }
-    CoreFrame(Modifier.fillMaxWidth()){
-        Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            Text("Управление счётом",style=MaterialTheme.typography.titleMedium)
+    val body:@Composable ()->Unit={
+        Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+            if(section!="auto"){
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 Button(onClick={amount="";error=null;action=1},modifier=Modifier.weight(1f),enabled=account!=null&&!busy){Text("Пополнить")}
                 OutlinedButton(onClick={amount="";error=null;action=2},modifier=Modifier.weight(1f),enabled=account!=null&&!busy){Text("Снять")}
             }
-            cycle?.let{c->
+            }
+            if(section=="all")cycle?.let{c->
                 Text("Цикл №"+c.number+" · старт "+price(c.startBalance)+" USDT")
                 Text("P&L закрытых сделок цикла: "+price(c.net)+" USDT")
                 Text("Снято всего: "+price(c.withdrawn)+" USDT")
@@ -89,7 +90,8 @@ import java.util.Locale
                 c.returnPercent?.let{Text("Доходность цикла: "+price(it)+"%")}
                 if(!c.settled)Text("Снятие после закрытия позиций и сверки funding.",style=MaterialTheme.typography.bodySmall)
             }
-            Text("Снятие начинает новый финансовый цикл. Опыт и история сохраняются.",style=MaterialTheme.typography.bodySmall)
+            if(section=="all")Text("Снятие начинает новый финансовый цикл. Опыт и история сохраняются.",style=MaterialTheme.typography.bodySmall)
+            if(section!="actions"){
             Row(verticalAlignment=Alignment.CenterVertically){
                 Text("Автоснятие прибыли",Modifier.weight(1f));Switch(checked=enabled,onCheckedChange={enabled=it},enabled=!busy&&policy!=null)
             }
@@ -106,9 +108,11 @@ import java.util.Locale
                 }
             }){Text("Сохранить автоснятие")}
             Text("Автоснятие проверяется при работающем наблюдении. Сумма не превышает прибыль цикла; денежные операции не являются P&L.",style=MaterialTheme.typography.bodySmall)
+            }
             if(action==0)error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
         }
     }
+    if(section=="actions")body() else TradingCard(if(section=="auto")"Автоснятие прибыли" else "Управление счётом","wallet"){body()}
     if(action!=0){
         val value=number(amount)
         AlertDialog(onDismissRequest={if(!busy)action=0},title={Text(if(action==1)"Пополнить виртуальный счёт" else "Снять виртуальные средства")},text={

@@ -16,6 +16,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import core.*
 import kotlinx.coroutines.Dispatchers
@@ -61,6 +63,8 @@ private enum class Screen(val title: String) {
     val demoMarkets by runtime.demoPortfolio.status.collectAsState()
     val demoFavorites by runtime.demoPortfolio.favorites.collectAsState()
     var marketSource by rememberSaveable{mutableStateOf("LIVE")}
+    var overviewPage by rememberSaveable{mutableStateOf("market")}
+    val shellContext=androidx.compose.ui.platform.LocalContext.current
     var forecastSource by rememberSaveable{mutableStateOf("LIVE")}
     val demoStats=remember(runtime){StatisticsManager(runtime.demoLedger)}
     val overviewFeed=if(marketSource=="DEMO")runtime.demoPortfolio else feed
@@ -73,7 +77,11 @@ private enum class Screen(val title: String) {
     var tab by rememberSaveable { mutableStateOf(Screen.OVERVIEW.name) }
     var settings by rememberSaveable { mutableStateOf(false) }
     var historyMode by rememberSaveable { mutableStateOf("VIRTUAL") }
+    var historyRefresh by remember{mutableIntStateOf(0)}
     var accountView by rememberSaveable { mutableStateOf("VIRTUAL") }
+    var tradingPage by rememberSaveable{mutableStateOf("control")}
+    var tradeSelected by rememberSaveable{mutableStateOf<String?>(null)}
+    var tradeRefresh by remember{mutableIntStateOf(0)}
     var settingsTab by rememberSaveable { mutableIntStateOf(0) }
     var forecastTab by rememberSaveable { mutableIntStateOf(0) }
     var detailId by rememberSaveable{mutableStateOf<String?>(null)}
@@ -139,15 +147,15 @@ private enum class Screen(val title: String) {
             }
         },confirmButton={TextButton(onClick={target.value=null}){Text("Закрыть")}})
     }
-    BackHandler(detailId!=null || settings || tab != Screen.OVERVIEW.name) { if(detailId!=null)detailId=null else if (settings&&settingsTab!=4) settingsTab=4 else if(settings) settings=false else tab=Screen.OVERVIEW.name }
+    BackHandler(detailId!=null || settings || tab != Screen.OVERVIEW.name || overviewPage!="market") { if(detailId!=null)detailId=null else if (settings&&settingsTab!=4) settingsTab=4 else if(settings) settings=false else if(tab==Screen.TRADING.name&&tradingPage!="control"){tradingPage="control";tradeSelected=null}else if(tab==Screen.OVERVIEW.name)overviewPage="market" else tab=Screen.OVERVIEW.name }
     Scaffold(containerColor = MaterialTheme.colorScheme.background, bottomBar = {
         if(!settings) CoreNavigation(Screen.entries.map{it.title},Screen.entries.indexOf(Screen.valueOf(tab))){i->detailId=null;tab=Screen.entries[i].name;refresh++}
     }) { padding ->
-        val listScroll = remember(tab,settings,settingsTab,accountView) { ScrollState(0) }
+        val listScroll = remember(tab,settings,settingsTab,accountView,if(tab==Screen.TRADING.name)tradingPage else "",if(tab==Screen.OVERVIEW.name)overviewPage else "") { ScrollState(0) }
         val detailScroll=remember(detailId){ScrollState(0)}
         val scroll=if(detailId==null)listScroll else detailScroll
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(scroll).padding(horizontal=10.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            CoreHeader(if(detailId!=null)"Карточка прогноза" else if(settings)"Настройки" else Screen.valueOf(tab).title,settings||detailId!=null){
+            CoreHeader(if(detailId!=null)"Карточка прогноза" else if(settings)"Настройки" else Screen.valueOf(tab).title,settings||detailId!=null,onRefresh=if(!settings&&detailId==null&&tab==Screen.OVERVIEW.name){{refresh++}} else null){
                 if(detailId!=null){detailId=null;return@CoreHeader}
                 if(!settings){settingsTab=4;settings=true}else if(settingsTab!=4)settingsTab=4 else settings=false
             }
@@ -179,25 +187,22 @@ private enum class Screen(val title: String) {
                 }
             } else when (Screen.valueOf(tab)) {
                 Screen.OVERVIEW -> {
-                    CoreSegments(listOf("LIVE","DEMO"),marketSource){marketSource=it}
-                    MonitorPanel(runtime)
-                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){ Text("Избранное · ${overviewFavorites.size}/3",style=MaterialTheme.typography.titleMedium); TextButton(onClick={selectAssets=true}){Text("Выбрать активы")} }
-                    overviewFavorites.forEach { asset -> AssetTile(asset,overviewMarkets[asset],market.symbol==asset){ selected=asset } }
-                    if(selectAssets) key(marketSource){AssetPicker(overviewFeed,onClose={selectAssets=false})}
-                    MarketDashboard(market,runtime,quoteClock)
-                    if(marketSource=="LIVE")AccountDashboard(account?.first,account?.third)
-                    val sourceSummary=if(marketSource=="DEMO")demoSummary else summary
-                    SectionHeading("Прогнозы · "+marketSource,"Независимый журнал")
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        MetricTile("Рабочие",sourceSummary?.working?.toString() ?: "—",Modifier.weight(1f))
-                        MetricTile("Контроль",sourceSummary?.shadow?.toString() ?: "—",Modifier.weight(1f))
-                        MetricTile("Результаты",sourceSummary?.completed?.toString() ?: "—",Modifier.weight(1f))
+                    val monitor by runtime.status.collectAsState()
+                    CoreSegments(listOf("LIVE","DEMO"),marketSource){marketSource=it;selectAssets=false}
+                    OverviewMonitorCard(monitor,marketSource,overviewFavorites,overviewMarkets,quoteClock){overviewPage="system"}
+                    CoreSegments(listOf("market","system"),overviewPage,listOf("Рынок","Система")){overviewPage=it;selectAssets=false}
+                    if(overviewPage=="market"){
+                        val sourceSummary=if(marketSource=="DEMO")demoSummary else summary
+                        OverviewForecasts(marketSource,sourceSummary){forecastSource=marketSource;tab=Screen.FORECASTS.name}
+                        if(marketSource=="LIVE")OverviewWallet(account?.first,account?.third){accountView="VIRTUAL";tradingPage="control";tab=Screen.TRADING.name}
+                        key(marketSource){OverviewFavorites(overviewFavorites,overviewMarkets,overviewAsset,monitor.running,quoteClock,{selected=it},{selectAssets=true})}
+                        if(selectAssets)key(marketSource){AssetPicker(overviewFeed,onClose={selectAssets=false})}
+                        key(marketSource,overviewAsset){OverviewMarketCards(market,monitor.running,quoteClock){overviewPage="system"}}
+                    }else{
+                        OverviewSystem(monitor,marketSource,overviewFavorites,overviewMarkets,quoteClock,runtime.lastStopReason(),runtime.lastStopTime(),
+                            onToggle={if(monitor.running)runtime.stop() else shellContext.monitorActivity()?.let{runtime.startIfIdle(it)}},
+                            onReturn={overviewPage="market"})
                     }
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        Button(onClick={tab=Screen.FORECASTS.name},modifier=Modifier.weight(1f)){Text("Прогнозы")}
-                        OutlinedButton(onClick={tab=Screen.TRADING.name},modifier=Modifier.weight(1f)){Text("Торговля")}
-                    }
-                    OutlinedButton(onClick = { refresh++ }) { Text("Обновить данные") }
                 }
                 Screen.FORECASTS -> {
                     CoreSegments(listOf("LIVE","DEMO"),forecastSource){forecastSource=it}
@@ -211,47 +216,82 @@ private enum class Screen(val title: String) {
                     CoreDetails("Правила публикации","Заблокированные сигналы не публикуются.")
                 }
                 Screen.TRADING -> {
-                    CoreSegments(listOf("VIRTUAL","DEMO","LIVE"),accountView){accountView=it}
-                    if(accountView!="VIRTUAL") {
-                        androidx.compose.runtime.key(accountView){ DemoPanel(core.AccountEnvironment.valueOf(accountView),if(accountView=="DEMO")demoFavorites else favorites) }
-                    } else {
-                    SectionHeading("Виртуальная торговля","Без отправки ордеров на биржу")
-                    AccountDashboard(account?.first,account?.third)
-                    var virtualRisk by rememberSaveable{mutableStateOf(true)}
-                    OutlinedButton(onClick={virtualRisk=!virtualRisk},modifier=Modifier.fillMaxWidth()){Text(if(virtualRisk)"Скрыть настройки VIRTUAL" else "Настройки сделки VIRTUAL")}
-                    if(virtualRisk){RiskPanel(paper,account?.first,onChanged={refresh++});QualityEntryPanel(runtime.ledger,"VIRTUAL")}
-                    account?.let { (a,positions,enabled) ->
-                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
-                            Text("Автоматическое открытие",Modifier.weight(1f))
-                            Switch(checked=enabled,onCheckedChange={ value -> scope.launch { try { withContext(Dispatchers.IO) { paper.setEnabled(value) }; refresh++ } catch(e:kotlinx.coroutines.CancellationException) { throw e } catch(e:Exception) { error=e.message ?: "Ошибка сохранения" } } })
-                        }
-                        CoreListSection("Позиции","Закрыто ${a.closed} · непроверено ${a.uncertain}",a.open,"wallet",if(positions.none{it.status!=PaperStatus.CLOSED})"Нет открытых позиций" else null,a.uncertain>0)
-                        if(a.uncertain>0) InfoCard("Разрыв данных", "Новые виртуальные входы заблокированы. Остаток зарезервирован до восстановления синхронного потока; затем закрывается по наблюдаемой цене.")
-                        val live=positions.filter { it.status!=PaperStatus.CLOSED }
- 
-                        live.forEach { p -> key(a.sessionId,p.id){
+                    CoreSegments(listOf("VIRTUAL","DEMO","LIVE"),accountView){accountView=it;tradingPage="control";tradeSelected=null}
+                    TradingNavigation(tradingPage){tradingPage=it;tradeSelected=null}
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                        StatusPill(accountView,if(accountView=="LIVE")Amber else CoreLightBlue)
+                        Spacer(Modifier.width(6.dp))
+                        Text(when(accountView){"VIRTUAL"->"Локальная симуляция";"DEMO"->"Тестовый счёт Binance";else->"Реальный счёт Binance"},Modifier.weight(1f),style=MaterialTheme.typography.labelSmall)
+                        IconButton(onClick={refresh++;tradeRefresh++}){Text("↻",color=CoreLightBlue,style=MaterialTheme.typography.titleLarge)}
+                    }
+                    if(accountView!="VIRTUAL"){
+                        key(accountView){DemoPanel(AccountEnvironment.valueOf(accountView),if(accountView=="DEMO")demoFavorites else favorites,tradingPage,tradeRefresh,{tradingPage=it})}
+                    }else{
+                        val (profile,minimum)=rememberTradingProfile("VIRTUAL",runtime.ledger){paper.risk()}
+                        val a=account?.first
+                        val live=account?.second.orEmpty().filter{it.status!=PaperStatus.CLOSED}
+                        fun quote(p:PaperPosition):Double?{
                             val m=markets[p.asset]
-                            val q=if(BookExecution.usesBook(p.id))m?.executionBook?.takeIf{freshQuote(m.price,m.depthAge,m.sampledElapsedMs,quoteClock)!=null&&m.depthAge!=null&&m.sampledElapsedMs!=null&&m.depthAge+(quoteClock-m.sampledElapsedMs).coerceAtLeast(0) in 0..1000}?.let{BookExecution.exitQuote(p,it)} else freshQuote(m?.price,m?.tradeAge,m?.sampledElapsedMs,quoteClock)
-                            PositionTile(p,positionForecasts[p.id],q)
-                        }}
-                        TextButton(onClick={historyMode="VIRTUAL";tab=Screen.HISTORY.name}){Text("История закрытых сделок")}
+                            return if(BookExecution.usesBook(p.id))m?.executionBook?.takeIf{freshQuote(m.price,m.depthAge,m.sampledElapsedMs,quoteClock)!=null&&m.depthAge!=null&&m.sampledElapsedMs!=null&&m.depthAge+(quoteClock-m.sampledElapsedMs).coerceAtLeast(0) in 0..1000}?.let{BookExecution.exitQuote(p,it)} else freshQuote(m?.price,m?.tradeAge,m?.sampledElapsedMs,quoteClock)
+                        }
+                        val valuations=live.associate{it.id to it.valuation(quote(it))}
+                        val pnl=if(a!=null&&valuations.values.all{it!=null})valuations.values.filterNotNull().sumOf{it.floatingGross} else null
+                        when(tradingPage){
+                            "control"->{
+                                TradingCapital("VIRTUAL",a?.balance,a?.available,a?.reserved,pnl){WalletPanel(paper,a,{refresh++},section="actions")}
+                                TradingCard("Управление торговлей","target"){
+                                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                                        Column(Modifier.weight(1f)){Text("Автоматические входы",style=MaterialTheme.typography.titleSmall);Text(if(account?.third==true)"Включены" else if(account==null)"Загрузка" else "Остановлены",color=if(account?.third==true)Positive else MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.labelSmall)}
+                                        Switch(checked=account?.third==true,enabled=account!=null,onCheckedChange={value->scope.launch{try{withContext(Dispatchers.IO){paper.setEnabled(value)};refresh++}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){error=e.message?:"Ошибка сохранения"}}})
+                                    }
+                                    HorizontalDivider(color=CoreBorder)
+                                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Автоматическое сопровождение");Text("TP, SL и ступенчатая защита",style=MaterialTheme.typography.labelSmall)};StatusPill(if(a?.uncertain==0)"По плану" else "Сверка",if(a?.uncertain==0)Positive else Amber)}
+                                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Фильтр качества");Text(minimum?.let{if(it==0)"Порог выключен" else "Автовход от "+it+"/100"}?:"Загрузка",style=MaterialTheme.typography.labelSmall)};TextButton(onClick={tradingPage="settings"}){Text("›")}}
+                                    Text("Остановка новых входов не прекращает сопровождение открытых позиций.",style=MaterialTheme.typography.labelSmall)
+                                }
+                                TradingProfile("VIRTUAL",profile,a?.open,minimum){tradingPage="settings"}
+                                TradingCard("Открытые позиции","wallet"){
+                                    if(live.isEmpty())Text(if(a==null)"Загрузка" else "Нет открытых позиций",style=MaterialTheme.typography.bodySmall)
+                                    live.forEach{p->TradingPositionSummary(p.asset,p.side.name,p.leverage.toString(),p.margin,valuations[p.id]?.floatingGross,p.hits,p.targetCount){tradeSelected=p.id;tradingPage="positions"}}
+                                    OutlinedButton(onClick={tradingPage="positions"},modifier=Modifier.fillMaxWidth()){Text("Все позиции и ордера  ›")}
+                                }
+                            }
+                            "positions"->{
+                                TradingPositionTotals(a?.open,a?.reserved,pnl,if(pnl!=null)valuations.values.count{(it?.floatingGross?:0.0)>0} else null)
+                                if((a?.uncertain?:0)>0)InfoCard("Разрыв данных","Новые виртуальные входы заблокированы до восстановления синхронизации.")
+                                if(live.isEmpty())InfoCard("Позиции",if(a==null)"Загрузка" else "Нет открытых позиций")
+                                val ordered=live.sortedByDescending{it.id==tradeSelected}
+                                ordered.forEach{p->key(a?.sessionId,p.id){PositionTile(p,positionForecasts[p.id],quote(p))}}
+                                TextButton(onClick={historyMode="VIRTUAL";tab=Screen.HISTORY.name}){Text("История закрытых сделок")}
+                            }
+                            "settings"->{RiskPanel(paper,a,onChanged={refresh++},showWallet=false);QualityEntryPanel(runtime.ledger,"VIRTUAL");WalletPanel(paper,a,{refresh++},section="auto")}
+                            else->{
+                                val status by runtime.status.collectAsState()
+                                TradingReadiness(listOf("Фоновое наблюдение" to status.running,"Локальное хранилище" to (account!=null),"Рыночные цены" to markets.values.any{freshQuote(it.price,it.tradeAge,it.sampledElapsedMs,quoteClock)!=null},"Стакан" to markets.values.any{it.executionBook!=null},"Виртуальный счёт" to (a!=null),"Сверка позиций" to a?.let{it.uncertain==0}))
+                                MonitorPanel(runtime)
+                                SystemPanel(runtime)
+                            }
+                        }
                     }
-                    }
-                    if(accountView=="VIRTUAL")CoreDetails("Режимы торговли","VIRTUAL — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — реальные входы только по разрешению.")
                 }
                 Screen.HISTORY -> {
-                    SectionHeading("История","Независимые результаты каждого режима")
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                        Text("История",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+                        IconButton(onClick={historyRefresh++;refresh++}){
+                            Text("↻",style=MaterialTheme.typography.headlineSmall,color=CoreLightBlue,modifier=Modifier.semantics{contentDescription="Обновить историю"})
+                        }
+                    }
                     CoreSegments(listOf("VIRTUAL","DEMO","LIVE","FORECAST"),historyMode,labels=listOf("VIRTUAL","DEMO","LIVE","Прогнозы")){historyMode=it}
                     key(historyMode){when(historyMode){
                         "VIRTUAL"->{
                             var quality by rememberSaveable{mutableStateOf(false)}
                             CoreSegments(listOf("Статистика","Качество стратегий"),if(quality)"Качество стратегий" else "Статистика"){quality=it=="Качество стратегий"}
-                            if(quality)StrategyQualityPanel(runtime.ledger) else StatisticsPanel(stats){generation->VirtualQualityCohorts(runtime.ledger,generation)}
+                            if(quality)StrategyQualityPanel(runtime.ledger,historyRefresh) else StatisticsPanel(stats,historyRefresh){generation->VirtualQualityCohorts(runtime.ledger,generation)}
                         }
-                        "DEMO"->DemoClosedHistory(runtime.context)
+                        "DEMO"->DemoClosedHistory(runtime.context,historyRefresh)
                         "LIVE"->{
-                            LiveIncomeHistory(runtime.context)
-                            LiveVerifiedResults(runtime.context)
+                            LiveVerifiedResults(runtime.context,historyRefresh)
+                            LiveIncomeHistory(runtime.context,historyRefresh)
                             val observed=runtime.liveObserver.state.collectAsState().value
                             val symbols=(observed.snapshot?.positions.orEmpty().map{it.symbol}+favorites).filter{it.matches(Regex("[A-Z0-9]{1,20}USDT"))}.distinct().take(10)
                             key(observed.account){
@@ -261,7 +301,7 @@ private enum class Screen(val title: String) {
                         }
                         else->{
                         CoreSegments(listOf("LIVE","DEMO"),forecastSource){forecastSource=it}
-                        ForecastStatisticsPanel(if(forecastSource=="DEMO")demoStats else stats)
+                        ForecastStatisticsPanel(if(forecastSource=="DEMO")demoStats else stats,if(forecastSource=="DEMO")runtime.demoLedger else runtime.ledger,historyRefresh)
                         val closed=records.filter{AccountEnvironment.forForecast(it.candidate.id).name==forecastSource}.filterNot { it.open || execution[it.candidate.id]?.demo?.optString("phase")?.let{p->p!="DONE"}==true }
                         if(closed.isEmpty()) InfoCard("История", "Нет завершённых рабочих прогнозов.")
                         closed.forEach { f -> key(f.candidate.id){CompactForecastCard(f,execution[f.candidate.id],executionNow,marked=f.candidate.id in marked,onMark={toggleMark(f.candidate.id)}){detailId=f.candidate.id}} }

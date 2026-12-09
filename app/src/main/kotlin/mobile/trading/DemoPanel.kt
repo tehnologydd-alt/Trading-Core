@@ -12,7 +12,7 @@ import java.util.Date
 import core.AccountEnvironment
 import core.LiveCycleRecord
 
-@Composable internal fun DemoPanel(environment:AccountEnvironment=AccountEnvironment.DEMO,favorites:List<String> = listOf("BTCUSDT")){
+@Composable internal fun DemoPanel(environment:AccountEnvironment=AccountEnvironment.DEMO,favorites:List<String> = listOf("BTCUSDT"),page:String="control",externalRefresh:Int=0,onPage:(String)->Unit={}){
     val mode=environment.name
     val live=environment==AccountEnvironment.LIVE
     val context=LocalContext.current
@@ -34,6 +34,7 @@ import core.LiveCycleRecord
     val observer=if(live)runtime.liveObserver else runtime.demoObserver
     val observed by observer.state.collectAsState()
     val monitor by runtime.status.collectAsState()
+    val marketStatus by (if(live)runtime.portfolio else runtime.demoPortfolio).status.collectAsState()
     val privateStatus by observer.privateStatus.collectAsState()
     val demoBook by observer.book.state.collectAsState()
     val screenBook=remember(environment){ExchangeBookStream(environment)}
@@ -50,7 +51,7 @@ import core.LiveCycleRecord
     }
     LaunchedEffect(live,configured){if(!live&&configured){while(true){cycles=DemoAutoStore(context).states();delay(1000)}}}
     // One sequential refresh loop, cancelled when DEMO leaves composition.
-    LaunchedEffect(configured,autoRefresh,refreshRequest){
+    LaunchedEffect(configured,autoRefresh,refreshRequest,externalRefresh){
         if(!configured)return@LaunchedEffect
         var retry=5000L
         do{
@@ -70,13 +71,39 @@ import core.LiveCycleRecord
     }
     val displayed=if(configured&&accountFingerprint.isNotBlank()&&observed.account==accountFingerprint&&(observed.snapshot?.received?:0)>(snapshot?.received?:0))observed.snapshot else snapshot
     val visualStale=stale||(displayed?.let{System.currentTimeMillis()-it.received !in 0..30_000}?:true)
-    if(live)LivePreparationPanel(displayed,visualStale,if(configured)accountFingerprint else "")
-    var showConnection by remember(environment){mutableStateOf(false)}
-    if(live&&configured){
-        OutlinedButton(onClick={showConnection=!showConnection},modifier=Modifier.fillMaxWidth()){Text(if(showConnection)"Скрыть подключение Binance" else "Подключение Binance LIVE")}
-        Text(if(stale)error?:"Снимок счёта устарел" else "Счёт подключён",color=if(stale)Amber else MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+    val riskStore=remember(environment){if(live)LivePreparationStore(context).risk else DemoRiskStore(context.applicationContext,{core.PaperManager(runtime.ledger).risk()})}
+    val (profile,minimum)=rememberTradingProfile(mode,runtime.ledger){check(live||configured);riskStore.read()}
+    val useServiceBook=monitor.running&&observed.account==accountFingerprint&&accountFingerprint.isNotBlank()
+    val bookSymbols=if(configured&&autoRefresh&&!useServiceBook)displayed?.positions.orEmpty().map{it.symbol}.distinct().sorted().take(20).toSet()else emptySet()
+    LaunchedEffect(environment,bookSymbols){screenBook.run(bookSymbols)}
+    val bookState=if(useServiceBook)demoBook else screenQuotes
+    val unknown=snapshot?.positions.orEmpty().any{p->snapshot?.let{observedOwner(p,it,cycles,accountFingerprint)}==null}
+    val assets=(favorites+cycles.map{it.optString("symbol")}+snapshot?.positions.orEmpty().map{it.symbol}+snapshot?.orders.orEmpty().map{it.symbol}).filter{it.matches(Regex("[A-Z0-9]{1,20}USDT"))}.distinct().take(10)
+    val a=displayed
+    val margin=a?.positions?.map{it.initialMargin.toDoubleOrNull()}?.let{v->if(v.all{it!=null})v.filterNotNull().sum() else null}
+    val pnl=a?.pnl?.toDoubleOrNull()
+    var orderTab by remember(environment){mutableStateOf("positions")}
+    var selectedPosition by remember(environment){mutableStateOf<String?>(null)}
+    if(page=="control"){
+        TradingCapital(mode,a?.wallet?.toDoubleOrNull(),a?.available?.toDoubleOrNull(),margin,pnl,visualStale)
+        if(!configured)TradingCard("Подключение Binance","wallet"){Text("Счёт не подключён",color=Amber);Button(onClick={onPage("system")},modifier=Modifier.fillMaxWidth()){Text("Подключить счёт")}}
+        if(live)LivePreparationPanel(displayed,visualStale,if(configured)accountFingerprint else "",page){onPage("settings")}
+        else if(configured)DemoAutoPanel()
+        TradingProfile(mode,profile,a?.positions?.size,minimum){onPage("settings")}
+        TradingCard("Открытые позиции","wallet"){
+            if(a==null||a.positions.isEmpty())Text(if(a==null)"Нет снимка счёта" else "Нет открытых позиций",style=MaterialTheme.typography.bodySmall)
+            a?.positions.orEmpty().forEach{p->TradingPositionSummary(p.symbol,p.side,p.leverage.ifBlank{"—"},p.initialMargin.toDoubleOrNull(),p.pnl.toDoubleOrNull()?.takeUnless{visualStale},null,null){selectedPosition=p.symbol;orderTab="positions";onPage("positions")}}
+            OutlinedButton(onClick={orderTab="positions";onPage("positions")},modifier=Modifier.fillMaxWidth()){Text("Все позиции и ордера  ›")}
+        }
+        if(visualStale&&error!=null)Text(error.orEmpty(),color=Amber,style=MaterialTheme.typography.labelSmall)
     }
-    if(!live||!configured||showConnection){
+    if(page=="settings"){
+        if(live)LivePreparationPanel(displayed,visualStale,if(configured)accountFingerprint else "",page)
+        else if(configured)DemoRiskPanel(riskStore,"DEMO",displayed,visualStale)
+        else Text("Подключите DEMO для настройки сделок",color=Amber)
+    }
+    if(page=="system"){
+        TradingReadiness(listOf("Фоновое наблюдение" to monitor.running,"Локальное хранилище" to (profile!=null),"Рыночные цены" to marketStatus.values.any{it.price!=null},"Стакан" to bookState.quotes.isNotEmpty(),"Авторизация Binance" to (configured&&a!=null&&!visualStale),"Сверка позиций" to a?.let{!visualStale&&it.conditionalOrders!=null}))
     SectionHeading("Binance $mode",if(live)"USDⓈ-M Futures · реальный счёт" else "USDⓈ-M Futures · тестовое исполнение")
     CoreFrame(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -144,43 +171,28 @@ import core.LiveCycleRecord
         }
     }
 
-    }
-    if(!live && configured) {
-        val riskStore=remember{DemoRiskStore(context.applicationContext,{core.PaperManager(runtime.ledger).risk()})}
-        var showRisk by remember{mutableStateOf(true)}
-        OutlinedButton(onClick={showRisk=!showRisk},modifier=Modifier.fillMaxWidth()){Text(if(showRisk)"Скрыть настройки сделок DEMO" else "Настройки сделок DEMO")}
-        if(showRisk)DemoRiskPanel(riskStore,"DEMO",displayed,visualStale)
-        val automatic=DemoAutoPanel()
-        val unknown=snapshot?.positions.orEmpty().any{p->snapshot?.let{observedOwner(p,it,cycles,accountFingerprint)}==null}
-        if(!automatic&&!unknown)DemoExecutionPanel(favorites,onUpdated={refreshRequest++})
-        val assets=(favorites+DemoAutoStore(context).states().map{it.optString("symbol")}+snapshot?.positions.orEmpty().map{it.symbol}+snapshot?.orders.orEmpty().map{it.symbol}).filter{it.matches(Regex("[A-Z0-9]{1,20}USDT"))}.distinct().take(10)
-        DemoJournalPanel(assets)
-    }
-    val useServiceBook=monitor.running&&observed.account==accountFingerprint&&accountFingerprint.isNotBlank()
-    val bookSymbols=if(configured&&autoRefresh&&!useServiceBook)displayed?.positions.orEmpty().map{it.symbol}.distinct().sorted().take(20).toSet()else emptySet()
-    LaunchedEffect(environment,bookSymbols){screenBook.run(bookSymbols)}
-    val bookState=if(useServiceBook)demoBook else screenQuotes
-    if(configured){
-        TradeVisualCard("Связь с Binance"){
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                MetricTile("Стакан",bookState.detail,Modifier.weight(1f))
+        if(configured){
+            TradingCard("Связь с Binance","timeline"){
+                TradingValue("Стакан",bookState.detail,Modifier.fillMaxWidth())
+                Text(privateStatus,style=MaterialTheme.typography.labelSmall)
             }
-            Text(privateStatus,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            if(live)LivePreparationPanel(displayed,visualStale,accountFingerprint,page)
+            else{
+                val automatic=DemoAutoStore(context).let{it.enabled()||it.active()}
+                if(!automatic&&!unknown)DemoExecutionPanel(favorites,onUpdated={refreshRequest++})
+                else TradingCard("Ручной тест исполнения DEMO","target"){Text("Ручной тест недоступен при работающей автоматике или неподтверждённой позиции.",color=Amber,style=MaterialTheme.typography.bodySmall)}
+            }
+            DemoJournalPanel(assets,environment)
         }
     }
+    if(page=="positions"){
+        TradingPositionTotals(a?.positions?.size,margin,pnl,a?.positions?.map{it.pnl.toDoubleOrNull()}?.let{v->if(v.all{it!=null})v.count{(it?:0.0)>0} else null})
+        CoreSegments(listOf("positions","orders","conditional"),orderTab,listOf("Позиции","Ордера","TP / SL")){orderTab=it}
     displayed?.let{s->
-        CoreFrame(Modifier.fillMaxWidth()){
-            Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                Text("$mode · баланс USDT",style=MaterialTheme.typography.titleMedium)
-                fun amount(raw:String)=raw.toBigDecimalOrNull()?.stripTrailingZeros()?.toPlainString()?:raw
-                Text(amount(s.wallet),style=MaterialTheme.typography.headlineMedium)
-                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){MetricTile("Доступно",amount(s.available),Modifier.weight(1f));MetricTile("Плавающий P&L",amount(s.pnl),Modifier.weight(1f))}
-                Text((if(visualStale)"Последний сохранённый снимок: " else "Обновлено: ")+java.text.SimpleDateFormat("dd.MM.yyyy HH:mm:ss",java.util.Locale.getDefault()).format(Date(s.received)),style=MaterialTheme.typography.labelSmall,color=if(visualStale)Amber else MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
+        if(orderTab=="positions"){
         CoreListSection("Позиции",if(live)"Реальный счёт" else "Тестовый счёт",s.positions.size,"wallet",
             if(s.positions.isEmpty())if(visualStale)"Последний снимок без позиций · требуется обновление" else "Открытых позиций нет" else if(visualStale)"Данные устарели · требуется обновление" else null,visualStale)
-        s.positions.forEach{p->key(p.symbol,p.positionSide){
+        s.positions.sortedByDescending{it.symbol==selectedPosition}.forEach{p->key(p.symbol,p.positionSide){
             val linked=if(live)liveCycles.singleOrNull{r->
                 val c=r.state
                 c.plan.symbol==p.symbol&&c.plan.side==(if(p.side=="LONG")"BUY" else "SELL")&&c.average?.compareTo(p.entry.toBigDecimalOrNull()?:java.math.BigDecimal.ZERO)==0&&
@@ -192,21 +204,31 @@ import core.LiveCycleRecord
             }
             ExchangePositionCard(p,s,mode,if(live)null else observedOwner(p,s,cycles,accountFingerprint),stale||System.currentTimeMillis()-s.received>30_000,bookState.quotes[p.symbol],linked)
         }}
+        if(live)LivePreparationPanel(displayed,visualStale,accountFingerprint,page)
+        }
+        if(orderTab=="orders"){
         CoreListSection("Обычные ордера","Binance $mode",s.orders.size,"layers",
             if(s.orders.isEmpty())if(visualStale)"Последний снимок без ордеров · требуется обновление" else "Нет открытых ордеров" else if(visualStale)"Данные устарели" else null,visualStale)
         s.orders.forEach{key(mode,it.symbol,it.id){DemoOrderCard(it)}}
+        }
+        if(orderTab=="conditional"){
         val conditional=s.conditionalOrders
         CoreListSection("Условные ордера","TP/SL и другие algo-ордера",conditional?.size,"target",
             when{conditional==null->s.conditionalError?:"Не проверены";conditional.isEmpty()->if(visualStale)"Последний снимок без условных ордеров · требуется обновление" else "Нет открытых условных ордеров";visualStale->"Данные устарели";else->null},visualStale||conditional==null)
         conditional?.forEach{key(mode,"algo",it.symbol,it.id){DemoOrderCard(it)}}
+        }
     }
     if(displayed==null)CoreListSection("Позиции и ордера","Binance $mode",glyph="layers",empty=if(configured)"Ожидается снимок счёта" else "Подключите счёт для получения данных",warning=true)
-    CoreDetails("Обновление и режим исполнения","$mode обновляется последовательно каждые 5 секунд после успешного запроса, при ошибках — с паузой до 60 секунд. Автообновление работает на открытом экране $mode. Данные не смешиваются с виртуальной статистикой. ${if(live)"Реальные заявки отправляются только после включения входов LIVE." else "DEMO: автоматический тестовый контур или ручная проверка при выключенной автоматике."} Virtual продолжает работать независимо.")
+    }
+    if(page=="system")CoreDetails("Обновление и режим исполнения","$mode обновляется последовательно каждые 5 секунд после успешного запроса, при ошибках — с паузой до 60 секунд. Автообновление работает на открытом экране $mode. Данные не смешиваются с виртуальной статистикой. ${if(live)"Реальные заявки отправляются только после включения входов LIVE." else "DEMO: автоматический тестовый контур или ручная проверка при выключенной автоматике."} Virtual продолжает работать независимо.")
 }
 @Composable private fun DemoOrderCard(o:DemoOrder){
     CoreFrame(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-        Text("${o.symbol} · ${o.side} · ${o.type}",style=MaterialTheme.typography.titleMedium)
-        Text("Цена/триггер ${o.price} · объём ${o.quantity}")
-        Text("ID ${o.id} · ${o.status}",style=MaterialTheme.typography.bodySmall)
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(o.symbol,style=MaterialTheme.typography.titleMedium);Text(o.type,color=if(o.type.contains("STOP"))Negative else CoreLightBlue,style=MaterialTheme.typography.labelMedium)}
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            TradingValue("Цена / триггер",o.price,Modifier.weight(1f))
+            TradingValue("Объём",o.quantity,Modifier.weight(1f))
+        }
+        Text("ID "+o.id+" · "+o.side+" · "+o.status,style=MaterialTheme.typography.labelSmall)
     }}
 }
