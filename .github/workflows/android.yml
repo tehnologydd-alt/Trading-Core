@@ -118,6 +118,8 @@ jobs:
           grep -Eq 'OK \([0-9]+ tests?\)' instrumentation.log
           # Capture real debug app screens on the same isolated emulator, without exchange credentials.
           mkdir -p visual-check
+          # Screens rendered by real Compose components with deterministic test fixtures.
+          adb pull /sdcard/Android/data/mobile.trading.core/files/history-visual visual-check/history-fixtures || echo "History fixture screenshots unavailable" >> visual-check/status.txt
           adb shell am force-stop mobile.trading.core
           adb shell pm grant mobile.trading.core android.permission.POST_NOTIFICATIONS || true
           adb shell am start -W -n mobile.trading.core/mobile.trading.MainActivity
@@ -150,7 +152,13 @@ jobs:
               capture 05-live-lower
             else echo 'Could not open LIVE' >> visual-check/status.txt; fi
           else echo 'Could not open trading' >> visual-check/status.txt; fi
-          if tap_label 'История'; then capture 06-history; else echo 'Could not open history' >> visual-check/status.txt; fi
+          if tap_label 'История'; then
+            capture 06-history
+            if tap_label 'Качество стратегий'; then capture 06-history-quality; fi
+            if tap_label 'DEMO'; then capture 06-history-demo; fi
+            if tap_label 'LIVE'; then capture 06-history-live; fi
+            if tap_label 'Прогнозы'; then capture 06-history-forecasts; fi
+          else echo 'Could not open history' >> visual-check/status.txt; fi
           if tap_label 'Настройки'; then capture 07-settings; else echo 'Could not open settings' >> visual-check/status.txt; fi
           rm -f visual-check/layout.xml
       - uses: actions/upload-artifact@v4
