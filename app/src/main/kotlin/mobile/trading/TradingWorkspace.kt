@@ -158,3 +158,19 @@ internal fun tradeSigned(n:Double?):String=n?.takeIf{it.isFinite()}?.let{(if(it>
         checks.forEach{(label,ok)->Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(if(ok==true)"✓" else "○",color=if(ok==true)Positive else Amber);Spacer(Modifier.width(8.dp));Text(label,Modifier.weight(1f),style=MaterialTheme.typography.bodySmall);Text(if(ok==true)"Работает" else if(ok==false)"Ожидание" else "Нет данных",color=if(ok==true)Positive else Amber,style=MaterialTheme.typography.labelSmall)}}
     }
 }
+
+/** Milestones, not a price-distance chart. Only confirmed completed targets are coloured. */
+@Composable internal fun PositionPlanTrack(hits:Int,count:Int,stage:Int){
+    val labels=listOf("SL","Вход")+(1..count.coerceIn(1,3)).map{"TP"+it}
+    val colors=labels.indices.map{i->when{ i==0->Negative;i==1->CoreLightBlue;i-1<=hits->Positive;else->CoreBorder}}
+    Canvas(Modifier.fillMaxWidth().height(22.dp)){
+        val pad=size.width/labels.size/2
+        val step=(size.width-2*pad)/(labels.size-1)
+        val y=size.height/2
+        drawLine(CoreBorder,Offset(pad,y),Offset(size.width-pad,y),5.dp.toPx(),StrokeCap.Round)
+        drawLine(CoreLightBlue,Offset(pad,y),Offset(pad+step*(1+hits.coerceIn(0,count.coerceIn(1,3))),y),3.dp.toPx(),StrokeCap.Round)
+        colors.forEachIndexed{i,c->drawCircle(c,5.dp.toPx(),Offset(pad+i*step,y))}
+    }
+    Row(Modifier.fillMaxWidth()){labels.forEachIndexed{i,label->Text(label,Modifier.weight(1f),textAlign=TextAlign.Center,style=MaterialTheme.typography.labelSmall,color=if(i==0)Negative else if(i==1)CoreLightBlue else if(i-1<=hits)Positive else MaterialTheme.colorScheme.onSurfaceVariant)}}
+    Text(if(stage>=2)"Защита · TP1" else if(stage>=1)"Защита · безубыток" else "Защита · исходный SL",style=MaterialTheme.typography.labelSmall)
+}
