@@ -16,6 +16,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import core.*
 import kotlinx.coroutines.Dispatchers
@@ -73,6 +75,7 @@ private enum class Screen(val title: String) {
     var tab by rememberSaveable { mutableStateOf(Screen.OVERVIEW.name) }
     var settings by rememberSaveable { mutableStateOf(false) }
     var historyMode by rememberSaveable { mutableStateOf("VIRTUAL") }
+    var historyRefresh by remember{mutableIntStateOf(0)}
     var accountView by rememberSaveable { mutableStateOf("VIRTUAL") }
     var settingsTab by rememberSaveable { mutableIntStateOf(0) }
     var forecastTab by rememberSaveable { mutableIntStateOf(0) }
@@ -240,18 +243,23 @@ private enum class Screen(val title: String) {
                     if(accountView=="VIRTUAL")CoreDetails("Режимы торговли","VIRTUAL — локальная симуляция. DEMO — автоматический тестовый контур. LIVE — реальные входы только по разрешению.")
                 }
                 Screen.HISTORY -> {
-                    SectionHeading("История","Независимые результаты каждого режима")
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                        Text("История",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+                        IconButton(onClick={historyRefresh++;refresh++}){
+                            Text("↻",style=MaterialTheme.typography.headlineSmall,color=CoreLightBlue,modifier=Modifier.semantics{contentDescription="Обновить историю"})
+                        }
+                    }
                     CoreSegments(listOf("VIRTUAL","DEMO","LIVE","FORECAST"),historyMode,labels=listOf("VIRTUAL","DEMO","LIVE","Прогнозы")){historyMode=it}
                     key(historyMode){when(historyMode){
                         "VIRTUAL"->{
                             var quality by rememberSaveable{mutableStateOf(false)}
                             CoreSegments(listOf("Статистика","Качество стратегий"),if(quality)"Качество стратегий" else "Статистика"){quality=it=="Качество стратегий"}
-                            if(quality)StrategyQualityPanel(runtime.ledger) else StatisticsPanel(stats){generation->VirtualQualityCohorts(runtime.ledger,generation)}
+                            if(quality)StrategyQualityPanel(runtime.ledger,historyRefresh) else StatisticsPanel(stats,historyRefresh){generation->VirtualQualityCohorts(runtime.ledger,generation)}
                         }
-                        "DEMO"->DemoClosedHistory(runtime.context)
+                        "DEMO"->DemoClosedHistory(runtime.context,historyRefresh)
                         "LIVE"->{
-                            LiveVerifiedResults(runtime.context)
-                            LiveIncomeHistory(runtime.context)
+                            LiveVerifiedResults(runtime.context,historyRefresh)
+                            LiveIncomeHistory(runtime.context,historyRefresh)
                             val observed=runtime.liveObserver.state.collectAsState().value
                             val symbols=(observed.snapshot?.positions.orEmpty().map{it.symbol}+favorites).filter{it.matches(Regex("[A-Z0-9]{1,20}USDT"))}.distinct().take(10)
                             key(observed.account){
@@ -261,7 +269,7 @@ private enum class Screen(val title: String) {
                         }
                         else->{
                         CoreSegments(listOf("LIVE","DEMO"),forecastSource){forecastSource=it}
-                        ForecastStatisticsPanel(if(forecastSource=="DEMO")demoStats else stats,if(forecastSource=="DEMO")runtime.demoLedger else runtime.ledger)
+                        ForecastStatisticsPanel(if(forecastSource=="DEMO")demoStats else stats,if(forecastSource=="DEMO")runtime.demoLedger else runtime.ledger,historyRefresh)
                         val closed=records.filter{AccountEnvironment.forForecast(it.candidate.id).name==forecastSource}.filterNot { it.open || execution[it.candidate.id]?.demo?.optString("phase")?.let{p->p!="DONE"}==true }
                         if(closed.isEmpty()) InfoCard("История", "Нет завершённых рабочих прогнозов.")
                         closed.forEach { f -> key(f.candidate.id){CompactForecastCard(f,execution[f.candidate.id],executionNow,marked=f.candidate.id in marked,onMark={toggleMark(f.candidate.id)}){detailId=f.candidate.id}} }
