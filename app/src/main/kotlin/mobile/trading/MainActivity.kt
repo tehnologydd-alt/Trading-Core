@@ -250,8 +250,8 @@ private enum class Screen(val title: String) {
                         }
                         "DEMO"->DemoClosedHistory(runtime.context)
                         "LIVE"->{
-                            LiveIncomeHistory(runtime.context)
                             LiveVerifiedResults(runtime.context)
+                            LiveIncomeHistory(runtime.context)
                             val observed=runtime.liveObserver.state.collectAsState().value
                             val symbols=(observed.snapshot?.positions.orEmpty().map{it.symbol}+favorites).filter{it.matches(Regex("[A-Z0-9]{1,20}USDT"))}.distinct().take(10)
                             key(observed.account){
@@ -261,7 +261,7 @@ private enum class Screen(val title: String) {
                         }
                         else->{
                         CoreSegments(listOf("LIVE","DEMO"),forecastSource){forecastSource=it}
-                        ForecastStatisticsPanel(if(forecastSource=="DEMO")demoStats else stats)
+                        ForecastStatisticsPanel(if(forecastSource=="DEMO")demoStats else stats,if(forecastSource=="DEMO")runtime.demoLedger else runtime.ledger)
                         val closed=records.filter{AccountEnvironment.forForecast(it.candidate.id).name==forecastSource}.filterNot { it.open || execution[it.candidate.id]?.demo?.optString("phase")?.let{p->p!="DONE"}==true }
                         if(closed.isEmpty()) InfoCard("История", "Нет завершённых рабочих прогнозов.")
                         closed.forEach { f -> key(f.candidate.id){CompactForecastCard(f,execution[f.candidate.id],executionNow,marked=f.candidate.id in marked,onMark={toggleMark(f.candidate.id)}){detailId=f.candidate.id}} }
