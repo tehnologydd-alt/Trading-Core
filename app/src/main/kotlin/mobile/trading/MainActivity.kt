@@ -188,7 +188,7 @@ private enum class Screen(val title: String) {
                     AccountDashboard(account?.first,account?.third)
                     var virtualRisk by rememberSaveable{mutableStateOf(true)}
                     OutlinedButton(onClick={virtualRisk=!virtualRisk},modifier=Modifier.fillMaxWidth()){Text(if(virtualRisk)"Скрыть настройки VIRTUAL" else "Настройки сделки VIRTUAL")}
-                    if(virtualRisk)RiskPanel(paper,account?.first,onChanged={refresh++})
+                    if(virtualRisk){RiskPanel(paper,account?.first,onChanged={refresh++});QualityEntryPanel(runtime.ledger,"VIRTUAL")}
                     account?.let { (a,positions,enabled) ->
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
                             Text("Автоматическое открытие",Modifier.weight(1f))
@@ -215,7 +215,7 @@ private enum class Screen(val title: String) {
                         "VIRTUAL"->{
                             var quality by rememberSaveable{mutableStateOf(false)}
                             CoreSegments(listOf("Статистика","Качество стратегий"),if(quality)"Качество стратегий" else "Статистика"){quality=it=="Качество стратегий"}
-                            if(quality)StrategyQualityPanel(runtime.ledger) else StatisticsPanel(stats)
+                            if(quality)StrategyQualityPanel(runtime.ledger) else {VirtualQualityCohorts(runtime.ledger);StatisticsPanel(stats)}
                         }
                         "DEMO"->DemoClosedHistory(runtime.context)
                         "LIVE"->{
