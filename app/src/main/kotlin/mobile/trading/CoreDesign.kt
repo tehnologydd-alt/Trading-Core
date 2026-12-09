@@ -44,7 +44,7 @@ internal val CoreLightBlue=Color(0xFF38A8FC)
         }
     }
 }
-@Composable internal fun CoreHeader(page:String,settings:Boolean,onSettings:()->Unit){
+@Composable internal fun CoreHeader(page:String,settings:Boolean,onRefresh:(()->Unit)?=null,onSettings:()->Unit){
     Row(Modifier.fillMaxWidth().padding(vertical=3.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
         Surface(onClick=onSettings,shape=RoundedCornerShape(10.dp),color=CoreSurface,border=BorderStroke(1.dp,CoreBorder)){
             Box(Modifier.size(43.dp),contentAlignment=Alignment.Center){
@@ -58,7 +58,8 @@ internal val CoreLightBlue=Color(0xFF38A8FC)
             }
             Text(page,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if(!settings)TextButton(onClick=onSettings){Text("Настройки",style=MaterialTheme.typography.labelMedium)}
+        if(onRefresh!=null)IconButton(onClick=onRefresh){Text("↻",color=CoreLightBlue,style=MaterialTheme.typography.headlineSmall)}
+        else if(!settings)TextButton(onClick=onSettings){Text("Настройки",style=MaterialTheme.typography.labelMedium)}
     }
 }
 @Composable internal fun CoreNavigation(labels:List<String>,selected:Int,onSelect:(Int)->Unit){
