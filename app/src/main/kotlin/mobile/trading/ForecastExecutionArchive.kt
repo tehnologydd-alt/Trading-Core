@@ -46,13 +46,15 @@ internal data class CompactQuality(val score:Int?,val preliminary:Boolean)
 internal data class ForecastExecution(val paper:PaperPosition?,val demo:JSONObject?,val fills:List<DemoFill>,val settlement:JSONObject?=null,val virtualEntry:VirtualEntryResult?=null,val live:LiveCycleRecord?=null,val liveSettlement:JSONObject?=null,val liveTargets:Map<String,LiveJournalRow> = emptyMap(),val virtualPreview:VirtualChartBudget?=null,val liveTest:LiveOrderPlan?=null,val demoPolicy:RiskPolicy?=null,val livePolicy:RiskPolicy?=null,val qualityDecision:EntryQualityDecision?=null,val qualityControl:PaperPosition?=null,val compactQuality:CompactQuality?=null,val virtualHistory:VirtualExecutionHistory?=null)
 internal fun loadForecastExecutions(context:Context,ledger:SqlLedger,ids:Set<String>):Map<String,ForecastExecution>{
     if(ids.isEmpty())return emptyMap()
-    val (paper,audit,budget)=ledger.trackingTransaction{
+    val (snapshot,history)=ledger.trackingTransaction{
         val tx=this as RiskTransaction
         val now=System.currentTimeMillis()
-        Triple(ids.associateWith{tx.paperPosition(it)},ids.associateWith{virtualEntry(it)},VirtualChartBudget(tx.paperAccount(),tx.riskPolicy(),tx.closedNetSince(now/86_400_000L*86_400_000L),now))
+        val paper=ids.associateWith{tx.paperPosition(it)}
+        val history=ids.filter{paper[it]!=null}.associateWith{(this as StatisticsTransaction).executionHistory(it)}
+        Triple(paper,ids.associateWith{virtualEntry(it)},VirtualChartBudget(tx.paperAccount(),tx.riskPolicy(),tx.closedNetSince(now/86_400_000L*86_400_000L),now)) to history
     }
+    val (paper,audit,budget)=snapshot
     val quality=ledger.trackingTransaction{val tx=this as VirtualEvidenceTransaction;ids.associateWith{val d=entryQuality(it);d to (if(d?.virtualAllowed==false)tx.shadowPosition(it)else null)}}
-    val history=ledger.trackingTransaction{val tx=this as VirtualEvidenceTransaction;ids.filter{paper[it]!=null}.associateWith{tx.executionHistory(it)}}
     val compact=ledger.compactQualities(ids)
     val demoPolicy=runCatching{DemoRiskStore(context,{budget.policy}).read()}.getOrNull()
     val livePolicy=runCatching{LivePreparationStore(context).risk.read()}.getOrNull()
