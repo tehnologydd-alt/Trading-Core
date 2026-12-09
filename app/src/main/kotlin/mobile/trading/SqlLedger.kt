@@ -342,7 +342,7 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
             END AS reason,COALESCE(a.result,'') AS entry_audit
             FROM forecast f
             LEFT JOIN tracking t ON t.id=f.id
-            LEFT JOIN paper_position p ON p.id=f.id
+            LEFT JOIN (SELECT id,opened,ended,status,remaining FROM paper_position UNION ALL SELECT id,opened,ended,status,remaining FROM shadow_position) p ON p.id=f.id
             LEFT JOIN virtual_funding_state funding ON funding.id=f.id
             LEFT JOIN virtual_filter_result v ON v.id=f.id AND v.mode='WORKING'
             LEFT JOIN forecast_quality q ON q.id=f.id
@@ -498,7 +498,7 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
             "SUM(CASE WHEN "+known+" THEN 1 ELSE 0 END),"+targetCols+" "+
             "FROM forecast f JOIN tracking t ON f.id=t.id LEFT JOIN forecast_quality q ON q.id=f.id AND "+modelClause+
             " LEFT JOIN quality_context cur ON cur.id=q.id AND cur.kind='CURRENT' LEFT JOIN virtual_filter_result v ON v.id=f.id AND v.mode='WORKING' AND f.route='WORKING'"+
-            " LEFT JOIN paper_position p ON p.id=v.id LEFT JOIN virtual_target_plan plan ON plan.id=p.id WHERE t.published>=?"+
+            " LEFT JOIN (SELECT id,status,remaining,hits FROM paper_position UNION ALL SELECT id,status,remaining,hits FROM shadow_position) p ON p.id=v.id LEFT JOIN virtual_target_plan plan ON plan.id=p.id WHERE t.published>=?"+
             (if(setup!=null)" AND f.setup=?" else "")+" GROUP BY "+key+" ORDER BY "+key
         return readableDatabase.rawQuery(query,args.toTypedArray()).use{c->buildList{while(c.moveToNext()){
             fun number(i:Int)=if(c.isNull(i))null else c.getDouble(i)
