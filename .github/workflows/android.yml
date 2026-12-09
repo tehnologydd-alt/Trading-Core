@@ -135,9 +135,9 @@ jobs:
           root=E.parse("visual-check/layout.xml").getroot()
           candidates=[n for n in root.iter("node") if n.get("text")==sys.argv[1] or n.get("content-desc")==sys.argv[1]]
           if not candidates: sys.exit(1)
-          node=candidates[-1]
+          node=candidates[0] if len(sys.argv)>2 and sys.argv[2]=="first" else candidates[-1]
           a,b,c,d=map(int,re.findall(r"\d+",node.get("bounds","")))
-          print((a+c)//2,(b+d)//2)' "$1") || return 1
+          print((a+c)//2,(b+d)//2)' "$1" "${2:-last}") || return 1
             adb shell input tap $xy
             sleep 2
           }
@@ -157,7 +157,7 @@ jobs:
             if tap_label 'Качество стратегий'; then capture 06-history-quality; fi
             if tap_label 'DEMO'; then capture 06-history-demo; fi
             if tap_label 'LIVE'; then capture 06-history-live; fi
-            if tap_label 'Прогнозы'; then capture 06-history-forecasts; fi
+            if tap_label 'Прогнозы' first; then capture 06-history-forecasts; fi
           else echo 'Could not open history' >> visual-check/status.txt; fi
           if tap_label 'Настройки'; then capture 07-settings; else echo 'Could not open settings' >> visual-check/status.txt; fi
           rm -f visual-check/layout.xml
