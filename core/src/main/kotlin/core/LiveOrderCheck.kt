@@ -48,11 +48,10 @@ object LiveOrderCheck{
             require(requested<=minOf(rules.maxQty,rules.marketMax)){"Фиксированная маржа: превышен лимит объёма"}
             requested
         }else minOf(cap.divide(entry,18,RoundingMode.DOWN),budget.divide(unitRisk,18,RoundingMode.DOWN),availableQty,depth)
-        val q=checkNotNull(rules.allocation(wanted.toDouble(),entry.toDouble(),normalized.targets,policy.targetCount,if(policy.sizing==PositionSizing.AMOUNT)fee else null,stop,policy.minNetRR,policy.maxTradeLoss>0)){"Недостаточный объём для "+(if(policy.targetCount==0)"допустимого TP" else policy.targetCount.toString()+" выбранных TP")+" · фильтры Binance или лимит риска"}
+        val q=checkNotNull(rules.allocation(wanted.toDouble(),entry.toDouble(),normalized.targets,policy.targetCount,if(policy.sizing==PositionSizing.AMOUNT)fee else null,stop,0.0,policy.maxTradeLoss>0)){"Недостаточный объём для "+(if(policy.targetCount==0)"допустимого TP" else policy.targetCount.toString()+" выбранных TP")+" · фильтры Binance или лимит риска"}
             .map{BigDecimal.valueOf(it).stripTrailingZeros()}
-        val result=LiveOrderPlan(c.id,c.key.asset,if(long)"BUY" else "SELL",entry,stop,q,targets.take(q.size),actualLeverage,fee,policy.sizing==PositionSizing.AMOUNT,policy.minNetRR,policy.maxTradeLoss>0)
+        val result=LiveOrderPlan(c.id,c.key.asset,if(long)"BUY" else "SELL",entry,stop,q,targets.take(q.size),actualLeverage,fee,policy.sizing==PositionSizing.AMOUNT,0.0,policy.maxTradeLoss>0)
         require(result.quantity<=wanted&&result.notional<=cap&&result.risk<=budget){"Округление превысило лимит"}
-        require(NetRewardRisk.passes(long,entry,stop,result.quantities,result.targets,fee,policy.minNetRR)){"Чистое R:R ниже "+policy.minNetRR+" после комиссий и распределения TP"}
         val refusal=TradeBudget.refusal(long,entry,stop,result.quantities,result.targets,fee,policy)
         require(refusal==null){refusal?:"План не прошёл проверку"}
         return result
