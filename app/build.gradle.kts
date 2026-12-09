@@ -3,7 +3,7 @@ android {
     namespace = "mobile.trading"
     compileSdk = 35
     defaultConfig { applicationId = "mobile.trading.core"; minSdk = 26; targetSdk = 35; versionCode = 110; versionName = "0.25.10"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
 kotlin { jvmToolchain(17) }
