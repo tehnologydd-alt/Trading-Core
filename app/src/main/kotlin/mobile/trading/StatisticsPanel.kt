@@ -14,7 +14,7 @@ import java.util.Locale
 
 private fun fmt(v:Double)=String.format(Locale.US,"%.2f",v)
 private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжение тренда"; Setup.REVERSAL->"Разворот"; Setup.BREAKOUT->"Пробой"; Setup.RANGE_BOUNCE->"Диапазон" }
-@Composable internal fun StatisticsPanel(manager:StatisticsManager,filterContent:@Composable (Int)->Unit={}) {
+@Composable internal fun StatisticsPanel(manager:StatisticsManager,historyRefresh:Int=0,filterContent:@Composable (Int)->Unit={}) {
     var snapshot by remember { mutableStateOf<StatisticsSnapshot?>(null) }
     var records by remember { mutableStateOf<List<PaperPosition>>(emptyList()) }
     var journal by remember{mutableStateOf<Map<String,VirtualExecutionHistory>>(emptyMap())}
@@ -22,14 +22,13 @@ private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжен
     var page by remember { mutableIntStateOf(0) }
     var refresh by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
-    LaunchedEffect(manager,page,refresh) {
+    LaunchedEffect(manager,page,historyRefresh,refresh) {
         loading=true
         try { val result=withContext(Dispatchers.IO){val rows=manager.closedPage(page*50);Triple(manager.snapshot(),rows,manager.executionHistory(rows.map{it.id}))}; snapshot=result.first; records=result.second;journal=result.third; error=null }
         catch(e:kotlinx.coroutines.CancellationException){throw e}
         catch(e:Exception){error=e.message?:"Ошибка статистики"}
         finally{loading=false}
     }
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){Text("Статистика · VIRTUAL",style=MaterialTheme.typography.titleMedium); TextButton(onClick={refresh++},enabled=!loading){Text("Обновить")}}
     if(loading) LinearProgressIndicator(Modifier.fillMaxWidth())
     error?.let { Text(it,color=MaterialTheme.colorScheme.error) }
     snapshot?.let { s ->
@@ -55,7 +54,7 @@ private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжен
         } }
     }
     snapshot?.let{CapitalDynamicsCard(it)}
-    filterContent(refresh)
+    filterContent(historyRefresh+refresh)
     snapshot?.let{s->
         val t=s.trading;val m=t.totals
         TradeVisualCard("Эффективность методик"){MethodRows(t.byMethod,"USDT")}
@@ -72,19 +71,15 @@ private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжен
     }
 }
 
-@Composable internal fun ForecastStatisticsPanel(manager:StatisticsManager,ledger:SqlLedger){
+@Composable internal fun ForecastStatisticsPanel(manager:StatisticsManager,ledger:SqlLedger,historyRefresh:Int=0){
     var result by remember{mutableStateOf<ForecastMethodStats?>(null)}
     var targets by remember{mutableStateOf<ForecastReportCounts?>(null)}
     var error by remember{mutableStateOf<String?>(null)}
     var refresh by remember{mutableIntStateOf(0)}
-    LaunchedEffect(manager,refresh){
+    LaunchedEffect(manager,ledger,historyRefresh,refresh){
         try{val loaded=withContext(Dispatchers.IO){manager.snapshot().forecasts to ledger.forecastReportCounts()};result=loaded.first;targets=loaded.second;error=null}
         catch(e:kotlinx.coroutines.CancellationException){throw e}
         catch(e:Exception){error=e.message?:"Статистика недоступна"}
-    }
-    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-        Text("Прогнозы · модель",style=MaterialTheme.typography.titleMedium)
-        TextButton(onClick={refresh++}){Text("Обновить")}
     }
     Text("Результаты в R, не биржевая прибыль и не сделки VIRTUAL.",style=MaterialTheme.typography.bodySmall)
     error?.let{Text(it,color=Amber)}
