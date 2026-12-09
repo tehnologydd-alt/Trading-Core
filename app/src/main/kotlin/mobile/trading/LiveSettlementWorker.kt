@@ -5,6 +5,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import core.*
 import kotlinx.coroutines.*
@@ -67,33 +69,55 @@ internal class LiveSettlementWorker(private val context:Context){
     val verified=results.filter{it.optString("status")=="VERIFIED"}
     val nets=verified.map{it.getString("net").toBigDecimal()}
     val net=nets.fold(BigDecimal.ZERO){a,b->a+b}
-    CoreFrame(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-        Text("LIVE · подтверждённые торговые циклы",style=MaterialTheme.typography.titleMedium)
-        Text("Сверено "+verified.size+" · ожидают сверки "+results.count{it.optString("status")=="PENDING"},style=MaterialTheme.typography.bodySmall)
-        if(verified.isNotEmpty()){
-            Text("Чистый результат "+net.stripTrailingZeros().toPlainString()+" USDT",color=if(net.signum()>=0)Positive else Negative,style=MaterialTheme.typography.titleMedium)
-            val wins=nets.count{it.signum()>0};val losses=nets.count{it.signum()<0}
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                MetricTile("Win rate",java.lang.String.format(java.util.Locale.US,"%.1f",100.0*wins/nets.size)+"%",Modifier.weight(1f))
-                MetricTile("Сверено",verified.size.toString(),Modifier.weight(1f))
-            }
+    CoreFrame(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        Text("LIVE · сверенные торговые циклы",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+        Text(if(nets.isEmpty())"—" else signedStat(net.toDouble())+" USDT",style=MaterialTheme.typography.headlineMedium,color=statTint(net.toDouble()))
+        val wins=nets.count{it.signum()>0};val losses=nets.count{it.signum()<0}
+        val gain=nets.filter{it.signum()>0}.sumOf{it};val loss=nets.filter{it.signum()<0}.sumOf{it}.abs()
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            StatValue("Сверено",verified.size.toString(),Modifier.weight(1f))
+            StatValue("Win rate",if(nets.isEmpty())"—" else String.format(java.util.Locale.US,"%.1f%%",100.0*wins/nets.size),Modifier.weight(1f))
+            StatValue("Profit factor",if(loss.signum()==0)"—" else String.format(java.util.Locale.US,"%.2f",gain.divide(loss,6,java.math.RoundingMode.HALF_UP).toDouble()),Modifier.weight(1f))
+        }
+        Text("Ожидают сверки "+results.count{it.optString("status")=="PENDING"},style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        if(nets.isNotEmpty()){
             ResultDistribution(wins,losses,nets.size-wins-losses)
-            CumulativeNetChart(verified.sortedBy{it.optLong("closed")}.map{it.getString("net").toDouble()},"Сверенный накопленный P&L · LIVE")
+            ReportCurve(verified.map{it.optLong("closed") to it.getString("net").toDouble()},"Сверенный накопленный P&L · LIVE",statTint(net.toDouble()))
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                listOf("P&L" to "pnl","Комиссии" to "fees","Funding" to "funding").forEach{(label,k)->
+                    val parts=verified.map{it.optString(k).toBigDecimalOrNull()}
+                    val total=if(parts.any{it==null})null else parts.filterNotNull().sumOf{it}
+                    StatValue(label,total?.let{signedStat(it.toDouble())}?:"—",Modifier.weight(1f),total?.let{statTint(it.toDouble())}?:MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         }
         Text("Только связанные полностью сверенные сделки, не весь счёт Binance.",style=MaterialTheme.typography.labelSmall)
-        HorizontalDivider()
-        Text("LIVE AUTO · результаты по порогу качества",style=MaterialTheme.typography.titleMedium)
-        if(quality.isEmpty())Text("Нет новых сверенных автоматических сделок с сохранённым порогом.")
+    }}
+    TradeVisualCard("Автоторговля по порогам"){
+        if(quality.isEmpty())Text("Нет новых сверенных автоматических сделок с сохранённым порогом.",style=MaterialTheme.typography.bodySmall)
+        val scale=quality.values.maxOfOrNull{v->v.sumOf{it}.abs().toDouble()}?:0.0
         quality.toSortedMap().forEach{(minimum,values)->
-            val net=values.fold(BigDecimal.ZERO){a,b->a+b}
-            Text((if(minimum==0)"Без фильтра" else "От "+minimum+"/100")+" · "+values.size+" сделок")
-            Text("Win rate "+String.format(java.util.Locale.US,"%.1f",100.0*values.count{it.signum()>0}/values.size)+"% · P&L "+net.stripTrailingZeros().toPlainString()+" USDT",color=if(net.signum()>=0)Positive else Negative)
+            val total=values.sumOf{it}.toDouble()
+            ReportBar(if(minimum==0)"Без фильтра" else "$minimum/100",total,scale,statTint(total)," USDT")
+            Text(values.size.toString()+" сделок · Win rate "+String.format(java.util.Locale.US,"%.1f%%",100.0*values.count{it.signum()>0}/values.size),style=MaterialTheme.typography.labelSmall)
         }
         Text("Ручные сделки не включены в группы автофильтра.",style=MaterialTheme.typography.labelSmall)
-        results.sortedByDescending{it.optLong("checked")}.take(10).forEach{r->
-            HorizontalDivider()
-            Text(r.optString("symbol")+" · "+if(r.optString("status")=="VERIFIED")r.optString("net")+" USDT" else "Сверка ожидается",style=MaterialTheme.typography.bodySmall)
-            if(r.optString("status")!="VERIFIED")Text(r.optString("reason"),color=Amber,style=MaterialTheme.typography.labelSmall)
-        }
-    }}
+    }
+    CoreListSection("Закрытые сделки LIVE","Связанные циклы · последние 10",glyph="timeline")
+    results.sortedByDescending{it.optLong("checked")}.take(10).forEach{r->
+        CoreFrame(Modifier.fillMaxWidth()){Column(Modifier.padding(11.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+            val ok=r.optString("status")=="VERIFIED"
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                Text(r.optString("symbol"),Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
+                if(ok){val n=r.optString("net").toDoubleOrNull();Text(n?.let{signedStat(it)+" $"}?:"—",color=n?.let{statTint(it)}?:Amber,style=MaterialTheme.typography.titleMedium)}else StatusPill("Сверка",Amber)
+            }
+            if(ok){
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    StatValue("Комиссии",r.optString("fees","—"),Modifier.weight(1f))
+                    StatValue("Funding",r.optString("funding","—"),Modifier.weight(1f))
+                }
+                Text("Сверено · "+java.text.SimpleDateFormat("dd.MM HH:mm",java.util.Locale.getDefault()).format(java.util.Date(r.optLong("closed"))),style=MaterialTheme.typography.labelSmall)
+            }else Text(r.optString("reason"),color=Amber,style=MaterialTheme.typography.labelSmall)
+        }}
+    }
 }
