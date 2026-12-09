@@ -110,7 +110,7 @@ internal fun signedStat(v:Double)=(if(v>0)"+" else "")+money(v)
 }
 @Composable internal fun StatMethodCard(name:String,version:String,r:ResultStats,unit:String,scale:Double){
     val muted=MaterialTheme.colorScheme.onSurfaceVariant
-    CoreFrame(Modifier.fillMaxWidth()){
+    Surface(modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(9.dp),color=CoreBackground.copy(alpha=.55f)){
         Column(Modifier.padding(11.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
                 Column(Modifier.weight(1f)){
