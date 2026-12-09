@@ -4,6 +4,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -15,7 +18,7 @@ import java.util.Locale
 
 private fun fmt(v:Double)=String.format(Locale.US,"%.2f",v)
 private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжение тренда"; Setup.REVERSAL->"Разворот"; Setup.BREAKOUT->"Пробой"; Setup.RANGE_BOUNCE->"Диапазон" }
-@Composable internal fun StatisticsPanel(manager:StatisticsManager) {
+@Composable internal fun StatisticsPanel(manager:StatisticsManager,filterContent:@Composable (Int)->Unit={}) {
     var snapshot by remember { mutableStateOf<StatisticsSnapshot?>(null) }
     var records by remember { mutableStateOf<List<PaperPosition>>(emptyList()) }
     var journal by remember{mutableStateOf<Map<String,VirtualExecutionHistory>>(emptyMap())}
@@ -23,6 +26,7 @@ private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжен
     var page by remember { mutableIntStateOf(0) }
     var refresh by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
+    var capitalExpanded by rememberSaveable{mutableStateOf(false)}
     LaunchedEffect(manager,page,refresh) {
         loading=true
         try { val result=withContext(Dispatchers.IO){val rows=manager.closedPage(page*50);Triple(manager.snapshot(),rows,manager.executionHistory(rows.map{it.id}))}; snapshot=result.first; records=result.second;journal=result.third; error=null }
@@ -30,22 +34,43 @@ private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжен
         catch(e:Exception){error=e.message?:"Ошибка статистики"}
         finally{loading=false}
     }
-    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("Статистика · Virtual",style=MaterialTheme.typography.titleLarge); TextButton(onClick={refresh++},enabled=!loading){Text("Обновить")}}
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){Text("Статистика · VIRTUAL",style=MaterialTheme.typography.titleMedium); TextButton(onClick={refresh++},enabled=!loading){Text("Обновить")}}
     if(loading) LinearProgressIndicator(Modifier.fillMaxWidth())
     error?.let { Text(it,color=MaterialTheme.colorScheme.error) }
     snapshot?.let { s ->
         val t=s.trading; val m=t.totals
-        CoreFrame(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-            Text("Закрытые виртуальные сделки",style=MaterialTheme.typography.titleMedium)
-            Text("Итог включает ранее закрытые сделки и предварительные результаты до сверки funding; новые начисления добавляются после сверки. Обновите историю для актуальных данных.",style=MaterialTheme.typography.labelSmall)
-            Text("${if(m.net>0) "+" else ""}${fmt(m.net)} USDT",color=if(m.net<0) Negative else Positive,style=MaterialTheme.typography.headlineMedium)
-            Text("Чистый результат · ${m.count} сделок",style=MaterialTheme.typography.labelMedium)
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) { MetricTile("Win rate",m.winRate?.let { fmt(it)+"%" }?:"—",Modifier.weight(1f)); MetricTile("Profit factor",m.profitFactor?.let(::fmt)?:"—",Modifier.weight(1f)) }
-            if(m.count>0) { Row(Modifier.fillMaxWidth().height(7.dp),horizontalArrangement=Arrangement.spacedBy(2.dp)) { if(m.wins>0) androidx.compose.foundation.layout.Box(Modifier.weight(m.wins.toFloat()).fillMaxHeight().then(androidx.compose.ui.Modifier)) { Canvas(Modifier.fillMaxSize()){drawRect(Positive)} }; if(m.losses>0) Box(Modifier.weight(m.losses.toFloat()).fillMaxHeight()) { Canvas(Modifier.fillMaxSize()){drawRect(Negative)} }; if(m.flat>0) Box(Modifier.weight(m.flat.toFloat()).fillMaxHeight()) { Canvas(Modifier.fillMaxSize()){drawRect(Color.Gray)} } }; Text("+${m.wins} / −${m.losses} / 0:${m.flat}",style=MaterialTheme.typography.labelMedium) }
+        CoreFrame(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(7.dp)) {
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
+                Text("Результат счёта",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+                StatusPill("VIRTUAL",CoreLightBlue)
+            }
+            Text("${if(m.net>0) "+" else ""}${fmt(m.net)} USDT",color=if(m.net<0) Negative else if(m.net>0)Positive else MaterialTheme.colorScheme.onSurface,style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.SemiBold)
+            Text("Закрытые сделки: ${m.count} · без контрольного P&L",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                MetricTile("Win rate",m.winRate?.let { fmt(it)+"%" }?:"—",Modifier.weight(1f))
+                MetricTile("Profit factor",m.profitFactor?.let(::fmt)?:"—",Modifier.weight(1f))
+            }
+            if(m.count>0)ResultDistribution(m.wins,m.losses,m.flat)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                 MetricTile("Комиссии, USDT",fmt(m.fees),Modifier.weight(1f))
                 MetricTile("Просадка, USDT",fmt(t.maxClosedDrawdown),Modifier.weight(1f))
             }
+            Text("Итог включает предварительные результаты до сверки funding.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        } }
+    }
+    filterContent(refresh)
+    snapshot?.let{s->
+        val t=s.trading;val m=t.totals
+        CoreFrame(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+            TextButton(onClick={capitalExpanded=!capitalExpanded},modifier=Modifier.fillMaxWidth(),contentPadding=PaddingValues(horizontal=0.dp,vertical=4.dp)){
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                    TradeGlyph("wallet")
+                    Spacer(Modifier.width(7.dp))
+                    Text("Капитал и динамика",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                    Text(if(capitalExpanded)"−" else "+",style=MaterialTheme.typography.titleLarge)
+                }
+            }
+            if(capitalExpanded){
             s.capitalCycle?.let{c->
                 Text("Финансовый цикл №"+c.number+" · старт "+fmt(c.startBalance)+" USDT")
                 Text("P&L цикла: "+fmt(c.net)+" USDT · снято всего "+fmt(c.withdrawn)+" USDT")
@@ -62,6 +87,7 @@ private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжен
                     pts.zipWithNext().forEach{(a,b)->drawLine(line,a,b,strokeWidth=2.dp.toPx())}
                 }
                 Text("Последние ${t.points.size} точек закрытия; без денежных операций; не equity и не внутридневная просадка.",style=MaterialTheme.typography.bodySmall)
+            }
             }
         } }
         CoreListSection("Методики","Закрытые сделки",t.byMethod.size,"target")
