@@ -10,6 +10,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.*
@@ -82,7 +83,7 @@ private fun signedQuality(n:Double)=(if(n>0)"+" else "")+qualityNumber(n)
                     Text("VIRTUAL · "+(current?.let{if(it==0)"фильтр выключен" else "действует от "+it+"/100"}?:"порог неизвестен"),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if(minimum!=null)Box{
-                    OutlinedButton(onClick={menu=true},contentPadding=PaddingValues(horizontal=10.dp,vertical=4.dp),enabled=thresholds.size>1){
+                    OutlinedButton(onClick={menu=true},modifier=Modifier.testTag("quality-threshold-selector"),contentPadding=PaddingValues(horizontal=10.dp,vertical=4.dp),enabled=thresholds.size>1){
                         Text(if(minimum==0)"Без порога" else "$minimum/100")
                         if(thresholds.size>1)Text(" ▾")
                     }
