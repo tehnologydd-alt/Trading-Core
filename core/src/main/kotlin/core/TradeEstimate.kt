@@ -196,12 +196,11 @@ object NetRewardRisk{
 }
 
 
-/** Explicit monetary budget and first-target coverage, enabled by saving the new settings. */
+/** Only the explicitly configured monetary stop-loss budget limits admission. TP1 coverage is informational. */
 object TradeBudget{
     fun refusal(e:TradeEstimate,p:RiskPolicy):String?{
         if(p.maxTradeLoss==0.0)return null
         if(e.stopNet.signum()>=0||e.stopNet.abs()>BigDecimal.valueOf(p.maxTradeLoss))return "Расчётный убыток превышает заданный лимит"
-        if(e.targets.firstOrNull()?.net?.let{it>=e.stopNet.abs()}!=true)return "TP1 не покрывает исходный риск после комиссий"
         return null
     }
     fun refusal(long:Boolean,entry:BigDecimal,stop:BigDecimal,quantities:List<BigDecimal>,prices:List<BigDecimal>,fee:BigDecimal,p:RiskPolicy):String?=

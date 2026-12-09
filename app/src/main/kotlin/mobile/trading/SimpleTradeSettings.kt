@@ -51,6 +51,6 @@ internal fun tradeInput(s:String,min:Double)=s.trim().replace(',','.').toDoubleO
         Text("Одновременные позиции: "+p.maxPositions)
         val max=if(exchange)3 else 20
         Slider(p.maxPositions.toFloat().coerceIn(1f,max.toFloat()),{onPolicy(p.copy(maxPositions=kotlin.math.round(it).toInt().coerceIn(1,max)))},valueRange=1f..max.toFloat(),enabled=!busy)
-        Text("TP1 должен покрывать исходный расчётный убыток. Если план не соответствует лимитам, новый вход отклоняется. Существующие сделки не пересчитываются.",style=MaterialTheme.typography.labelSmall)
+        Text("Покрытие исходного риска через TP1 — справочный показатель, не запрет на вход. Денежный и дневной лимиты убытка сохраняются. Существующие сделки не пересчитываются.",style=MaterialTheme.typography.labelSmall)
     }
 }
