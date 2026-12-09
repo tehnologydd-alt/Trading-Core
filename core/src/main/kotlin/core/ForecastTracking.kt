@@ -51,6 +51,9 @@ interface TrackingTransaction : LedgerTransaction {
     fun saveVirtualEntry(id:String,result:VirtualEntryResult){}
     fun virtualEntry(id:String):VirtualEntryResult?=null
     fun saveQuality(id:String,value:ForecastQuality){}
+    fun freezeEntryQuality(f:TrackedForecast){}
+    fun entryQuality(id:String):EntryQualityDecision?=null
+    fun virtualQualityPolicyMatches(id:String):Boolean=true
     fun qualityExperience(key:SignalKey,before:Long):List<WeightedExperience> = gateOutcomes(key).filter{it.time<before}.map{WeightedExperience(it,1.0)}
     fun saveCurrentQuality(id:String,value:ForecastQuality){}
     fun saveStructural(f:TrackedForecast){}
@@ -76,8 +79,9 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
     private data class PendingEntry(val account:Long,val asset:String)
     private val pending=linkedMapOf<String,PendingEntry>()
     private fun tryEntry(tx:PaperTransaction,f:TrackedForecast,book:BookSnapshot?,now:Long,rules:VirtualSymbolRules?,retry:Boolean=false):VirtualEntryResult=when{
+        book==null||rules==null->if(!tx.paperEnabled()&&(tx as? TrackingTransaction)?.entryQuality(f.candidate.id)?.virtualAllowed!=false)VirtualEntryResult.DISABLED else VirtualEntryResult.NO_RULES_OR_BOOK
+        f.stored.route==OutcomeMode.WORKING&&tx is VirtualEvidenceTransaction&&(tx as? TrackingTransaction)?.entryQuality(f.candidate.id)?.virtualAllowed==false->VirtualEvidence.openShadow(tx,f,book,now,paper,rules,retry,qualityControl=true)
         !tx.paperEnabled()->VirtualEntryResult.DISABLED
-        book==null||rules==null->VirtualEntryResult.NO_RULES_OR_BOOK
         f.stored.route==OutcomeMode.SHADOW&&tx is VirtualEvidenceTransaction->VirtualEvidence.openShadow(tx,f,book,now,paper,rules,retry)
         f.stored.route==OutcomeMode.SHADOW->VirtualEntryResult.FILTER_SHADOW
         else->paper.openFromBook(tx,f,book,now,rules,retry)
@@ -188,6 +192,7 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
                     if(BookExecution.usesBook(f.candidate.id)){
                         val id=f.candidate.id
                         if(opening){
+                            if(f.status==ForecastStatus.ACTIVE&&f.stored.route==OutcomeMode.WORKING)freezeEntryQuality(f)
                             val result=tryEntry(tx,f,book,now,rules)
                             if(VirtualEntryWindow.retryable(result)&&VirtualEntryWindow.active(f,now)){
                                 saveVirtualEntry(id,VirtualEntryResult.WAITING_RETRY)
@@ -240,7 +245,8 @@ class ForecastTracker(private val ledger: TrackingLedger, private val lifecycle:
             for((id,p) in pending){
                 if(p.asset!=asset)continue
                 val f=active[id]?:continue
-                if(!tx.paperEnabled()||tx.paperAccount().sessionId!=p.account){
+                val control=entryQuality(id)?.virtualAllowed==false
+                if((!control&&!tx.paperEnabled())||tx.paperAccount().sessionId!=p.account||!virtualQualityPolicyMatches(id)){
                     saveVirtualEntry(id,VirtualEntryResult.RETRY_CANCELLED);resolved.add(id);continue
                 }
                 if(rules==null||!VirtualEntryWindow.freshEvidence(f,book,now,latest))continue
