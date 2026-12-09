@@ -112,6 +112,7 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
             val loadedAt=now()
             MarketRecovery.mergeClosed(bars,closedCandles(symbol,loadedAt),loadedAt)
             var lastMarketEvent=0L
+            var pendingTrade:MarketTrade?=null
             fun consume(e: JSONObject) {
                 check(e.getString("s")==symbol)
                 val type=e.getString("e")
@@ -120,7 +121,17 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
                     if(now()-event in -3000L..60_000L) lastMarketEvent=maxOf(lastMarketEvent,event)
                 }
                 when(type) {
-                    "depthUpdate" -> book.update(BookSnapshot(e.getLong("u"),e.getLong("E"),levels(e.getJSONArray("b")),levels(e.getJSONArray("a"))))
+                    "depthUpdate" -> {
+                        val incoming=BookSnapshot(e.getLong("u"),e.getLong("E"),levels(e.getJSONArray("b")),levels(e.getJSONArray("a")))
+                        // Execution consumes every accepted fresh depth event, not the UI's 500ms sample.
+                        // Repeated or older update IDs cannot consume liquidity twice.
+                        if(book.update(incoming)&&environment==AccountEnvironment.LIVE){
+                            val observedAt=now()
+                            book.snapshot(observedAt)?.let{snapshot->
+                                tracker.onBook(symbol,snapshot,observedAt,rules,if(pendingTrade==null)trades.latest() else null)
+                            }
+                        }
+                    }
                     "aggTrade" -> {
                         val tick=MarketTrade(e.getLong("a"),e.getLong("T"),e.getDouble("p"),e.getDouble("q"),e.getBoolean("m"))
                         val previous=trades.latest()
@@ -138,14 +149,12 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
             var lastUi=0L
             var lastQualityRefresh=0L
             var recovered=false
-            var lastBookId=0L
             val initializedAt=now()
             var tradeProbe:Deferred<MarketTrade?>?=null
             var candleProbe:Deferred<List<Candle>?>?=null
             var candleCutoff=0L
             var nextTradeProbe=initializedAt+10_000L
             var nextCandleProbe=initializedAt+2000L
-            var pendingTrade:MarketTrade?=null
             var pendingUntil=0L
             var tradeDiagnostic:String?=null
             var candleDiagnostic:String?=null
@@ -162,13 +171,7 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
                     FeedWatchdog.reconnectReason(now-initializedAt,depthAge,marketAge)?.let{error(it)}
                     onHealth(depthAge!=null&&depthAge in 0L..1000L&&FeedWatchdog.marketFresh(marketAge))
                     val snapshot=book.snapshot(now)
-                    if(environment==AccountEnvironment.LIVE){
-                        tracker.onEntryClock(symbol,now)
-                        if(snapshot!=null&&snapshot.id>lastBookId){
-                            tracker.onBook(symbol,snapshot,now,rules,if(pendingTrade==null)trades.latest() else null)
-                            lastBookId=snapshot.id
-                        }
-                    }
+                    if(environment==AccountEnvironment.LIVE)tracker.onEntryClock(symbol,now)
                     val b=book.totals(now); val t=trades.totals(now); val latest=trades.latest()
                     val tradeAge=latest?.let{now-it.time}
                     val tradeFresh=FeedWatchdog.tradeFresh(tradeAge)

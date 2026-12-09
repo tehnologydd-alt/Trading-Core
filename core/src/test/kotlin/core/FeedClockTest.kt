@@ -6,7 +6,7 @@ fun main(){
     val book=TopBook(2)
     fun s(id:Long,time:Long)=BookSnapshot(id,time,listOf(Level(99.0,2.0),Level(98.0,1.0)),listOf(Level(101.0,1.0),Level(102.0,2.0)))
     book.update(s(1,1000));check(book.totals(1001)==(296.0 to 305.0))
-    book.update(s(100,2000));book.update(s(99,3000));check(book.time==2000L)
+    check(book.update(s(100,2000)));check(!book.update(s(99,3000)));check(!book.update(s(100,3001)));check(book.time==2000L)
     check(book.totals(7001)==null)
     // Quiet trades must pause forecasting without tearing down healthy depth + kline traffic.
     check(!FeedWatchdog.tradeFresh(null));check(!FeedWatchdog.tradeFresh(7762));check(FeedWatchdog.tradeFresh(5000));check(!FeedWatchdog.tradeFresh(5001));check(!FeedWatchdog.tradeFresh(-1))

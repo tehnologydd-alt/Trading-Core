@@ -132,7 +132,7 @@ import org.json.JSONObject
     }
     if(p?.status==PaperStatus.OPEN)Text("VIRTUAL · SL "+price(virtualProtectiveStop(p,candidate))+" · "+when{p.stopStage>=2->"TP1";p.stopStage>=1->"безубыток";else->"исходный"},style=MaterialTheme.typography.bodySmall)
     if(p!=null){
-        VirtualExecutionProgress(p,asset)
+        VirtualExecutionProgress(p,asset,f.hits,info?.virtualHistory)
         Text("VIRTUAL · исполнено целей "+p.hits+" / "+p.targetCount,style=MaterialTheme.typography.labelSmall)
         if(p.status==PaperStatus.OPEN){
             val currentStop=virtualProtectiveStop(p,candidate)
@@ -396,21 +396,26 @@ import org.json.JSONObject
 }
 
 
-@Composable private fun VirtualExecutionProgress(p:PaperPosition,asset:String){
+@Composable internal fun VirtualExecutionProgress(p:PaperPosition,asset:String,forecastHits:Int,history:VirtualExecutionHistory?){
     fun fmt(n:Double)=BigDecimal.valueOf(n).setScale(8,java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
     TradeVisualCard("Ход сделки VIRTUAL"){
         Text("Вход исполнен: "+fmt(p.quantity)+" "+asset,style=MaterialTheme.typography.bodySmall,color=Positive)
         val book=BookExecution.usesBook(p.id)
+        if(forecastHits.coerceAtMost(p.targetCount)>p.hits){
+            Text("Рынок достиг TP "+forecastHits.coerceAtMost(p.targetCount)+"/"+p.targetCount+" · VIRTUAL исполнено "+p.hits+"/"+p.targetCount,color=Amber,style=MaterialTheme.typography.titleSmall)
+            Text("Достижение цены прогноза не подтверждает исполнение объёма. Ниже — сохранённый журнал модели.",style=MaterialTheme.typography.labelSmall)
+        }
         for(i in 0 until p.targetCount){
             val planned=p.targetQuantity(i)
             if(planned<=0)continue
             val complete=i<p.hits
-            val partial=if(book&&p.status==PaperStatus.OPEN&&!complete)BookExecution.trancheFilled(p,i)else 0.0
+            val recorded=history?.fills?.filter{it.kind=="TP"+(i+1)}?.sumOf{it.quantity}
+            val partial=if(complete)planned else recorded?.coerceIn(0.0,planned)?:if(book&&p.status==PaperStatus.OPEN)BookExecution.trancheFilled(p,i)else 0.0
             val label=when{
                 complete->"Исполнен"
                 p.status==PaperStatus.UNVERIFIED->"Требуется сверка"
-                p.status==PaperStatus.CLOSED->"Не подтверждён полный TP"
                 partial>0->"Частично исполнен"
+                p.status==PaperStatus.CLOSED->"Не исполнен полностью"
                 else->"Ожидает"
             }
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
@@ -422,7 +427,26 @@ import org.json.JSONObject
         }
         Text("Остаток: "+fmt(p.remaining)+" "+asset,style=MaterialTheme.typography.bodySmall)
         Text("Реализованный P&L: "+fmt(p.realized)+" USDT",color=if(p.realized>=0)Positive else Negative,style=MaterialTheme.typography.bodyMedium)
-        Text("Комиссии: "+fmt(p.fees)+" USDT",style=MaterialTheme.typography.bodySmall)
+        Text("Комиссии: "+fmt(p.fees)+" USDT · уже учтены в P&L",style=MaterialTheme.typography.bodySmall)
+        if(book){
+            val fills=history?.fills.orEmpty()
+            if(fills.isNotEmpty()){
+                HorizontalDivider(color=CoreBorder)
+                Text("Журнал исполнений · модель стакана",style=MaterialTheme.typography.titleSmall)
+                val sign=if(p.side==Side.LONG)1 else -1
+                val fmtTime=java.text.SimpleDateFormat("dd.MM HH:mm:ss.SSS",java.util.Locale.getDefault())
+                fills.forEach{fill->
+                    val net=if(fill.kind=="ENTRY")-fill.fee else sign*(fill.price-p.entry)*fill.quantity-fill.fee
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(fill.kind+" · "+fmt(fill.quantity)+" "+asset,style=MaterialTheme.typography.labelMedium);Text(fmt(net)+" $",color=if(net>=0)Positive else Negative,style=MaterialTheme.typography.labelMedium)}
+                    Text("Цена "+fmt(fill.price)+" · комиссия "+fmt(fill.fee)+" $ · "+fmtTime.format(java.util.Date(fill.time)),style=MaterialTheme.typography.labelSmall)
+                }
+                val sum=fills.sumOf{fill->if(fill.kind=="ENTRY")-fill.fee else sign*(fill.price-p.entry)*fill.quantity-fill.fee}
+                Text("Итого по исполнениям: "+fmt(sum)+" USDT",style=MaterialTheme.typography.titleSmall,color=if(sum>=0)Positive else Negative)
+                if(kotlin.math.abs(sum-p.realized)>1e-7)Text("P&L исполнений отличается от сохранённого результата; требуется сверка.",color=Amber,style=MaterialTheme.typography.labelSmall)
+                if(history?.state=="VERIFIED")Text("Funding: "+fmt(history.funding?:0.0)+" USDT · сверено",style=MaterialTheme.typography.labelSmall)
+                else if(history?.state=="PENDING")Text("Funding: "+history.reason,color=Amber,style=MaterialTheme.typography.labelSmall)
+            }else Text("Журнал исполнений недоступен · исторический результат не пересчитывается без доказательств.",style=MaterialTheme.typography.labelSmall,color=Amber)
+        }
         if(p.status==PaperStatus.CLOSED)Text("Закрыта · "+(p.closeReason?:"причина не записана"),style=MaterialTheme.typography.labelSmall)
         if(p.status==PaperStatus.UNVERIFIED)Text("Последнее известное состояние, не окончательный результат.",color=Amber,style=MaterialTheme.typography.labelSmall)
     }
