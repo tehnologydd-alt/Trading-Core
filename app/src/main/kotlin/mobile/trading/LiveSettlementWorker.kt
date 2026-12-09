@@ -40,14 +40,27 @@ internal class LiveSettlementWorker(private val context:Context){
 }
 @Composable internal fun LiveVerifiedResults(context:Context){
     var results by remember{mutableStateOf<List<JSONObject>>(emptyList())}
+    var quality by remember{mutableStateOf<Map<Int,List<BigDecimal>>>(emptyMap())}
     LaunchedEffect(context){
         while(true){
-            results=withContext(Dispatchers.IO){
+            val loaded=withContext(Dispatchers.IO){
                 try{
                     val (api,key)=DemoVault(context,AccountEnvironment.LIVE).read()
-                    try{LiveCycleDb(context).use{it.settlements(demoFingerprint(api)).values.toList()}}finally{key.fill(0)}
-                }catch(e:CancellationException){throw e}catch(_:Exception){emptyList()}
+                    try{
+                        val account=demoFingerprint(api)
+                        val ledger=TradingRuntime.get(context).ledger
+                        LiveCycleDb(context).use{db->
+                            val groups=db.autoSettlements(account).mapNotNull{(id,r)->
+                                val d=ledger.qualityDecision(id)?:return@mapNotNull null
+                                val net=r.optString("net").toBigDecimalOrNull()?:return@mapNotNull null
+                                d.liveMinimum to net
+                            }.groupBy({it.first},{it.second})
+                            db.settlements(account).values.toList() to groups
+                        }
+                    }finally{key.fill(0)}
+                }catch(e:CancellationException){throw e}catch(_:Exception){emptyList<JSONObject>() to emptyMap<Int,List<BigDecimal>>()}
             }
+            results=loaded.first;quality=loaded.second
             delay(5000)
         }
     }
@@ -68,6 +81,15 @@ internal class LiveSettlementWorker(private val context:Context){
             CumulativeNetChart(verified.sortedBy{it.optLong("closed")}.map{it.getString("net").toDouble()},"Сверенный накопленный P&L · LIVE")
         }
         Text("Только связанные полностью сверенные сделки, не весь счёт Binance.",style=MaterialTheme.typography.labelSmall)
+        HorizontalDivider()
+        Text("LIVE AUTO · результаты по порогу качества",style=MaterialTheme.typography.titleMedium)
+        if(quality.isEmpty())Text("Нет новых сверенных автоматических сделок с сохранённым порогом.")
+        quality.toSortedMap().forEach{(minimum,values)->
+            val net=values.fold(BigDecimal.ZERO){a,b->a+b}
+            Text((if(minimum==0)"Без фильтра" else "От "+minimum+"/100")+" · "+values.size+" сделок")
+            Text("Win rate "+String.format(java.util.Locale.US,"%.1f",100.0*values.count{it.signum()>0}/values.size)+"% · P&L "+net.stripTrailingZeros().toPlainString()+" USDT",color=if(net.signum()>=0)Positive else Negative)
+        }
+        Text("Ручные сделки не включены в группы автофильтра.",style=MaterialTheme.typography.labelSmall)
         results.sortedByDescending{it.optLong("checked")}.take(10).forEach{r->
             HorizontalDivider()
             Text(r.optString("symbol")+" · "+if(r.optString("status")=="VERIFIED")r.optString("net")+" USDT" else "Сверка ожидается",style=MaterialTheme.typography.bodySmall)

@@ -94,3 +94,18 @@ data class ForecastQuality(val measured:Long,val parts:List<Double?>,val sample:
         }
     }
 }
+
+
+/** Frozen observation at the market entry, not a calibrated win probability. Zero means filter off. */
+data class EntryQualityDecision(val score:Int?,val measured:Long?,val virtualMinimum:Int,val liveMinimum:Int){
+    init{require(score==null||score in 0..100);require(virtualMinimum in 0..100&&liveMinimum in 0..100)}
+    val virtualAllowed get()=QualityEntryFilter.allows(score,virtualMinimum)
+    val liveAllowed get()=QualityEntryFilter.allows(score,liveMinimum)
+}
+object QualityEntryFilter{
+    fun allows(score:Int?,minimum:Int):Boolean{
+        require(minimum in 0..100)
+        return minimum==0||(score!=null&&score>=minimum)
+    }
+    fun displayScore(full:Double?):Int?=full?.takeIf{it.isFinite()&&it in 0.0..100.0}?.let{kotlin.math.floor(it+0.5).toInt()}
+}

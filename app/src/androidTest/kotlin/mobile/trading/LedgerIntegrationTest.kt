@@ -11,6 +11,73 @@ import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class LedgerIntegrationTest {
+    @Test fun qualityThresholdSeparatesWalletAndControlAndSurvivesRestore(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val name="integration-quality-entry.db";val file=context.getDatabasePath(name)
+        SQLiteDatabase.deleteDatabase(file)
+        val backup=File.createTempFile("quality-entry-",".db",context.cacheDir)
+        var ledger=SqlLedger(context,name)
+        try{
+            val manager=PaperManager(ledger)
+            manager.newAccount(100.0)
+            manager.configureRisk(RiskPolicy(maxNotional=20.0,leverage=1,dailyLoss=30.0,sizing=PositionSizing.AMOUNT,targetCount=1))
+            manager.setEnabled(true)
+            assertEquals(0,ledger.qualityMinimum("VIRTUAL"))
+            assertEquals(0,ledger.qualityMinimum("LIVE"))
+            ledger.setQualityMinimum("VIRTUAL",60)
+            ledger.setQualityMinimum("LIVE",70)
+            val tracker=ForecastTracker(ledger)
+            fun d(s:String)=s.toBigDecimal()
+            val rules=VirtualSymbolRules(d("0.1"),d("0.1"),d("10000"),d("0.001"),d("0.001"),d("100"),d("0.001"),d("0.001"),d("50"),d("5"))
+            fun candidate(id:String,asset:String)=Candidate("book:"+id,SignalKey(asset,60000,Setup.BREAKOUT,Phase.RANGE,Side.LONG),100,100.0,90.0,listOf(110.0,120.0,130.0))
+            fun book(at:Long,bid:Double,ask:Double)=BookSnapshot(at,at,listOf(Level(bid,10.0)),listOf(Level(ask,10.0)))
+            val low=candidate("quality-low","BTCUSDT")
+            assertNotNull(tracker.publish(low,200))
+            ledger.trackingTransaction{saveQuality(low.id,ForecastQuality(200,List(6){55.0}))}
+            tracker.onTrade("BTCUSDT",MarketTrade(1,202,100.0,1.0,false),book(201,99.9,100.0),202,rules)
+            assertEquals(55,ledger.qualityDecision(low.id)!!.score)
+            assertFalse(ledger.liveAutoQualityAllows(low.id))
+            assertEquals(VirtualEntryResult.QUALITY_CONTROL_OPENED,ledger.trackingTransaction{virtualEntry(low.id)})
+            assertNotNull(ledger.trackingTransaction{(this as VirtualEvidenceTransaction).shadowPosition(low.id)})
+            assertTrue(manager.snapshot().second.isEmpty())
+            assertEquals(100.0,manager.snapshot().first.balance,0.000001)
+            tracker.onBook("BTCUSDT",book(204,110.0,110.1),204,rules,MarketTrade(2,204,110.0,1.0,false))
+            val job=checkNotNull(ledger.nextFundingJob(100000))
+            assertEquals(low.id,job.position.id)
+            ledger.settleFunding(job,emptyList(),100000)
+            assertEquals(100.0,manager.snapshot().first.balance,0.000001)
+            assertTrue(ledger.qualityCohorts().single().verified==1)
+            assertTrue(ledger.qualityCohorts().single().controlNet>0)
+            assertTrue(ledger.trackingTransaction{qualityExperience(low.key,Long.MAX_VALUE)}.any{it.outcome.id==low.id})
+            tracker.onTrade("BTCUSDT",MarketTrade(3,205,130.0,1.0,false))
+            val high=candidate("quality-high","ETHUSDT")
+            assertNotNull(tracker.publish(high,300))
+            ledger.trackingTransaction{saveQuality(high.id,ForecastQuality(300,List(6){75.0}))}
+            tracker.onTrade("ETHUSDT",MarketTrade(4,302,100.0,1.0,false),book(301,99.9,100.0),302,rules)
+            assertEquals(VirtualEntryResult.OPENED,ledger.trackingTransaction{virtualEntry(high.id)})
+            assertNotNull(manager.snapshot().second.singleOrNull{it.id==high.id})
+            assertTrue(ledger.qualityDecision(high.id)!!.virtualAllowed)
+            assertTrue(ledger.liveAutoQualityAllows(high.id))
+            ledger.setQualityMinimum("LIVE",80)
+            assertFalse(ledger.liveAutoQualityAllows(high.id)) // changed policy never rewrites historical decisions
+            val unknown=candidate("quality-unknown","SOLUSDT")
+            assertNotNull(tracker.publish(unknown,400))
+            tracker.onTrade("SOLUSDT",MarketTrade(5,402,100.0,1.0,false),book(401,99.9,100.0),402,rules)
+            assertNull(ledger.qualityDecision(unknown.id)!!.score)
+            assertEquals(VirtualEntryResult.QUALITY_CONTROL_OPENED,ledger.trackingTransaction{virtualEntry(unknown.id)})
+            assertFalse(ledger.liveAutoQualityAllows(unknown.id))
+            ledger.snapshotTo(backup)
+            ledger.setQualityMinimum("VIRTUAL",90)
+            ledger.restoreSnapshot(backup,setOf("BTCUSDT","ETHUSDT","SOLUSDT"))
+            assertEquals(60,ledger.qualityMinimum("VIRTUAL"))
+            assertEquals(80,ledger.qualityMinimum("LIVE"))
+            assertEquals(55,ledger.qualityDecision(low.id)!!.score)
+            ledger.close();ledger=SqlLedger(context,name)
+            assertEquals(60,ledger.qualityMinimum("VIRTUAL"))
+            assertEquals(3,ledger.qualityCohorts().sumOf{it.signals})
+        }finally{ledger.close();backup.delete();SQLiteDatabase.deleteDatabase(file)}
+    }
+
     @Test fun financialRejectionDoesNotEraseAnalyticalForecast(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val name="integration-forecast-without-trade.db";val file=context.getDatabasePath(name)
@@ -237,6 +304,8 @@ class LedgerIntegrationTest {
             add(43,key.copy(version="other"))
             add(44,key,3000)
             add(45,key,1000,OutcomeMode.SHADOW)
+            ledger.writableDatabase.execSQL("DROP TABLE quality_entry_decision")
+            ledger.writableDatabase.execSQL("DROP TABLE quality_entry_policy")
             ledger.writableDatabase.execSQL("DROP TABLE virtual_auto_withdrawal")
             ledger.writableDatabase.execSQL("DROP TABLE virtual_withdrawal")
             ledger.writableDatabase.execSQL("DROP TABLE risk_trade_loss")
@@ -257,7 +326,7 @@ class LedgerIntegrationTest {
             val q=ForecastQuality(2000,List(5){80.0}+null).withWeightedExperience(rows)
             assertNotNull(q.score)
             assertEquals(43,q.sample)
-            assertEquals(26,ledger.writableDatabase.version)
+            assertEquals(27,ledger.writableDatabase.version)
         }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
     }
     @Test fun prospectivePreEntryScoreUsesFrozenProfileAndRollsBack(){
@@ -709,7 +778,7 @@ class LedgerIntegrationTest {
             assertFalse(ledger.pendingEvents().any{it.seq==first.seq})
             ledger.snapshotTo(copy)
             SQLiteDatabase.openDatabase(copy.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{db->
-                assertEquals(26,db.version)
+                assertEquals(27,db.version)
                 db.rawQuery("SELECT COUNT(*) FROM virtual_deposit",null).use{c->assertTrue(c.moveToFirst());assertEquals(1,c.getInt(0))}
             }
             ledger.close();ledger=SqlLedger(context,dbName)
@@ -764,6 +833,8 @@ class LedgerIntegrationTest {
             SQLiteDatabase.openDatabase(file.absolutePath,null,SQLiteDatabase.OPEN_READWRITE).use{db->
                 val names=db.rawQuery("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'event_%'",null).use{c->buildList{while(c.moveToNext())add(c.getString(0))}}
                 names.forEach{db.execSQL("DROP TRIGGER "+it)}
+                db.execSQL("DROP TABLE quality_entry_decision")
+                db.execSQL("DROP TABLE quality_entry_policy")
                 db.execSQL("DROP TABLE virtual_auto_withdrawal")
                 db.execSQL("DROP TABLE virtual_withdrawal")
                 db.execSQL("DROP TABLE risk_trade_loss")

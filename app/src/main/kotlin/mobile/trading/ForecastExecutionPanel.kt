@@ -45,6 +45,7 @@ import org.json.JSONObject
         p==null&&entryAudit==VirtualEntryResult.RETRY_EXPIRED->"Вход пропущен · время истекло"
         p==null&&entryAudit==VirtualEntryResult.RETRY_CANCELLED->"Вход не состоялся · отменён"
         p==null&&entryAudit==VirtualEntryResult.SHADOW_OPENED->"Теневой контроль"
+        p==null&&info?.qualityDecision?.virtualAllowed==false->"Контроль качества · без капитала"
         p==null->"Не открывалась"
         p.status==PaperStatus.OPEN->"Открыта · симуляция"
         p.status==PaperStatus.UNVERIFIED->"Разрыв данных"
@@ -53,6 +54,15 @@ import org.json.JSONObject
     HorizontalDivider()
     if(info!=null&&f.open)AmountCalculatorPanel(f,info,liveRules,demoRules,selectedMode)
     Text("Фактическое исполнение · отдельно от расчёта",style=MaterialTheme.typography.titleMedium)
+    info?.qualityDecision?.let{d->
+        Text("Качество на входе: "+(d.score?.let{it.toString()+"/100"}?:"нет полной оценки"),style=MaterialTheme.typography.titleSmall,color=CoreLightBlue)
+        Text("VIRTUAL: "+(if(d.virtualMinimum==0)"без порога" else "от "+d.virtualMinimum+" · "+(if(d.virtualAllowed)"прошёл" else "контроль")),style=MaterialTheme.typography.labelSmall)
+        Text("LIVE AUTO: "+(if(d.liveMinimum==0)"без порога" else "от "+d.liveMinimum+" · "+(if(d.liveAllowed)"прошёл" else "не прошёл")),style=MaterialTheme.typography.labelSmall)
+    }
+    info?.qualityControl?.let{p->
+        Text("Контрольная симуляция · "+(when(p.status){PaperStatus.OPEN->"открыта";PaperStatus.CLOSED->"закрыта";PaperStatus.UNVERIFIED->"разрыв данных"})+" · TP "+p.hits+"/"+p.targetCount,style=MaterialTheme.typography.bodySmall,color=CoreLightBlue)
+        Text("Контрольный P&L "+price(p.realized)+" USDT · вне баланса",style=MaterialTheme.typography.labelSmall)
+    }
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
         Text("VIRTUAL");Text(virtualText,color=if(p?.status==PaperStatus.OPEN)Positive else if(p?.status==PaperStatus.UNVERIFIED)Amber else MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.labelMedium)
     }
@@ -75,6 +85,7 @@ import org.json.JSONObject
         val reason=when(entryAudit){
             VirtualEntryResult.OPENED,VirtualEntryResult.ALREADY_OPEN->"Вход зарегистрирован · позиция недоступна"
             VirtualEntryResult.SHADOW_OPENED->"Фильтр: отдельная контрольная симуляция без влияния на баланс"
+            VirtualEntryResult.QUALITY_CONTROL_OPENED->"Порог качества не пройден: отдельная контрольная симуляция без влияния на баланс"
             VirtualEntryResult.DISABLED->"Виртуальный автовход выключен"
             VirtualEntryResult.FILTER_SHADOW->"Фильтр направил прогноз в контроль"
             VirtualEntryResult.NO_FRESH_BOOK->"Стакан устарел"

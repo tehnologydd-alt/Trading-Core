@@ -42,7 +42,7 @@ internal class DemoExecutionArchive(context:Context):SQLiteOpenHelper(context.ap
         }}
     }
 }
-internal data class ForecastExecution(val paper:PaperPosition?,val demo:JSONObject?,val fills:List<DemoFill>,val settlement:JSONObject?=null,val virtualEntry:VirtualEntryResult?=null,val live:LiveCycleRecord?=null,val liveSettlement:JSONObject?=null,val liveTargets:Map<String,LiveJournalRow> = emptyMap(),val virtualPreview:VirtualChartBudget?=null,val liveTest:LiveOrderPlan?=null,val demoPolicy:RiskPolicy?=null,val livePolicy:RiskPolicy?=null)
+internal data class ForecastExecution(val paper:PaperPosition?,val demo:JSONObject?,val fills:List<DemoFill>,val settlement:JSONObject?=null,val virtualEntry:VirtualEntryResult?=null,val live:LiveCycleRecord?=null,val liveSettlement:JSONObject?=null,val liveTargets:Map<String,LiveJournalRow> = emptyMap(),val virtualPreview:VirtualChartBudget?=null,val liveTest:LiveOrderPlan?=null,val demoPolicy:RiskPolicy?=null,val livePolicy:RiskPolicy?=null,val qualityDecision:EntryQualityDecision?=null,val qualityControl:PaperPosition?=null)
 internal fun loadForecastExecutions(context:Context,ledger:SqlLedger,ids:Set<String>):Map<String,ForecastExecution>{
     if(ids.isEmpty())return emptyMap()
     val (paper,audit,budget)=ledger.trackingTransaction{
@@ -50,6 +50,7 @@ internal fun loadForecastExecutions(context:Context,ledger:SqlLedger,ids:Set<Str
         val now=System.currentTimeMillis()
         Triple(ids.associateWith{tx.paperPosition(it)},ids.associateWith{virtualEntry(it)},VirtualChartBudget(tx.paperAccount(),tx.riskPolicy(),tx.closedNetSince(now/86_400_000L*86_400_000L),now))
     }
+    val quality=ledger.trackingTransaction{val tx=this as VirtualEvidenceTransaction;ids.associateWith{val d=entryQuality(it);d to (if(d?.virtualAllowed==false)tx.shadowPosition(it)else null)}}
     val demoPolicy=runCatching{DemoRiskStore(context,{budget.policy}).read()}.getOrNull()
     val livePolicy=runCatching{LivePreparationStore(context).risk.read()}.getOrNull()
     val live=runCatching{
@@ -71,6 +72,6 @@ internal fun loadForecastExecutions(context:Context,ledger:SqlLedger,ids:Set<Str
         }
         val cycle=live?.first?.get(id)
         val targets=cycle?.let{r->runCatching{LiveOrderJournal(context).use{it.cycleTargets(r)}}.getOrDefault(emptyMap())}.orEmpty()
-        ForecastExecution(paper[id],s,fills,s?.let{settlements.settlement(it.getString("account"),id)},audit[id],cycle,live?.second?.get(id),targets,budget,live?.third?.get(id),demoPolicy,livePolicy)
+        ForecastExecution(paper[id],s,fills,s?.let{settlements.settlement(it.getString("account"),id)},audit[id],cycle,live?.second?.get(id),targets,budget,live?.third?.get(id),demoPolicy,livePolicy,quality[id]?.first,quality[id]?.second)
     }}}
 }

@@ -20,6 +20,7 @@ import java.math.BigDecimal
     DemoRiskPanel(store.risk,"LIVE",snapshot,stale,visual){count->
         LiveVisualCyclePanel(visual,visualError,count)
     }
+    QualityEntryPanel(TradingRuntime.get(context).ledger,"LIVE")
     LiveEntryControlPanel(context)
     TradeVisualCard("Режим входа LIVE"){
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){

@@ -79,6 +79,9 @@ internal class LiveCycleDb(context:Context,databaseName:String="live_cycles.db")
     fun settlements(account:String):Map<String,JSONObject> = readableDatabase.rawQuery("SELECT signal,result FROM settlements WHERE account=?",arrayOf(account)).use{c->buildMap{
         while(c.moveToNext())put(c.getString(0),JSONObject(c.getString(1)))
     }}
+    fun autoSettlements(account:String):Map<String,JSONObject> = readableDatabase.rawQuery("SELECT s.signal,s.result FROM settlements s JOIN cycles c ON c.account=s.account AND c.signal=s.signal WHERE s.account=? AND c.mode='AUTO' AND s.status='VERIFIED'",arrayOf(account)).use{c->buildMap{
+        while(c.moveToNext())put(c.getString(0),JSONObject(c.getString(1)))
+    }}
     fun nextSettlement(account:String):LiveCycleRecord?=rows("account=? AND phase='DONE' AND NOT EXISTS (SELECT 1 FROM settlements a WHERE a.account=cycles.account AND a.signal=cycles.signal AND a.status='VERIFIED')",arrayOf(account)," ORDER BY COALESCE((SELECT checked FROM settlements a WHERE a.account=cycles.account AND a.signal=cycles.signal),0) ASC").firstOrNull{it.state.filled.signum()>0}
     fun saveSettlement(record:LiveCycleRecord,result:JSONObject){
         val status=result.getString("status")

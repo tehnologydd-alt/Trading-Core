@@ -110,7 +110,7 @@ internal class LiveEntryCoordinator(private val runtime:TradingRuntime){
             LiveEntryQueueDb(context).use{db->
                 val rows=runtime.tracker.list(limit=100).filter{LiveEntryQueuePolicy.eligible(it,now,selection.armedAt.takeIf{v->v>0})&&it.candidate.key.asset in runtime.portfolio.favorites.value}
                 if(selection.manual!=null)rows.singleOrNull{it.candidate.id==selection.manual&&!db.seen(account,it.candidate.id)}
-                else rows.filterNot{db.seen(account,it.candidate.id)}.maxByOrNull{it.enteredAt?:0}
+                else rows.filter{runtime.ledger.liveAutoQualityAllows(it.candidate.id)}.filterNot{db.seen(account,it.candidate.id)}.maxByOrNull{it.enteredAt?:0}
             }
         }
         if(selected==null){if(selection.manual!=null){LiveEntryControl.consume(selection.generation);LiveEntryControl.note(selection.generation,"Прогноз устарел или уже проверен")};return}
@@ -126,6 +126,7 @@ internal class LiveEntryCoordinator(private val runtime:TradingRuntime){
                 check(LiveEntryControl.state.value.generation==selection.generation&&runtime.wantsMonitoring()&&runtime.status.value.running&&LivePreparationStore(context).mode()==mode&&!FullBackup.blocked(context)){"Разрешение входа отозвано"}
                 val current=runtime.ledger.trackingTransaction{tracked(signal)}
                 check(current!=null&&LiveEntryQueuePolicy.eligible(current,System.currentTimeMillis(),selection.armedAt.takeIf{it>0})){"Прогноз устарел"}
+                check(mode!="AUTO"||runtime.ledger.liveAutoQualityAllows(signal)){"LIVE: порог качества не пройден или изменён"}
             }
             check(result.intentId==LiveIntentIdentity.forSignal(account,signal)){"Ключ LIVE изменён"}
             withContext(Dispatchers.IO){
