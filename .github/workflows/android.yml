@@ -118,6 +118,7 @@ jobs:
           grep -Eq 'OK \([0-9]+ tests?\)' instrumentation.log
           # Capture real debug app screens on the same isolated emulator, without exchange credentials.
           mkdir -p visual-check
+          adb pull /sdcard/Android/data/mobile.trading.core/files/overview-visual visual-check/overview-fixtures || echo "Overview fixture screenshots unavailable" >> visual-check/status.txt
           adb pull /sdcard/Android/data/mobile.trading.core/files/trading-visual visual-check/trading-fixtures || echo "Trading fixture screenshots unavailable" >> visual-check/status.txt
           # Screens rendered by real Compose components with deterministic test fixtures.
           adb pull /sdcard/Android/data/mobile.trading.core/files/history-visual visual-check/history-fixtures || echo "History fixture screenshots unavailable" >> visual-check/status.txt
@@ -143,6 +144,10 @@ jobs:
             sleep 2
           }
           capture 01-overview
+          if tap_label "Система" first; then capture 01-overview-system; fi
+          if tap_label "Рынок" first; then :; fi
+          if tap_label "DEMO" first; then capture 01-overview-demo; fi
+          if tap_label "LIVE" first; then :; fi
           if tap_label 'Прогнозы'; then capture 02-forecasts; else echo 'Could not open forecasts' >> visual-check/status.txt; fi
           if tap_label 'Торговля'; then
             capture 03-trading
