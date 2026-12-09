@@ -7,7 +7,7 @@ import core.*
 import kotlinx.coroutines.*
 import java.math.BigDecimal
 
-@Composable internal fun RiskPanel(manager:PaperManager,account:PaperAccount?=null,onChanged:()->Unit={}){
+@Composable internal fun RiskPanel(manager:PaperManager,account:PaperAccount?=null,onChanged:()->Unit={},showWallet:Boolean=true){
     var saved by remember(manager){mutableStateOf<RiskPolicy?>(null)}
     var draft by remember(manager){mutableStateOf<RiskPolicy?>(null)}
     var amount by remember(manager){mutableStateOf("")}
@@ -23,8 +23,8 @@ import java.math.BigDecimal
     error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
     val p=draft?:return
     SimpleTradeSettings("VIRTUAL",p,amount,loss,account?.balance?.let{BigDecimal.valueOf(it)},account?.available?.let{BigDecimal.valueOf(it)},false,busy,{amount=it},{loss=it},{draft=it}){
-        TextButton(onClick={wallet=!wallet}){Text(if(wallet)"Скрыть кошелёк" else "Изменить капитал")}
-        if(wallet)WalletPanel(manager,account,onChanged)
+        if(showWallet){TextButton(onClick={wallet=!wallet}){Text(if(wallet)"Скрыть кошелёк" else "Изменить капитал")}
+        if(wallet)WalletPanel(manager,account,onChanged)}
     }
     TradeProtectionDetails(p,busy,{draft=it},false)
     val m=tradeInput(amount,1.0);val l=tradeInput(loss,0.01)
