@@ -44,7 +44,7 @@ internal fun signedStat(v:Double)=(if(v>0)"+" else "")+money(v)
                 Text("Капитал и динамика",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
                 StatusPill("USDT",CoreLightBlue)
             }
-            Text("Старт + закрытый P&L",style=MaterialTheme.typography.labelMedium,color=muted)
+            Text("Старт + закрытый P&L · USDT",style=MaterialTheme.typography.labelMedium,color=muted)
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 Text(last?.let(::money)?:"—",Modifier.weight(1f),style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
                 Column(horizontalAlignment=Alignment.End){
@@ -190,7 +190,7 @@ internal fun signedStat(v:Double)=(if(v>0)"+" else "")+money(v)
     Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
             Text(label,Modifier.weight(1f),style=MaterialTheme.typography.labelMedium,color=muted)
-            Text(value?.let{signedStat(it)+unit}?:"—",color=tint,style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.SemiBold)
+            Text(value?.let{(if(unit=="%")money(it) else signedStat(it))+unit}?:"—",color=tint,style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.SemiBold)
         }
         Box(Modifier.fillMaxWidth().height(6.dp).background(CoreBorder,RoundedCornerShape(4.dp))){
             val fraction=if(value==null||scale<=0)0f else (kotlin.math.abs(value)/scale).coerceIn(0.0,1.0).toFloat()
