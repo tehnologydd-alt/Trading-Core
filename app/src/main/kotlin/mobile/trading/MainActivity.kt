@@ -246,7 +246,7 @@ private enum class Screen(val title: String) {
                         "VIRTUAL"->{
                             var quality by rememberSaveable{mutableStateOf(false)}
                             CoreSegments(listOf("Статистика","Качество стратегий"),if(quality)"Качество стратегий" else "Статистика"){quality=it=="Качество стратегий"}
-                            if(quality)StrategyQualityPanel(runtime.ledger) else {VirtualQualityCohorts(runtime.ledger);StatisticsPanel(stats)}
+                            if(quality)StrategyQualityPanel(runtime.ledger) else StatisticsPanel(stats){generation->VirtualQualityCohorts(runtime.ledger,generation)}
                         }
                         "DEMO"->DemoClosedHistory(runtime.context)
                         "LIVE"->{
