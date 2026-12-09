@@ -113,8 +113,9 @@ internal fun tradeSigned(n:Double?):String=n?.takeIf{it.isFinite()}?.let{(if(it>
 @Composable internal fun rememberTradingProfile(mode:String,ledger:SqlLedger,read:()->RiskPolicy):Pair<RiskPolicy?,Int?>{
     var p by remember(mode){mutableStateOf<RiskPolicy?>(null)}
     var q by remember(mode){mutableStateOf<Int?>(null)}
+    val latestRead by rememberUpdatedState(read)
     LaunchedEffect(mode,ledger){while(isActive){
-        try{val result=withContext(Dispatchers.IO){read() to if(mode=="DEMO")null else ledger.qualityMinimum(mode)};p=result.first;q=result.second}
+        try{val result=withContext(Dispatchers.IO){latestRead() to if(mode=="DEMO")null else ledger.qualityMinimum(mode)};p=result.first;q=result.second}
         catch(e:CancellationException){throw e}catch(_:Exception){p=null;q=null}
         delay(2000)
     }}
