@@ -96,7 +96,7 @@ import org.json.JSONObject
             VirtualEntryResult.FIXED_DAILY_LIMIT->"Фиксированная маржа: превышен остаток дневного лимита"
             VirtualEntryResult.FIXED_LIQUIDITY->"Фиксированная маржа: недостаточно объёма на лучшей цене"
             VirtualEntryResult.FIXED_SYMBOL_LIMIT->"Фиксированная маржа: превышен лимит объёма контракта"
-            VirtualEntryResult.NET_RR_TOO_LOW->"Вход отклонён: чистое R:R ниже установленного порога после комиссий"
+            VirtualEntryResult.NET_RR_TOO_LOW->"Исторический отказ: прежний порог R:R (отменён в новой версии)"
             VirtualEntryResult.TRADE_LOSS_OR_TP1->"Вход отклонён: превышен лимит убытка или TP1 не покрывает исходный риск"
             VirtualEntryResult.PORTFOLIO_RISK->"Дневной лимит с учётом резерва открытых позиций"
             VirtualEntryResult.LIQUIDATION_BEFORE_STOP->"По модели ликвидация наступает до SL или на его уровне"
@@ -369,7 +369,6 @@ import org.json.JSONObject
         CompactTradeResult(plan.estimate,plan.stop,plan.quantity,asset)
         val refusal=TradeBudget.refusal(plan.estimate,policy)
         if(refusal!=null)Text(refusal,color=Negative)
-        if(!NetRewardRisk.passes(plan.estimate,policy.minNetRR))Text("Вход отклонён: R:R ниже 1 : "+fmt(d(policy.minNetRR),2),color=Negative)
         if(source!="VIRTUAL"&&d(policy.maxNotional)*BigDecimal(policy.leverage)>BigDecimal("1000"))Text("Номинал превышает предел 1000 USDT.",color=Amber)
         if(policy.leverage>1&&liquidationReached(plan.entry.toDouble(),policy.leverage,c.key.side,fee.toDouble(),plan.stop.toDouble()))Text("По модели ликвидация возможна раньше SL.",color=Amber)
         var details by remember(c.id,source){mutableStateOf(false)}

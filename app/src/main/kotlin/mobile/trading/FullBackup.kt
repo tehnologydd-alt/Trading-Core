@@ -50,7 +50,7 @@ internal object FullBackup {
         check(!DemoAutoStore(c).active()){"Есть незавершённые циклы DEMO; резервирование и восстановление заблокированы"}
         check(DemoIntentJournal(c).read()?.let{DemoOrderProtocol.terminal(it.status)}!=false){"Есть незавершённый ручной ордер DEMO"}
     }
-    private fun policy(j:JSONObject)=RiskPolicy(j.getDouble("margin"),j.getDouble("risk"),j.getDouble("daily"),j.getInt("positions"),true,j.getInt("leverage"),j.optInt("targetCount",0),PositionSizing.valueOf(j.optString("sizing","RISK")),j.optDouble("minNetRR",DEFAULT_MIN_NET_RR).coerceAtLeast(DEFAULT_MIN_NET_RR),j.optDouble("maxTradeLoss",0.0)).also{require(it.maxPositions in 1..3)}
+    private fun policy(j:JSONObject)=RiskPolicy(j.getDouble("margin"),j.getDouble("risk"),j.getDouble("daily"),j.getInt("positions"),true,j.getInt("leverage"),j.optInt("targetCount",0),PositionSizing.valueOf(j.optString("sizing","RISK")),0.0,j.optDouble("maxTradeLoss",0.0)).also{require(it.maxPositions in 1..3)}
     private fun intent(j:JSONObject)=DemoIntent(j.getString("id"),j.getString("symbol"),j.getString("account"),j.getString("status"),j.getString("executed"),j.getString("exchangeId"),j.getString("detail"),j.getString("side"),j.getString("quantity"),j.getString("price"))
     private fun intentJson(i:DemoIntent)=JSONObject().put("id",i.id).put("symbol",i.symbol).put("account",i.account).put("status",i.status).put("executed",i.executed).put("exchangeId",i.exchangeId).put("detail",i.detail).put("side",i.side).put("quantity",i.quantity).put("price",i.price)
     private fun settings(r:TradingRuntime):JSONObject{

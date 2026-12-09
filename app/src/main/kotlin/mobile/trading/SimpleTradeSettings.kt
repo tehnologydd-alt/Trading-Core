@@ -45,8 +45,7 @@ internal fun tradeInput(s:String,min:Double)=s.trim().replace(',','.').toDoubleO
     var expanded by remember{mutableStateOf(false)}
     OutlinedButton(onClick={expanded=!expanded},modifier=Modifier.fillMaxWidth()){Text(if(expanded)"Скрыть подробности" else "Дополнительная защита")}
     if(expanded)TradeVisualCard("Дополнительная защита"){
-        Text("Минимальное R:R")
-        CoreSegments(listOf("1.5","2","3","5"),tradeNumber(p.minNetRR),enabled=!busy){onPolicy(p.copy(minNetRR=it.toDouble()))}
+        Text("R:R рассчитывается в калькуляторе, но не ограничивает вход.",style=MaterialTheme.typography.labelSmall)
         Text("Дневной лимит: "+tradeNumber(p.dailyLoss)+" USDT")
         Slider(p.dailyLoss.toFloat().coerceIn(1f,200f),{onPolicy(p.copy(dailyLoss=it.toDouble()))},valueRange=1f..200f,enabled=!busy)
         Text("Одновременные позиции: "+p.maxPositions)
