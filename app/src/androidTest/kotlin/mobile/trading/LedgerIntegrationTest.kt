@@ -642,6 +642,42 @@ class LedgerIntegrationTest {
             assertNull(ledger.nextFundingJob(600000))
         }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
     }
+    @Test fun ambiguousFundingTerminatesWithoutInventedProfit(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val name="integration-funding-uncertain.db";val file=context.getDatabasePath(name)
+        SQLiteDatabase.deleteDatabase(file)
+        val ledger=SqlLedger(context,name)
+        try{
+            val c=Candidate("book:uncertain-funding",SignalKey("BTCUSDT",60000,Setup.BREAKOUT,Phase.RANGE,Side.LONG),10000,100.0,90.0,listOf(110.0,120.0,130.0))
+            ForecastCoordinator(ledger).register(c)
+            val p=PaperPosition(c.id,c.key.asset,Side.LONG,20000,100.0,1.0,.0005,targetPlan=listOf(1.0))
+            ledger.trackingTransaction{
+                val tx=this as VirtualEvidenceTransaction
+                tx.savePaperPosition(p)
+                val b=BookSnapshot(1,40000,listOf(Level(110.0,1.0)),listOf(Level(110.1,1.0)))
+                tx.savePaperPosition(BookExecution.advance(p,c,b,40000){tx.appendVirtualFill(p.id,it)})
+            }
+            val manager=PaperManager(ledger)
+            val before=manager.snapshot().first.balance
+            val job=checkNotNull(ledger.nextFundingJob(500000))
+            ledger.fundingFailure(job,500000,"HTTP temporary")
+            assertNull(ledger.nextFundingJob(510000))
+            val retry=checkNotNull(ledger.nextFundingJob(600000))
+            ledger.settleFunding(retry,listOf(FundingRateRow(40000,0.001,110.0)),600000)
+            val history=StatisticsManager(ledger).executionHistory(listOf(c.id)).getValue(c.id)
+            assertEquals("UNVERIFIED",history.state)
+            assertNull(history.funding)
+            assertEquals(before,manager.snapshot().first.balance,0.000001)
+            assertEquals(0,FilterManager(ledger).rows().single().total)
+            assertNull(ledger.nextFundingJob(800000))
+            assertFalse(manager.cycle().settled)
+            manager.configureAutoWithdrawal(AutoWithdrawal(true,1.0,1.0))
+            assertFalse(manager.tryAutoWithdrawal())
+            manager.withdraw(1.0)
+            assertEquals(before-1.0,manager.snapshot().first.balance,0.000001)
+            assertFalse(manager.cycle().settled)
+        }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
+    }
     @Test fun virtualGateUsesOnlyFinancialSettlementsAndIsolatedShadow(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val name="integration-virtual-gate.db";val file=context.getDatabasePath(name)
