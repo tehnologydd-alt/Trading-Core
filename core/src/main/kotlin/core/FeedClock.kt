@@ -26,6 +26,38 @@ class TopBook(private val depth:Int=20){
     }
 }
 
+/** Track the last actually processed depth event, independently of the UI clock.
+ * Top-N update IDs are not assumed to be consecutive. An observed stale/future
+ * snapshot or a time discontinuity is enough to quarantine execution evidence.
+ */
+class DepthContinuity {
+    var lastFreshTime:Long=0L; private set
+    var interrupted:Boolean=false; private set
+    var interruptions:Int=0; private set
+    var maxDelayMs:Long=0L; private set
+    private fun interrupt(onGap:(Long)->Unit){
+        if(lastFreshTime>0&&!interrupted){
+            interrupted=true
+            interruptions++
+            onGap(lastFreshTime)
+        }
+    }
+    fun observe(book:BookSnapshot,now:Long,onGap:(Long)->Unit):Boolean{
+        maxDelayMs=maxOf(maxDelayMs,(now-book.time).coerceAtLeast(0))
+        if(!BookExecution.fresh(book,now)||book.time<lastFreshTime){
+            interrupt(onGap)
+            return false
+        }
+        if(lastFreshTime>0&&book.time-lastFreshTime>1000L)interrupt(onGap)
+        lastFreshTime=book.time
+        interrupted=false
+        return true
+    }
+    fun check(now:Long,onGap:(Long)->Unit){
+        if(lastFreshTime>0&&now-lastFreshTime>1000L)interrupt(onGap)
+    }
+}
+
 /** Data freshness is independent of transport liveness. A quiet aggTrade stream alone is not a gap. */
 object FeedWatchdog {
     fun tradeFresh(age:Long?):Boolean=age!=null&&age in 0L..5000L
