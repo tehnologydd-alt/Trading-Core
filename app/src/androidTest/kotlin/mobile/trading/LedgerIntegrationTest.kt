@@ -211,6 +211,8 @@ class LedgerIntegrationTest {
                 ledger.trackingTransaction{
                     (this as PaperTransaction).savePaperPosition(PaperPosition(c.id,key.asset,key.side,210,100.0,3.0,.0005,hits=hits,remaining=0.0,realized=net,status=PaperStatus.CLOSED,endedAt=300,exit=100.0,closeReason=reason,targetPlan=plan))
                 }
+                // Descriptive statistics fixture: seed the known settlement independently.
+                ledger.writableDatabase.execSQL("INSERT INTO virtual_filter_result(id,closed,net_r,mode) VALUES(?,?,?,?)",arrayOf<Any>(c.id,300L,net,"WORKING"))
             }
             closed("partial-profit",1,2.0,listOf(1.0,1.0,1.0),"BREAK_EVEN")
             closed("zero",0,0.0,listOf(1.0,1.0,1.0),"STOP")
@@ -305,6 +307,11 @@ class LedgerIntegrationTest {
             add(43,key.copy(version="other"))
             add(44,key,3000)
             add(45,key,1000,OutcomeMode.SHADOW)
+            ledger.writableDatabase.execSQL("DROP TRIGGER execution_epoch_new")
+            ledger.writableDatabase.execSQL("DROP TRIGGER execution_profile_epoch_new")
+            ledger.writableDatabase.execSQL("DROP VIEW current_virtual_result")
+            ledger.writableDatabase.execSQL("DROP TABLE execution_profile_epoch")
+            ledger.writableDatabase.execSQL("DROP TABLE execution_epoch")
             ledger.writableDatabase.execSQL("DROP TABLE quality_entry_decision")
             ledger.writableDatabase.execSQL("DROP TABLE quality_entry_policy")
             ledger.writableDatabase.execSQL("DROP TABLE virtual_auto_withdrawal")
@@ -319,6 +326,12 @@ class LedgerIntegrationTest {
             ledger.writableDatabase.execSQL("DROP TABLE quality_context")
             ledger.writableDatabase.version=18
             ledger.close();ledger=SqlLedger(context,name)
+            assertTrue(ledger.trackingTransaction{qualityExperience(key,2000)}.isEmpty())
+            assertEquals(46 to 0,ledger.executionEvidenceCounts())
+            // Preserve the historical weighting regression on new-epoch fixtures only.
+            add(100,key);add(101,key.copy(side=Side.SHORT))
+            for(i in 102..141)add(i,key.copy(asset="BTCUSDT"))
+            add(142,key.copy(setup=Setup.REVERSAL));add(143,key.copy(version="other"));add(144,key,3000);add(145,key,1000,OutcomeMode.SHADOW)
             val rows=ledger.trackingTransaction{qualityExperience(key,2000)}
             assertEquals(43,rows.size)
             assertEquals(1.0,rows.first().weight,0.00001)
@@ -327,7 +340,7 @@ class LedgerIntegrationTest {
             val q=ForecastQuality(2000,List(5){80.0}+null).withWeightedExperience(rows)
             assertNotNull(q.score)
             assertEquals(43,q.sample)
-            assertEquals(27,ledger.writableDatabase.version)
+            assertEquals(28,ledger.writableDatabase.version)
         }finally{ledger.close();SQLiteDatabase.deleteDatabase(file)}
     }
     @Test fun prospectivePreEntryScoreUsesFrozenProfileAndRollsBack(){
@@ -393,6 +406,7 @@ class LedgerIntegrationTest {
                     if(pending)tx.savePaperPosition(p)
                     tx.savePaperPosition(p.copy(status=PaperStatus.CLOSED,remaining=0.0,realized=2.0,hits=1,endedAt=start+60_000,exit=100.0,closeReason="BREAK_EVEN"))
                 }
+                if(!pending)ledger.writableDatabase.execSQL("INSERT INTO virtual_filter_result(id,closed,net_r,mode) VALUES(?,?,?,?)",arrayOf<Any>(c.id,start+61_000,0.2,"WORKING"))
                 if(archive)ledger.writableDatabase.execSQL("DELETE FROM quality_context WHERE id=? AND kind='PRE_ENTRY_FULL'",arrayOf(c.id))
                 if(model!=2)ledger.writableDatabase.execSQL("UPDATE forecast_quality SET model=? WHERE id=?",arrayOf(model,c.id))
                 return c.id
@@ -618,7 +632,11 @@ class LedgerIntegrationTest {
             ledger.settleFunding(job,rates,500000)
             assertEquals(before-0.2,PaperManager(ledger).snapshot().first.balance,0.000001)
             assertEquals(1,FilterManager(ledger).rows().single().total)
-            assertEquals("VERIFIED",StatisticsManager(ledger).executionHistory(listOf(c.id)).getValue(c.id).state)
+            val history=StatisticsManager(ledger).executionHistory(listOf(c.id)).getValue(c.id)
+            assertEquals("VERIFIED",history.state)
+            val closed=ledger.trackingTransaction{(this as PaperTransaction).paperPosition(c.id)!!}
+            assertEquals(closed.realized,VirtualFundingMath.reconciledNet(closed,history),0.000001)
+            assertEquals(0 to 1,ledger.executionEvidenceCounts())
             ledger.settleFunding(job,rates,600000)
             assertEquals(before-0.2,PaperManager(ledger).snapshot().first.balance,0.000001)
             assertNull(ledger.nextFundingJob(600000))
@@ -634,19 +652,34 @@ class LedgerIntegrationTest {
             val k=SignalKey("BTCUSDT",60000,Setup.BREAKOUT,Phase.RANGE,Side.LONG)
             fun candidate(n:Int)=Candidate("book:gate-"+n,k,n*100L,100.0,90.0,listOf(110.0,120.0,130.0))
             fun close(c:Candidate,net:Double,reason:String="STOP")=PaperPosition(c.id,k.asset,k.side,c.time+1,100.0,1.0,0.0005,remaining=0.0,realized=net,status=PaperStatus.CLOSED,endedAt=c.time+2,exit=90.0,closeReason=reason)
+            fun execute(c:Candidate,shadow:Boolean){
+                val p=PaperPosition(c.id,k.asset,k.side,c.time+1,100.0,1.0,.0005,targetPlan=listOf(1.0))
+                ledger.trackingTransaction{
+                    val tx=this as VirtualEvidenceTransaction
+                    if(shadow)tx.saveShadowPosition(p)else tx.savePaperPosition(p)
+                    val quote=if(shadow)110.0 else 90.0
+                    val b=BookSnapshot(c.time+2,c.time+2,listOf(Level(quote,1.0)),listOf(Level(quote+.1,1.0)))
+                    val next=BookExecution.advance(p,c,b,c.time+2){tx.appendVirtualFill(p.id,it)}
+                    if(shadow)tx.saveShadowPosition(next)else tx.savePaperPosition(next)
+                }
+                val job=checkNotNull(ledger.nextFundingJob(System.currentTimeMillis()+600_000))
+                assertEquals(c.id,job.position.id)
+                ledger.settleFunding(job,emptyList(),System.currentTimeMillis()+600_000)
+                ledger.settleFunding(job,emptyList(),System.currentTimeMillis()+600_001)
+            }
             manager.configure(FilterPolicy(FilterConfig(minBlockMs=0)))
             for(n in 1..3){val c=candidate(n);assertEquals(OutcomeMode.WORKING,coordinator.register(c).route);coordinator.settle(c.id,c.time+2,-1.0)}
             assertEquals(Gate.ACTIVE,coordinator.state(k).gate)
             for(n in 4..6){
                 val c=candidate(n);coordinator.register(c)
-                ledger.trackingTransaction{val tx=this as VirtualEvidenceTransaction;tx.savePaperPosition(close(c,-1.0));tx.savePaperPosition(close(c,-1.0))}
+                execute(c,false)
             }
             assertEquals(Gate.BLOCKED,coordinator.state(k).gate)
             assertEquals(3,manager.rows().single().total)
             val balance=PaperManager(ledger).snapshot().first.balance
             for(n in 7..9){
                 val c=candidate(n);assertEquals(OutcomeMode.SHADOW,coordinator.register(c).route)
-                ledger.trackingTransaction{(this as VirtualEvidenceTransaction).saveShadowPosition(close(c,1.0,"TARGETS"))}
+                execute(c,true)
             }
             assertEquals(balance,PaperManager(ledger).snapshot().first.balance,0.000001)
             assertEquals(Gate.ACTIVE,coordinator.state(k).gate)
@@ -779,7 +812,7 @@ class LedgerIntegrationTest {
             assertFalse(ledger.pendingEvents().any{it.seq==first.seq})
             ledger.snapshotTo(copy)
             SQLiteDatabase.openDatabase(copy.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{db->
-                assertEquals(27,db.version)
+                assertEquals(28,db.version)
                 db.rawQuery("SELECT COUNT(*) FROM virtual_deposit",null).use{c->assertTrue(c.moveToFirst());assertEquals(1,c.getInt(0))}
             }
             ledger.close();ledger=SqlLedger(context,dbName)
@@ -834,6 +867,11 @@ class LedgerIntegrationTest {
             SQLiteDatabase.openDatabase(file.absolutePath,null,SQLiteDatabase.OPEN_READWRITE).use{db->
                 val names=db.rawQuery("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'event_%'",null).use{c->buildList{while(c.moveToNext())add(c.getString(0))}}
                 names.forEach{db.execSQL("DROP TRIGGER "+it)}
+                db.execSQL("DROP TRIGGER execution_epoch_new")
+                db.execSQL("DROP TRIGGER execution_profile_epoch_new")
+                db.execSQL("DROP VIEW current_virtual_result")
+                db.execSQL("DROP TABLE execution_profile_epoch")
+                db.execSQL("DROP TABLE execution_epoch")
                 db.execSQL("DROP TABLE quality_entry_decision")
                 db.execSQL("DROP TABLE quality_entry_policy")
                 db.execSQL("DROP TABLE virtual_auto_withdrawal")
