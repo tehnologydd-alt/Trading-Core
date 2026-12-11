@@ -7,6 +7,11 @@ import java.math.RoundingMode
  * The caller owns the fill/price evidence, rounding and execution. */
 object ProtectionPolicy {
     fun stage(hits:Int)=hits.coerceIn(0,2)
+    /** Only contiguous, fully executed tranches advance protection. */
+    fun confirmedStage(full:List<Boolean>)=stage(full.takeWhile{it}.size)
+    const val MAX_RETRIES=2
+    const val RETRY_DELAY_MS=15_000L
+    fun demoProtectionSuffixes()=listOf("s","b","c","r1","r2","f1","f2")+(1..2).flatMap{stage->(0..MAX_RETRIES).map{"d"+stage+it}}
     fun feeBreakEven(entry:BigDecimal,fee:BigDecimal,long:Boolean):BigDecimal{
         require(entry.signum()>0&&fee.signum()>=0&&fee<=BigDecimal("0.01"))
         val one=BigDecimal.ONE

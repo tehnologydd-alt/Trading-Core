@@ -440,14 +440,19 @@ import org.json.JSONObject
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(fill.kind+" · "+fmt(fill.quantity)+" "+asset,style=MaterialTheme.typography.labelMedium);Text(fmt(net)+" $",color=if(net>=0)Positive else Negative,style=MaterialTheme.typography.labelMedium)}
                     Text("Цена "+fmt(fill.price)+" · комиссия "+fmt(fill.fee)+" $ · "+fmtTime.format(java.util.Date(fill.time)),style=MaterialTheme.typography.labelSmall)
                 }
-                val sum=fills.sumOf{fill->if(fill.kind=="ENTRY")-fill.fee else sign*(fill.price-p.entry)*fill.quantity-fill.fee}
+                val sum=VirtualFundingMath.executionNet(p,fills)
+                val total=history?.let{VirtualFundingMath.reconciledNet(p,it)}?:sum
                 Text("Итого по исполнениям: "+fmt(sum)+" USDT",style=MaterialTheme.typography.titleSmall,color=if(sum>=0)Positive else Negative)
-                if(kotlin.math.abs(sum-p.realized)>1e-7)Text("P&L исполнений отличается от сохранённого результата; требуется сверка.",color=Amber,style=MaterialTheme.typography.labelSmall)
+                if(kotlin.math.abs(total-p.realized)>1e-7)Text("P&L исполнений отличается от сохранённого результата; требуется сверка.",color=Amber,style=MaterialTheme.typography.labelSmall)
                 if(history?.state=="VERIFIED")Text("Funding: "+fmt(history.funding?:0.0)+" USDT · сверено",style=MaterialTheme.typography.labelSmall)
                 else if(history?.state=="PENDING")Text("Funding: "+history.reason,color=Amber,style=MaterialTheme.typography.labelSmall)
+                else if(history?.state=="UNVERIFIED")Text("Funding не подтверждён: "+history.reason,color=Amber,style=MaterialTheme.typography.labelSmall)
+                if(history?.state=="VERIFIED")Text("Чистый итог с Funding: "+fmt(total)+" USDT",style=MaterialTheme.typography.titleSmall,color=if(total>=0)Positive else Negative)
+                else if(p.status==PaperStatus.CLOSED)Text("Предварительный итог; окончательный Funding не подтверждён.",style=MaterialTheme.typography.labelSmall,color=Amber)
             }else Text("Журнал исполнений недоступен · исторический результат не пересчитывается без доказательств.",style=MaterialTheme.typography.labelSmall,color=Amber)
         }
         if(p.status==PaperStatus.CLOSED)Text("Закрыта · "+(p.closeReason?:"причина не записана"),style=MaterialTheme.typography.labelSmall)
-        if(p.status==PaperStatus.UNVERIFIED)Text("Последнее известное состояние, не окончательный результат.",color=Amber,style=MaterialTheme.typography.labelSmall)
+        if(p.status==PaperStatus.UNVERIFIED)Text(if(p.closeReason=="GAP_RECOVERY")"Пропуск стакана: сохранён известный остаток. Новые исполнения наблюдаются; пропущенный интервал не восстановлен." else "Последнее известное состояние, не окончательный результат.",color=Amber,style=MaterialTheme.typography.labelSmall)
+        if(p.status==PaperStatus.CLOSED&&p.closeReason?.startsWith("BOOK_RECOVERY_")==true)Text("Неполное наблюдение / восстановление выхода. Не используется как подтверждённый опыт стратегии.",color=Amber,style=MaterialTheme.typography.labelSmall)
     }
 }

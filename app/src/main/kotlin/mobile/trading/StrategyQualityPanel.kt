@@ -29,6 +29,8 @@ private fun preEntryReason(reason:String)=when(reason){
     "OPEN"->"Позиция открыта"
     "UNVERIFIED"->"Закрытие не подтверждено"
     "FUNDING"->"Ожидается сверка funding"
+    "UNVERIFIED_FUNDING"->"Funding окончательно не подтверждён"
+    "LEGACY_EXECUTION"->"Архив прежнего исполнения"
     "NO_RESULT"->"Нет проверенного финансового результата"
     "NOT_YET"->"Результат ещё недоступен"
     "NO_MEASUREMENT"->"Нет сохранённого измерения"
@@ -84,7 +86,7 @@ private fun preEntryReason(reason:String)=when(reason){
 internal data class TrainingProgress(val setup:String,val tf:Long,val version:String,val measured:Int,val complete:Int,val verified:Int,val fit:AdaptiveFit)
 internal data class VariantReview(val setup:String,val tf:Long,val version:String,val variant:String,val review:PairReview)
 @Composable private fun TrainingReadiness(rows:List<TrainingProgress>){
-    Text("Готовность адаптации · вся история v2",style=MaterialTheme.typography.titleSmall)
+    Text("Готовность адаптации · исполнение v3",style=MaterialTheme.typography.titleSmall)
     if(rows.isEmpty())Text("Нет сохранённых измерений v2",color=Amber,style=MaterialTheme.typography.labelSmall)
     rows.forEach{p->
         Text("TF "+p.tf/60_000+"м · версия сигнала "+p.version,style=MaterialTheme.typography.labelSmall)
@@ -286,6 +288,7 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
     var modelLabel by rememberSaveable{mutableStateOf("Все")}
     val model=when(modelLabel){"v1"->1;"v2"->2;else->null}
     var selected by rememberSaveable{mutableStateOf<String?>(null)}
+    var epochCounts by remember(ledger){mutableStateOf<Pair<Int,Int>?>(null)}
     var preEntry by remember{mutableStateOf<Map<String,List<PreEntryStudy>>>(emptyMap())}
     var progress by remember{mutableStateOf<Map<String,List<TrainingProgress>>>(emptyMap())}
     var pairReviews by remember{mutableStateOf<Map<String,List<VariantReview>>>(emptyMap())}
@@ -305,6 +308,7 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
             try{
                 val now=System.currentTimeMillis()
                 val since=when(period){"24ч"->now-86_400_000L;"7д"->now-7*86_400_000L;"30д"->now-30*86_400_000L;else->0L}
+                epochCounts=withContext(Dispatchers.IO){ledger.executionEvidenceCounts()}
                 val result=withContext(Dispatchers.IO){
                     val all=ledger.qualityStats(since,model=model)
                     val setup=selected?.let{Setup.valueOf(it)}
@@ -320,6 +324,14 @@ private fun fmtScore(v:Double?)=v?.roundToInt()?.toString()?:"—"
     CoreSegments(listOf("24ч","7д","30д","Всё"),period){period=it}
     CoreSegments(listOf("Все","v1","v2"),modelLabel){modelLabel=it}
     Text(if(model==null)"Все сохранённые измерения · архив v1 и текущая v2 · только описательная статистика" else "Измерения модели "+modelLabel+" · количество прогнозов и сделок за весь выбранный период",style=MaterialTheme.typography.labelSmall)
+    TradeVisualCard("Достоверность опыта"){
+        val counts=epochCounts
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            StatValue("Архив",counts?.first?.toString()?:"—",Modifier.weight(1f))
+            StatValue("Исполнение v3",counts?.second?.toString()?:"—",Modifier.weight(1f))
+        }
+        Text("Все периоды. Архив финансовых наблюдений сохранён; только новые подтверждённые исполнения участвуют в обучении и фильтрации.",style=MaterialTheme.typography.labelSmall)
+    }
     TradeVisualCard("Общее качество анализа"){
         val n=rows.sumOf{it.complete}
         val p=rows.sumOf{it.partial}

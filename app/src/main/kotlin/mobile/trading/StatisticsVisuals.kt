@@ -166,7 +166,7 @@ internal fun signedStat(v:Double)=(if(v>0)"+" else "")+money(v)
             Text(if(BookExecution.usesBook(p.id))"Модель стакана" else "Прежняя модель",style=MaterialTheme.typography.labelSmall,color=muted)
             if(detail!=null){
                 Text(if(detail.state=="VERIFIED")"Funding: "+money(detail.funding?:0.0)+" USDT · сверено" else "Funding: "+detail.reason,color=if(detail.state=="VERIFIED")muted else Amber,style=MaterialTheme.typography.labelSmall)
-                if(detail.state=="PENDING")Text("P&L предварительный",style=MaterialTheme.typography.labelSmall,color=Amber)
+                if(detail.state in setOf("PENDING","UNVERIFIED"))Text(if(detail.state=="UNVERIFIED")"P&L предварительный · сверка невозможна" else "P&L предварительный",style=MaterialTheme.typography.labelSmall,color=Amber)
                 TextButton(onClick={show=!show},modifier=Modifier.fillMaxWidth(),contentPadding=PaddingValues(0.dp)){
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("Исполнения · "+detail.fills.size);Text(if(show)"−" else "›")}
                 }

@@ -71,6 +71,15 @@ fun main(){
     check(opened.openedAt==300L&&opened.entry==99.9&&memory.audit[retry.id]==VirtualEntryResult.OPENED)
     runner.onBook("BTCUSDT",book(301,99.8,99.9),301,rules,t(300,99.9))
     check(memory.positions.size==1&&memory.positions[retry.id]==opened)
+    runner.bookGap("BTCUSDT",301)
+    check(memory.positions[retry.id]?.status==PaperStatus.UNVERIFIED)
+    check(memory.tracked(retry.id)?.status==ForecastStatus.ACTIVE)
+    runner.onBook("BTCUSDT",book(302,105.0,105.1),302,rules,t(302,105.0))
+    check(memory.positions[retry.id]?.remaining==opened.quantity)
+    check(memory.positions[retry.id]?.status==PaperStatus.UNVERIFIED)
+    runner.onBook("BTCUSDT",book(303,89.0,89.1),303,rules,t(303,89.0))
+    check(memory.positions[retry.id]?.status==PaperStatus.CLOSED)
+    check(memory.positions[retry.id]?.closeReason=="BOOK_RECOVERY_GAP_EXIT_STOP")
     fun missed(id:String,finish:String){
         val m=RetryMemory();val tr=ForecastTracker(m);val candidate=c("book:"+id)
         check(tr.publish(candidate,200)!=null)
@@ -80,6 +89,7 @@ fun main(){
             "TP"->tr.onTrade("BTCUSDT",t(250,110.0))
             "SL"->tr.onTrade("BTCUSDT",t(250,89.0))
             "GAP"->tr.gap(250,"BTCUSDT")
+            "DEPTH_GAP"->tr.bookGap("BTCUSDT",250)
             "EXPIRY"->tr.onEntryClock("BTCUSDT",30203)
             "DISABLE"->m.setPaperEnabled(false)
         }
@@ -88,7 +98,7 @@ fun main(){
         check(m.positions.isEmpty())
         check(m.audit[candidate.id]==if(finish=="EXPIRY")VirtualEntryResult.RETRY_EXPIRED else VirtualEntryResult.RETRY_CANCELLED)
     }
-    listOf("TP","SL","GAP","EXPIRY","DISABLE").forEach{missed(it,it)}
+    listOf("TP","SL","GAP","DEPTH_GAP","EXPIRY","DISABLE").forEach{missed(it,it)}
     println("PASS: tracker retries real snapshot, records actual time, and cancels at TP/SL/gap/expiry/disable")
 }
 

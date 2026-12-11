@@ -39,7 +39,7 @@ import kotlinx.coroutines.withContext
         }
     }
     Text("Фильтр эффективности · VIRTUAL",style=MaterialTheme.typography.titleLarge)
-    Text("Источник: закрытые сделки модели стакана, чистый результат после модельных комиссий. DEMO и расчётные исходы прогнозов не участвуют. Контроль скрытых методик не влияет на баланс.",style=MaterialTheme.typography.bodySmall)
+    Text("Источник: подтверждённые сделки нового исполнительного контура v3, чистый результат после комиссий и Funding. Архив сохранён, но не участвует в новом фильтре. DEMO и расчётные исходы прогнозов не участвуют. Контроль скрытых методик не влияет на баланс.",style=MaterialTheme.typography.bodySmall)
     error?.let { Text(it,color=MaterialTheme.colorScheme.error) }
     val p=draft
     if(p!=null) {
@@ -51,7 +51,7 @@ import kotlinx.coroutines.withContext
             StepSetting("Минимум блокировки, ч",(c.minBlockMs/3600000).toInt(),1,168,!busy) { draft=p.copy(config=c.copy(minBlockMs=it*3600000L)) }
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) { Text("Автовосстановление"); Switch(c.autoRestore,{draft=p.copy(config=c.copy(autoRestore=it))},enabled=!busy) }
             StepSetting("Положительных подряд",c.restoreWins,2,10,!busy) { draft=p.copy(config=c.copy(restoreWins=it)) }
-            Text("Также блокируем 4 отрицательных из 5 при сумме ниже нуля. Новые настройки пересчитывают допуск по сохранённой истории; опубликованные прогнозы не меняются.",style=MaterialTheme.typography.bodySmall)
+            Text("Также блокируем 4 отрицательных из 5 при сумме ниже нуля. Новые настройки пересчитывают допуск по подтверждённым результатам v3; опубликованные прогнозы не меняются.",style=MaterialTheme.typography.bodySmall)
             Button(onClick={action { manager.configure(p) }},enabled=!busy && p!=saved) { Text("Сохранить настройки") }
         } }
     }

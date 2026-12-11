@@ -88,7 +88,7 @@ import java.util.Locale
                 Text("Снято всего: "+price(c.withdrawn)+" USDT")
                 if(c.deposits>0)Text("Пополнено в цикле: "+price(c.deposits)+" USDT")
                 c.returnPercent?.let{Text("Доходность цикла: "+price(it)+"%")}
-                if(!c.settled)Text("Снятие после закрытия позиций и сверки funding.",style=MaterialTheme.typography.bodySmall)
+                if(!c.settled)Text("Автоснятие только после полной сверки; ручное снятие допускается из предварительного виртуального баланса после завершения очереди проверок.",style=MaterialTheme.typography.bodySmall)
             }
             if(section=="all")Text("Снятие начинает новый финансовый цикл. Опыт и история сохраняются.",style=MaterialTheme.typography.bodySmall)
             if(section!="actions"){
@@ -118,7 +118,7 @@ import java.util.Locale
         AlertDialog(onDismissRequest={if(!busy)action=0},title={Text(if(action==1)"Пополнить виртуальный счёт" else "Снять виртуальные средства")},text={
             Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
                 OutlinedTextField(amount,{amount=it},label={Text("Сумма USDT")},singleLine=true,enabled=!busy)
-                Text(if(action==1)"Пополнение не является торговой прибылью." else "Снятие начинает новый финансовый цикл, не удаляя ни одной сделки. Требуется завершение позиций и сверка funding.",style=MaterialTheme.typography.bodySmall)
+                Text(if(action==1)"Пополнение не является торговой прибылью." else "Снятие начинает новый финансовый цикл, не удаляя ни одной сделки. Требуется закрытие позиций и завершение текущей сверки. При окончательно неподтверждённом Funding баланс предварительный; ручное снятие не означает подтверждение прибыли.",style=MaterialTheme.typography.bodySmall)
                 error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
             }
         },confirmButton={TextButton(enabled=value!=null&&validVirtualAmount(value)&&!busy,onClick={val kind=action;val v=checkNotNull(value);busy=true;scope.launch{try{withContext(Dispatchers.IO){if(kind==1)manager.deposit(v)else manager.withdraw(v)};action=0;error=null;refresh++;onChanged()}catch(e:CancellationException){throw e}catch(e:Exception){error=e.message?:"Ошибка операции"}finally{busy=false}}}){Text(if(action==1)"Пополнить" else "Снять")}},dismissButton={TextButton(enabled=!busy,onClick={action=0}){Text("Отмена")}})
