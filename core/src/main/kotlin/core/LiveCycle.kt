@@ -178,12 +178,12 @@ object LiveCycle{
             LiveCyclePhase.REPLACE_PENDING->{
                 val id=checkNotNull(s.pendingStop);val price=checkNotNull(s.pendingPrice)
                 val p=e.stops[id]
-                if(p==null||p.status in setOf("REJECTED","CANCELED","EXPIRED")){
-                    if(p==null)return hold(s,"Новый SL не найден; неоднозначный ответ, повторная отправка запрещена")
+                if(p==null)return hold(s,"Новый SL не найден; неоднозначный ответ, повторная отправка запрещена")
+                if(!stopMatches(s,p,id,price))return change(s,LiveCyclePhase.REVIEW,"Новая защита не соответствует запросу")
+                if(p.status in setOf("REJECTED","CANCELED","EXPIRED")){
                     if(!currentStop(s,e))return hold(s,"Ни одна защита не подтверждена")
                     return change(s.copy(pendingStop=null,pendingPrice=null,retryAfter=e.now+ProtectionPolicy.RETRY_DELAY_MS),LiveCyclePhase.MONITOR,"Перенос отклонён; прежний SL сохранён, назначена ограниченная повторная сверка")
                 }
-                if(!stopMatches(s,p,id,price))return change(s,LiveCyclePhase.REVIEW,"Новая защита не соответствует запросу")
                 if(p.status!="NEW")return hold(s,"Перенос не подтверждён; старый SL не отменяется")
                 if(!currentStop(s,e))return change(s,LiveCyclePhase.REVIEW,"Прежняя защита изменилась при переносе")
                 change(s,LiveCyclePhase.RETIRE_PENDING,"Новая защита подтверждена; отмена прежней",LiveCommand(LiveCommandKind.CANCEL_STOP,checkNotNull(s.activeStop)))
