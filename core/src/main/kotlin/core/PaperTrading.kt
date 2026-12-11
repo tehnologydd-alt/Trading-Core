@@ -23,6 +23,8 @@ interface PaperTransaction {
     fun paperAccount(): PaperAccount
     fun paperAssetBusy(asset: String): Boolean
     fun paperPositions(limit: Int): List<PaperPosition>
+    /** Execution reads only nonterminal positions for the relevant asset. */
+    fun activePaperPositions(asset:String?=null):List<PaperPosition> = paperPositions(100).filter{it.status!=PaperStatus.CLOSED&&(asset==null||it.asset==asset)}
     fun paperEnabled(): Boolean
     fun setPaperEnabled(enabled: Boolean)
 }
