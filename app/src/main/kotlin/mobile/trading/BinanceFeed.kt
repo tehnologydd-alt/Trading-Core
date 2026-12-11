@@ -113,6 +113,8 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
             MarketRecovery.mergeClosed(bars,closedCandles(symbol,loadedAt),loadedAt)
             var lastMarketEvent=0L
             var pendingTrade:MarketTrade?=null
+            val depthContinuity=DepthContinuity()
+            fun depthGap(at:Long){if(environment==AccountEnvironment.LIVE)tracker.bookGap(symbol,at)}
             fun consume(e: JSONObject) {
                 check(e.getString("s")==symbol)
                 val type=e.getString("e")
@@ -127,8 +129,8 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
                         // Repeated or older update IDs cannot consume liquidity twice.
                         if(book.update(incoming)&&environment==AccountEnvironment.LIVE){
                             val observedAt=now()
-                            book.snapshot(observedAt)?.let{snapshot->
-                                tracker.onBook(symbol,snapshot,observedAt,rules,if(pendingTrade==null)trades.latest() else null)
+                            if(depthContinuity.observe(incoming,observedAt,::depthGap)){
+                                tracker.onBook(symbol,incoming,observedAt,rules,if(pendingTrade==null)trades.latest() else null)
                             }
                         }
                     }
@@ -137,7 +139,7 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
                         val previous=trades.latest()
                         if(previous!=null && tick.id>previous.id+1) error("TRADE_SEQUENCE_GAP")
                         trades.add(tick)
-                        if((previous==null || tick.id>previous.id) && now()-tick.time in 0..5000) tracker.onTrade(symbol,tick,if(environment==AccountEnvironment.LIVE&&rules==null)null else book.snapshot(now()),now(),rules)
+                        if((previous==null || tick.id>previous.id) && now()-tick.time in 0..5000) tracker.onTrade(symbol,tick,if(environment==AccountEnvironment.LIVE&&(rules==null||depthContinuity.interrupted||depthContinuity.lastFreshTime!=book.time))null else book.snapshot(now()),now(),rules)
                     }
                     "kline" -> { val k=e.getJSONObject("k"); if(k.getBoolean("x")) { val t=k.getLong("T"); bars[t]=Candle(t,k.getDouble("o"),k.getDouble("h"),k.getDouble("l"),k.getDouble("c")); while(bars.size>120) bars.remove(bars.firstKey()) } }
                 }
@@ -170,7 +172,8 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
                     val marketAge=lastMarketEvent.takeIf{it>0}?.let{now-it}
                     FeedWatchdog.reconnectReason(now-initializedAt,depthAge,marketAge)?.let{error(it)}
                     onHealth(depthAge!=null&&depthAge in 0L..1000L&&FeedWatchdog.marketFresh(marketAge))
-                    val snapshot=book.snapshot(now)
+                    if(environment==AccountEnvironment.LIVE)depthContinuity.check(now,::depthGap)
+                    val snapshot=book.snapshot(now)?.takeUnless{environment==AccountEnvironment.LIVE&&(depthContinuity.interrupted||depthContinuity.lastFreshTime!=it.time)}
                     if(environment==AccountEnvironment.LIVE)tracker.onEntryClock(symbol,now)
                     val b=book.totals(now); val t=trades.totals(now); val latest=trades.latest()
                     val tradeAge=latest?.let{now-it.time}
@@ -273,7 +276,7 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
                         else -> "Потоки не согласованы"
                     }
                     checkFailure()
-                    mutable.value=FeedStatus(message,symbol,latest?.takeIf { tradeFresh }?.price,flow,bars.size,analysis.state.phase,if(environment==AccountEnvironment.LIVE&&rules==null)"Нет торговых фильтров Binance · новые входы заблокированы" else analysis.reason,bars.values.toList().takeLast(60),tradeAge,depthAge,reconnects,lastError,SystemClock.elapsedRealtime(),environment,snapshot,marketAge,listOfNotNull(tradeDiagnostic,candleDiagnostic).joinToString(" · ").ifEmpty{null},rules,lastErrorAt)
+                    mutable.value=FeedStatus(message,symbol,latest?.takeIf { tradeFresh }?.price,flow,bars.size,analysis.state.phase,if(environment==AccountEnvironment.LIVE&&rules==null)"Нет торговых фильтров Binance · новые входы заблокированы" else analysis.reason,bars.values.toList().takeLast(60),tradeAge,depthAge,reconnects,lastError,SystemClock.elapsedRealtime(),environment,snapshot,marketAge,listOfNotNull(tradeDiagnostic,candleDiagnostic,if(environment==AccountEnvironment.LIVE)"Стакан: разрывов "+depthContinuity.interruptions+" · макс. возраст "+depthContinuity.maxDelayMs+" мс"+(if(depthContinuity.interrupted)" · исполнение приостановлено" else "")else null).joinToString(" · ").ifEmpty{null},rules,lastErrorAt)
                     lastUi=now
                 }
             }
