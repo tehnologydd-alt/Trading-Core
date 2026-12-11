@@ -448,6 +448,7 @@ import org.json.JSONObject
             }else Text("Журнал исполнений недоступен · исторический результат не пересчитывается без доказательств.",style=MaterialTheme.typography.labelSmall,color=Amber)
         }
         if(p.status==PaperStatus.CLOSED)Text("Закрыта · "+(p.closeReason?:"причина не записана"),style=MaterialTheme.typography.labelSmall)
-        if(p.status==PaperStatus.UNVERIFIED)Text("Последнее известное состояние, не окончательный результат.",color=Amber,style=MaterialTheme.typography.labelSmall)
+        if(p.status==PaperStatus.UNVERIFIED)Text(if(p.closeReason=="GAP_RECOVERY")"Пропуск стакана: сохранён известный остаток. Новые исполнения наблюдаются; пропущенный интервал не восстановлен." else "Последнее известное состояние, не окончательный результат.",color=Amber,style=MaterialTheme.typography.labelSmall)
+        if(p.status==PaperStatus.CLOSED&&p.closeReason?.startsWith("BOOK_RECOVERY_")==true)Text("Неполное наблюдение / восстановление выхода. Не используется как подтверждённый опыт стратегии.",color=Amber,style=MaterialTheme.typography.labelSmall)
     }
 }
