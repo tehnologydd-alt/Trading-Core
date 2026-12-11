@@ -50,7 +50,7 @@ private fun methodName(s:Setup)=when(s){ Setup.CONTINUATION->"Продолжен
                 MetricTile("Комиссии, USDT",fmt(m.fees),Modifier.weight(1f))
                 MetricTile("Просадка, USDT",fmt(t.maxClosedDrawdown),Modifier.weight(1f))
             }
-            Text("Итог включает предварительные результаты до сверки funding.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Итог включает всю историю и предварительный P&L, в том числе окончательно неподтверждённый Funding. Это не выборка обучения.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         } }
     }
     snapshot?.let{CapitalDynamicsCard(it)}
