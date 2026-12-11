@@ -889,6 +889,10 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
             } }
         }
         override fun paperAssetBusy(asset: String) = db.rawQuery("SELECT 1 FROM paper_position WHERE account_id=? AND asset=? AND status!='CLOSED' LIMIT 1",arrayOf(accountId().toString(),asset)).use { it.moveToFirst() }
+        override fun activePaperPositions(asset:String?):List<PaperPosition> {
+            val args=if(asset==null)arrayOf(accountId().toString()) else arrayOf(accountId().toString(),asset)
+            return db.rawQuery("SELECT * FROM paper_position WHERE account_id=? AND status!='CLOSED'"+(if(asset==null)"" else " AND asset=?")+" ORDER BY opened,id",args).use{c->buildList{while(c.moveToNext())add(c.readPaper())}}
+        }
         override fun paperPositions(limit: Int) = db.rawQuery("SELECT * FROM paper_position WHERE account_id=? ORDER BY CASE WHEN status='CLOSED' THEN 1 ELSE 0 END,opened DESC LIMIT ?",arrayOf(accountId().toString(),limit.toString())).use { c -> buildList { while(c.moveToNext()) add(c.readPaper()) } }
         override fun paperEnabled() = db.rawQuery("SELECT enabled FROM paper_config WHERE id=1",null).use { !it.moveToFirst() || it.getInt(0)!=0 }
         override fun setPaperEnabled(enabled: Boolean) { check(db.insertWithOnConflict("paper_config",null,ContentValues().apply { put("id",1); put("enabled",if(enabled) 1 else 0) },SQLiteDatabase.CONFLICT_REPLACE)!=-1L) }
