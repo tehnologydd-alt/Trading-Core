@@ -180,7 +180,7 @@ internal class DemoHistoryClient(context:Context,private val environment:Account
                     if(it.getString("executedQty").toBigDecimal().signum()>0)exitIds.add(it.getString("orderId"))
                 }
             }
-            for(suffix in (if(live==null)listOf("s","b","c","r1","r2","f1","f2")else listOf("s0","s1","s2")))actualStop(suffix)?.let{exitIds.add(it)}
+            for(suffix in (if(live==null)listOf("s","b","c","r1","r2","f1","f2")else live.state.protectionSuffixes()))actualStop(suffix)?.let{exitIds.add(it)}
             check(exitIds.isNotEmpty()&&exitIds.size<=12&&entryId !in exitIds){"Выходы не связаны с прогнозом"}
             fun trades(args:String):List<DemoFill>{
                 val rows=JSONArray(signed("/fapi/v1/userTrades","symbol="+symbol+"&"+args+"&limit=1000"))
