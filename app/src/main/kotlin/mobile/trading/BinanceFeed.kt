@@ -282,7 +282,7 @@ class BinanceFeed(private val tracker: ForecastTracker,private val environment:A
             }
         } finally {
             mutable.value=mutable.value.copy(message="Поток остановлен · синхронизация",price=null,flow=null,tradeAge=null,depthAge=null,sampledElapsedMs=null,executionBook=null,marketEventAge=null,recoveryStatus=null)
-            depth.cancel(); market.cancel(); inbox.cancel(); tracker.gap(System.currentTimeMillis(),symbol)
+            depth.cancel(); market.cancel(); inbox.cancel(); tracker.gap(now(),symbol)
         }
     }
 }
