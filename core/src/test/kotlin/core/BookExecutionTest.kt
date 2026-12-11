@@ -22,6 +22,24 @@ fun main(){
     check(gap.status==PaperStatus.UNVERIFIED&&gap.remaining==2.0)
     val recovery=BookExecution.advance(gap,c,b(205,95.0,3.0),205)
     check(recovery.status==PaperStatus.CLOSED&&recovery.closeReason=="BOOK_RECOVERY_STOP")
+    // A lost feed must not liquidate an otherwise valid position.
+    val disconnected=first.copy(status=PaperStatus.UNVERIFIED,endedAt=210,closeReason="GAP_RECOVERY")
+    val observedGapFills=mutableListOf<VirtualFill>()
+    val recoveredNeutral=BookExecution.advance(disconnected,c,b(211,105.0,3.0),211){observedGapFills.add(it)}
+    check(recoveredNeutral==disconnected&&observedGapFills.isEmpty())
+    val recoveredTarget=BookExecution.advance(recoveredNeutral,c,b(212,120.0,1.0),212){observedGapFills.add(it)}
+    check(recoveredTarget.status==PaperStatus.UNVERIFIED&&recoveredTarget.hits==2&&recoveredTarget.remaining==1.0&&recoveredTarget.stopStage==2)
+    check(observedGapFills.single().kind=="TP2")
+    val recoveredExit=BookExecution.advance(recoveredTarget,c,b(213,109.0,1.0),213){observedGapFills.add(it)}
+    check(recoveredExit.status==PaperStatus.CLOSED&&recoveredExit.closeReason=="BOOK_RECOVERY_GAP_EXIT_TRAIL_TP1")
+    check(VirtualEvidence.result(recoveredExit,StoredForecast(c,OutcomeMode.WORKING))==null)
+    val allAfterGap=BookExecution.advance(disconnected,c,b(214,130.0,3.0),214)
+    check(allAfterGap.status==PaperStatus.CLOSED&&allAfterGap.hits==3&&allAfterGap.closeReason=="BOOK_RECOVERY_TARGETS")
+    check(VirtualEvidence.result(allAfterGap,StoredForecast(c,OutcomeMode.WORKING))==null)
+    val gapStopPartial=BookExecution.advance(disconnected,c,b(215,99.0,.5),215)
+    check(gapStopPartial.status==PaperStatus.UNVERIFIED&&gapStopPartial.closeReason=="GAP_EXIT_BREAK_EVEN"&&gapStopPartial.remaining==1.5)
+    val gapStopFinished=BookExecution.advance(gapStopPartial,c,b(216,105.0,3.0),216)
+    check(gapStopFinished.status==PaperStatus.CLOSED&&gapStopFinished.closeReason=="BOOK_RECOVERY_GAP_EXIT_BREAK_EVEN")
     val shortC=c.copy(key=c.key.copy(side=Side.SHORT),invalidation=110.0,targets=listOf(90.0,80.0,70.0))
     val short=p.copy(side=Side.SHORT)
     check(BookExecution.advance(short,shortC,b(206,89.0,3.0,90.1),206)==short)
