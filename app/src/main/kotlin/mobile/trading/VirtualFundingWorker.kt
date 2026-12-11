@@ -39,11 +39,11 @@ internal class VirtualFundingWorker(private val ledger:SqlLedger){
                         val rows=rates(job)
                         ledger.settleFunding(job,rows,System.currentTimeMillis())
                     }catch(e:CancellationException){throw e}catch(e:Exception){
-                        ledger.fundingFailure(job,System.currentTimeMillis(),e.message?.take(200)?:"Funding недоступен")
+                        ledger.fundingFailure(job,System.currentTimeMillis(),e.message?.take(200)?:"Funding недоступен",e is UnverifiedFundingException)
                     }
                     val pair=ledger.pendingPair(System.currentTimeMillis())?:return@withContext
                     try{ledger.settlePair(pair,rates(pair.left),rates(pair.right),System.currentTimeMillis())}
-                    catch(e:CancellationException){throw e}catch(e:Exception){ledger.pairFailure(pair,System.currentTimeMillis(),e.message?:"Funding пары недоступен")}
+                    catch(e:CancellationException){throw e}catch(e:Exception){ledger.pairFailure(pair,System.currentTimeMillis(),e.message?:"Funding пары недоступен",e is UnverifiedFundingException)}
                 }
             }catch(e:CancellationException){throw e}catch(_:Exception){}
             delay(15_000)
