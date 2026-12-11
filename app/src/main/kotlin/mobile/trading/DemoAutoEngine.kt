@@ -514,7 +514,7 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
         }
     }
     private fun trailRejected(s:JSONObject,stage:Int,message:String){
-        s.put("trailRetryStage",stage).put("trailRetryAfter",System.currentTimeMillis()+ProtectionPolicy.RETRY_DELAY_MS)
+        s.put("trailRetryStage",stage).put("trailRetryAfter"+stage,System.currentTimeMillis()+ProtectionPolicy.RETRY_DELAY_MS)
         s.put("trailMessage",message);s.remove("trailPending");store.save(s)
     }
     private fun advanceTrail(api:DemoAutoApi,s:JSONObject){
@@ -535,7 +535,7 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
                     s.put("activeStopSuffix",pending).put("trailStage",s.getInt("trailPendingStage"))
                         .put("activeStopPrice",s.getString("trailPendingPrice")).put("trailActivatedAt",System.currentTimeMillis())
                     if(old!=pending)s.put("retireStop",old)
-                    s.remove("trailPending");s.remove("trailMessage");s.remove("trailRetryAfter")
+                    s.remove("trailPending");s.remove("trailMessage");s.remove("trailRetryAfter"+s.getInt("trailPendingStage"))
                     stopResult(s,j,pending)
                 }
                 "REJECTED","CANCELED","EXPIRED"->trailRejected(s,s.getInt("trailPendingStage"),"Новый SL не принят; исходный сохранён")
@@ -562,7 +562,7 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
             val executed=o?.optString("filled")?.toBigDecimalOrNull()
             val original=o?.optString("origQty")?.toBigDecimalOrNull()
             check(executed!=null&&original!=null&&original.compareTo(q)==0&&executed.signum()>=0&&executed<=q){"DEMO: объём цели не подтверждён"}
-            executed to (o.optString("status")=="FILLED"&&executed.compareTo(q)==0)
+            executed to (o?.optString("status")=="FILLED"&&executed.compareTo(q)==0)
         }
         val remaining=positions(api,s)
         if(remaining.signum()==0){phase(s,"CLEANUP");return}
@@ -591,7 +591,7 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
             if(!DemoAutoMath.improves(long,price,oldPrice)){
                 s.put("trailStage",candidate).put("activeStopPrice",plain(oldPrice)).put("trailMessage","Действующий SL не хуже");store.save(s);return
             }
-            if(s.optInt("trailRetryStage",0)==candidate&&(s.optInt("trailAttempt",0)>=ProtectionPolicy.MAX_RETRIES||System.currentTimeMillis()<s.optLong("trailRetryAfter",0)))continue
+            if(s.has("trailAttempt"+candidate)&&(s.optInt("trailAttempt"+candidate)>=ProtectionPolicy.MAX_RETRIES||System.currentTimeMillis()<s.optLong("trailRetryAfter"+candidate,0)))continue
             if(DemoAutoMath.placeable(long,fresh,price)){selectedStage=candidate;selectedPrice=price;break}
         }
         val target=selectedPrice
@@ -600,12 +600,11 @@ internal class DemoAutoEngine(private val runtime:TradingRuntime){
         }
         // New transfers never cancel a confirmed old stop before a verified replacement.
         // An exchange that rejects overlapping stops retains the existing protection.
-        val retry=s.optInt("trailRetryStage",0)==selectedStage
-        val attempt=if(retry)s.optInt("trailAttempt",0)+1 else 0
+        val attempt=if(s.has("trailAttempt"+selectedStage))s.optInt("trailAttempt"+selectedStage)+1 else 0
         val suffix="d"+selectedStage+attempt
         check(active.getString("clientAlgoId")==id(s,activeStop(s))&&active.getString("orderType")=="STOP_MARKET"&&active.getBoolean("closePosition")&&active.getString("side")==side&&active.getString("positionSide")=="BOTH"&&active.getString("workingType")=="CONTRACT_PRICE")
         s.put("trailPending",suffix).put("trailPendingStage",selectedStage).put("trailPendingPrice",plain(target))
-            .put("trailRetryStage",selectedStage).put("trailAttempt",attempt).put("trailMessage","Новый SL ожидает подтверждения; прежний сохранён")
+            .put("trailRetryStage",selectedStage).put("trailAttempt"+selectedStage,attempt).put("trailMessage","Новый SL ожидает подтверждения; прежний сохранён")
         store.save(s)
         try{
             val j=api.post("/fapi/v1/algoOrder","algoType=CONDITIONAL&symbol="+symbol+"&side="+side+"&positionSide=BOTH&type=STOP_MARKET&triggerPrice="+plain(target)+"&workingType=CONTRACT_PRICE&closePosition=true&priceProtect="+active.optBoolean("priceProtect",false)+"&clientAlgoId="+id(s,suffix))
