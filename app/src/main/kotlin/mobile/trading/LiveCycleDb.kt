@@ -34,7 +34,7 @@ internal object LiveCycleCodec{
             .dec("filled",s.filled).dec("average",s.average).put("allocation",JSONArray(s.allocation.map{JSONObject().dec("price",it.price).dec("qty",it.qty)}))
             .put("targetIndex",s.targetIndex).put("activeStop",s.activeStop?:JSONObject.NULL).dec("activePrice",s.activePrice)
             .put("pendingStop",s.pendingStop?:JSONObject.NULL).dec("pendingPrice",s.pendingPrice).put("pendingStage",s.pendingStage)
-            .put("stage",s.stage).put("flatSince",s.flatSince?:JSONObject.NULL).put("message",s.message).toString()
+            .put("stage",s.stage).put("flatSince",s.flatSince?:JSONObject.NULL).put("message",s.message).apply{if(s.retryCount!=0)put("retryCount",s.retryCount);if(s.retryAfter!=0L)put("retryAfter",s.retryAfter)}.toString()
     }
     fun decode(raw:String):LiveCycleState{
         val j=JSONObject(raw);require(j.getInt("v")==1)
@@ -43,7 +43,7 @@ internal object LiveCycleCodec{
         val rules=VirtualSymbolRules(r.d("tick"),r.d("minPrice"),r.d("maxPrice"),r.d("lotStep"),r.d("minQty"),r.d("maxQty"),r.d("marketStep"),r.d("marketMin"),r.d("marketMax"),r.d("minNotional"))
         val a=j.getJSONArray("allocation")
         return LiveCycleState(plan,j.getString("identity"),rules,LiveCyclePhase.valueOf(j.getString("phase")),j.d("filled"),j.od("average"),List(a.length()){val t=a.getJSONObject(it);DemoTarget(t.d("price"),t.d("qty"))},
-            j.getInt("targetIndex"),j.os("activeStop"),j.od("activePrice"),j.os("pendingStop"),j.od("pendingPrice"),j.getInt("pendingStage"),j.getInt("stage"),j.ol("flatSince"),j.getString("message"))
+            j.getInt("targetIndex"),j.os("activeStop"),j.od("activePrice"),j.os("pendingStop"),j.od("pendingPrice"),j.getInt("pendingStage"),j.getInt("stage"),j.ol("flatSince"),j.getString("message"),j.optInt("retryCount",0),j.optLong("retryAfter",0L))
     }
 }
 internal data class LiveRevision(val revision:Long,val time:Long,val state:LiveCycleState)
