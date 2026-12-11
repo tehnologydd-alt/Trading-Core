@@ -735,7 +735,10 @@ class SqlLedger(context: Context, databaseName:String="trading.db") : SQLiteOpen
         fun settleFunding(job:VirtualFundingJob,rates:List<FundingRateRow>,now:Long){
             if(!sameJob(job))return
             val p=job.position
-            val calculated=VirtualFundingMath.calculate(p,job.fills,rates)
+            val calculated=try{VirtualFundingMath.calculate(p,job.fills,rates)}catch(e:UnverifiedFundingException){
+                fundingFailure(job,now,e.message?:"Funding не подтверждён",true)
+                return
+            }
             val net=calculated.sumOf{it.amount}
             check(net.isFinite()&&(p.realized+net).isFinite())
             calculated.forEach{r->db.insertOrThrow("virtual_funding_charge",null,ContentValues().apply{put("id",p.id);put("time",r.time);put("rate",r.rate);put("mark",r.mark);put("qty",r.quantity);put("amount",r.amount)})}
