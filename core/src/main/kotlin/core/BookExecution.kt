@@ -132,10 +132,14 @@ object BookExecution {
         val quote=levels.firstOrNull()?.price?:return p
         val stop=virtualProtectiveStop(p,c)
         val liquidation=p.leverage>1&&liquidationReached(p.entry,p.leverage,p.side,p.feeRate,quote)
-        val pending=p.status==PaperStatus.UNVERIFIED
+        // A data interruption is not an exit instruction. Only a previously
+        // triggered, partially executed protective exit may continue unconditionally.
+        val gap=p.status==PaperStatus.UNVERIFIED&&p.closeReason=="GAP_RECOVERY"
+        val pending=p.status==PaperStatus.UNVERIFIED&&!gap
         val stopCrossed=ProtectionPolicy.stopReached(long,quote,stop)
         if(pending||liquidation||stopCrossed){
-            val reason=if(pending)p.closeReason?:"GAP_RECOVERY" else if(liquidation)"MODEL_LIQUIDATION" else if(p.stopStage>=2)"TRAIL_TP1" else if(p.stopStage==1)"BREAK_EVEN" else "STOP"
+            val trigger=if(liquidation)"MODEL_LIQUIDATION" else if(p.stopStage>=2)"TRAIL_TP1" else if(p.stopStage==1)"BREAK_EVEN" else "STOP"
+            val reason=if(pending)p.closeReason?:"GAP_EXIT_UNKNOWN" else if(gap)"GAP_EXIT_"+trigger else trigger
             val f=sweepPartial(levels,p.remaining,buy=!long)
             if(f==null)return if(pending)p else p.copy(status=PaperStatus.UNVERIFIED,endedAt=book.time,closeReason=reason)
             val fee=f.average*f.qty*p.feeRate
@@ -143,7 +147,7 @@ object BookExecution {
             onFill(VirtualFill(book.time,reason,f.qty,f.average,fee))
             val left=(p.remaining-f.qty).coerceAtLeast(0.0)
             val complete=left<=p.quantity*1e-10
-            return p.copy(status=if(complete)PaperStatus.CLOSED else PaperStatus.UNVERIFIED,remaining=if(complete)0.0 else left,realized=p.realized+pnl,fees=p.fees+fee,endedAt=book.time,exit=if(complete)f.average else null,closeReason=if(complete&&pending)"BOOK_RECOVERY_"+reason else reason)
+            return p.copy(status=if(complete)PaperStatus.CLOSED else PaperStatus.UNVERIFIED,remaining=if(complete)0.0 else left,realized=p.realized+pnl,fees=p.fees+fee,endedAt=book.time,exit=if(complete)f.average else null,closeReason=if(complete&&(pending||gap))"BOOK_RECOVERY_"+reason else reason)
         }
         // Fill up to visible depth. Persist the residual tranche through remaining quantity.
         // Consume liquidity within this snapshot across multiple targets; no reuse.
@@ -168,12 +172,12 @@ object BookExecution {
             onFill(VirtualFill(book.time,"TP"+(i+1),qty,target,fee))
             val closed=i==p.targetCount-1&&complete
             next=next.copy(hits=if(complete)i+1 else i,remaining=if(closed)0.0 else (next.remaining-qty).coerceAtLeast(0.0),realized=next.realized+pnl,fees=next.fees+fee,
-                status=if(closed)PaperStatus.CLOSED else PaperStatus.OPEN,endedAt=if(closed)book.time else null,exit=if(closed)target else null,closeReason=if(closed)"TARGETS" else null)
+                status=if(closed)PaperStatus.CLOSED else if(gap)PaperStatus.UNVERIFIED else PaperStatus.OPEN,endedAt=if(closed||gap)book.time else null,exit=if(closed)target else null,closeReason=if(closed)if(gap)"BOOK_RECOVERY_TARGETS" else "TARGETS" else if(gap)"GAP_RECOVERY" else null)
             if(!complete)break
         }
         // Advance protection only after the complete simulated tranche is filled.
         // Preserve any previously saved tighter stop on upgrade.
-        if(p.targetPlan!=null&&next.status==PaperStatus.OPEN){
+        if(p.targetPlan!=null&&next.status!=PaperStatus.CLOSED){
             next=next.copy(protectionStage=maxOf(p.stopStage,ProtectionPolicy.stage(next.hits)))
         }
         return next
