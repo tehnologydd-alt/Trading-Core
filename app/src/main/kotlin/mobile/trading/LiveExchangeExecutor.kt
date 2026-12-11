@@ -49,7 +49,7 @@ private class LiveExchangeApi(private val runtime:TradingRuntime,private val api
     private fun normal(s:LiveCycleState,id:String)=lookup("/fapi/v1/order","symbol="+s.plan.symbol+"&origClientOrderId="+id)
     private fun algo(id:String)=lookup("/fapi/v1/algoOrder","clientAlgoId="+id)
     private fun parse(j:JSONObject)=LiveOrderObservation(j.getString("symbol"),j.getString("orderId"),j.getString("clientOrderId"),j.getString("side"),j.getString("positionSide"),j.getString("type"),j.getBoolean("reduceOnly"),j.getString("origQty").toBigDecimal(),j.getString("executedQty").toBigDecimal(),j.getString("status"),j.getLong("updateTime"))
-    private fun ownIds(s:LiveCycleState)=setOf(s.entryId,s.child("x"),s.child("s0"),s.child("s1"),s.child("s2"),s.child("t0"),s.child("t1"),s.child("t2"))
+    private fun ownIds(s:LiveCycleState)=setOf(s.entryId,s.child("x"),s.child("t0"),s.child("t1"),s.child("t2"))+s.protectionSuffixes().map{s.child(it)}
     fun evidence(record:LiveCycleRecord):LiveCycleEvidence{
         val s=record.state;val symbol=s.plan.symbol;val allowed=ownIds(s)
         val config=obj("/fapi/v1/accountConfig")
@@ -92,13 +92,7 @@ private class LiveExchangeApi(private val runtime:TradingRuntime,private val api
                 }
             }
         }
-        var reached=0
-        if(price!=null&&quote!=null&&time-quote.getLong("time") in 0..2000L){
-            val long=s.plan.side=="BUY"
-            // Preserve observed executed target stages as well as fresh contract price touches.
-            reached=s.plan.targets.take(2).count{if(long)price>=it else price<=it}
-            for(i in 0 until minOf(2,s.allocation.size))if(targets[s.child("t"+i)]?.status=="FILLED")reached=maxOf(reached,i+1)
-        }
+        val reached=ProtectionPolicy.confirmedStage(s.allocation.mapIndexed{i,t->targets[s.child("t"+i)]?.let{it.status=="FILLED"&&it.executed.compareTo(t.qty)==0}==true})
         return LiveCycleEvidence(time,amount,owned&&amount!=null,entry,entryRaw?.optString("avgPrice")?.toBigDecimalOrNull(),stops,targets,exit,price,quote?.getLong("time"),reached,open.toSet(),true,missingStops,missingTargets,row?.getString("entryPrice")?.toBigDecimal())
     }
     fun entryQuote(s:LiveCycleState){
