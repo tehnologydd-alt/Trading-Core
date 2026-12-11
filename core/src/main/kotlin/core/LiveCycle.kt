@@ -26,11 +26,12 @@ data class LiveCycleState(
     val average:BigDecimal?=null,val allocation:List<DemoTarget> = emptyList(),
     val targetIndex:Int=0,val activeStop:String?=null,val activePrice:BigDecimal?=null,
     val pendingStop:String?=null,val pendingPrice:BigDecimal?=null,val pendingStage:Int=0,
-    val stage:Int=0,val flatSince:Long?=null,val message:String=""
+    val stage:Int=0,val flatSince:Long?=null,val message:String="",val retryCount:Int=0,val retryAfter:Long=0L
 ){
     init{require(LiveIntentIdentity.valid(identity)&&plan.quantity.signum()>0&&plan.targets.size in 1..3&&plan.targets.size==plan.quantities.size)}
     // Binance IDs have max 36 characters; 28 hex characters + prefix + suffix.
     fun child(suffix:String):String { require(suffix.matches(Regex("[a-z0-9]{1,3}")));return identity.take(31)+"-"+suffix }
+    fun protectionSuffixes()=listOf("s0","s1","s2")+ (1..2).flatMap{stage->(1..ProtectionPolicy.MAX_RETRIES).map{"s"+stage+it}}
     val entryId get()=identity
     val opposite get()=if(plan.side=="BUY")"SELL" else "BUY"
 }
@@ -159,9 +160,10 @@ object LiveCycle{
                 }
                 val observedClosed=known.fold(zero){a,o->a+o.executed}
                 if((s.filled-observedClosed).compareTo(qty)!=0)return hold(s,"Остаток и исполнения целей не совпадают")
-                val reached=e.reachedStage.coerceIn(0,2)
+                val reached=ProtectionPolicy.confirmedStage(known.mapIndexed{i,o->o.status=="FILLED"&&o.executed.compareTo(s.allocation[i].qty)==0})
                 if(reached<=s.stage)return hold(s,"SL и цели подтверждены")
-                if(reached<=s.pendingStage)return hold(s,"Попытка переноса не подтверждена; старый SL сохранён")
+                val retry=reached==s.pendingStage
+                if(reached<s.pendingStage||retry&&(s.retryAfter<=0||e.now<s.retryAfter||s.retryCount>=ProtectionPolicy.MAX_RETRIES))return hold(s,"Перенос ожидает повторной сверки или исчерпан лимит; старый SL сохранён")
                 val quote=e.quote?.takeIf{it.signum()>0}?:return hold(s,"Нет актуальной цены")
                 if(e.quoteTime==null||e.now-e.quoteTime !in 0..2000L)return hold(s,"Цена устарела")
                 val long=s.plan.side=="BUY"
@@ -169,16 +171,17 @@ object LiveCycle{
                 if(!DemoAutoMath.improves(long,desired,checkNotNull(s.activePrice)))return hold(s.copy(stage=reached),"Действующий SL не хуже")
                 if(!s.rules.priceValid(desired)||!DemoAutoMath.placeable(long,quote,desired))return hold(s,"Новый SL недопустим; старый сохранён")
                 if(!e.overlappingStopsSupported)return hold(s,"Без подтверждённой безопасной замены старый SL сохранён")
-                val id=s.child("s"+reached)
-                change(s.copy(pendingStop=id,pendingPrice=desired,pendingStage=reached),LiveCyclePhase.REPLACE_PENDING,"Проверка новой защиты до отмены прежней",LiveCommand(LiveCommandKind.REPLACEMENT,id,price=desired))
+                val attempt=if(retry)s.retryCount+1 else 0
+                val id=s.child("s"+reached+(if(attempt>0)attempt.toString() else ""))
+                change(s.copy(pendingStop=id,pendingPrice=desired,pendingStage=reached,retryCount=attempt,retryAfter=0L),LiveCyclePhase.REPLACE_PENDING,"Проверка новой защиты до отмены прежней",LiveCommand(LiveCommandKind.REPLACEMENT,id,price=desired))
             }
             LiveCyclePhase.REPLACE_PENDING->{
                 val id=checkNotNull(s.pendingStop);val price=checkNotNull(s.pendingPrice)
                 val p=e.stops[id]
                 if(p==null||p.status in setOf("REJECTED","CANCELED","EXPIRED")){
-                    if(p==null&&id !in e.missingStops)return LiveCycleDecision(s,LiveCommand(LiveCommandKind.LOOKUP_STOP,id))
+                    if(p==null)return hold(s,"Новый SL не найден; неоднозначный ответ, повторная отправка запрещена")
                     if(!currentStop(s,e))return hold(s,"Ни одна защита не подтверждена")
-                    return change(s.copy(pendingStop=null,pendingPrice=null),LiveCyclePhase.MONITOR,"Перенос отклонён; прежний SL сохранён")
+                    return change(s.copy(pendingStop=null,pendingPrice=null,retryAfter=e.now+ProtectionPolicy.RETRY_DELAY_MS),LiveCyclePhase.MONITOR,"Перенос отклонён; прежний SL сохранён, назначена ограниченная повторная сверка")
                 }
                 if(!stopMatches(s,p,id,price))return change(s,LiveCyclePhase.REVIEW,"Новая защита не соответствует запросу")
                 if(p.status!="NEW")return hold(s,"Перенос не подтверждён; старый SL не отменяется")
@@ -190,7 +193,7 @@ object LiveCycle{
                 if(!stopMatches(s,p,id,checkNotNull(s.pendingPrice))||p.status!="NEW")return hold(s,"Новый SL требует сверки")
                 val old=checkNotNull(s.activeStop)
                 if(e.stops[old]?.status!="CANCELED")return LiveCycleDecision(s,LiveCommand(LiveCommandKind.LOOKUP_CANCELLATION,old))
-                change(s.copy(activeStop=id,activePrice=s.pendingPrice,stage=s.pendingStage,pendingStop=null,pendingPrice=null),LiveCyclePhase.MONITOR,"Перенос SL подтверждён")
+                change(s.copy(activeStop=id,activePrice=s.pendingPrice,stage=s.pendingStage,pendingStop=null,pendingPrice=null,retryCount=0,retryAfter=0L),LiveCyclePhase.MONITOR,"Перенос SL подтверждён")
             }
             LiveCyclePhase.EXIT_PENDING->{
                 val id=s.child("x");val o=e.exit?:return LiveCycleDecision(s,LiveCommand(LiveCommandKind.LOOKUP_EXIT,id))
